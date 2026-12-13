@@ -546,7 +546,7 @@ static void building_card(App *a,Rect r,int k){
     Canvas *c=&a->screen;
     const Machine *m=machines+k;
     bool selected=a->detail==k,known=unlocked(g,m->tech),ready=known&&affordable(g,k);
-    if(tile(a,r,selected))a->detail=k;
+    if(tile(a,r,selected)&&!selected){a->detail=k;a->modal=0;}
     int size=min_i(58,r.h-45);
     art(a,k,r.x+(r.w-size)/2,r.y+3,size,0,0,selected);
     if(g->placed[k])textf(c,r.x+6,r.y+6,MONO,14,CYAN,"%d",g->placed[k]);
@@ -556,11 +556,74 @@ static void building_card(App *a,Rect r,int k){
     if(over(a,r))tip(a,m->name,"%s",m->help);
 }
 
+static void machine_kits(App *a,Rect r,int k){
+    Game *g=a->g;Canvas *c=&a->screen;
+    int x=r.x,y=r.y,right=x+r.w,bottom=y+r.h;
+    int level=bound(a->focus,0,min_i(3,(rank_of(g)+1)/2));
+    char s[112];
+    art(a,k,x,y,58,0,level,true);
+    fit(c,x+72,y+4,r.w-74,BOLD,23,WHITE,machines[k].name);
+    fit(c,x+72,y+35,r.w-74,REG,16,CYAN,"Order parts before choosing a site");
+    y+=69;
+    int step=a->in.shift?10:1;
+    if(button(a,(Rect){right-256,y,37,34},"-",WHITE,false))a->qty-=step;
+    if(button(a,(Rect){right-143,y,37,34},"+",WHITE,false))a->qty+=step;
+    if(button(a,(Rect){right-100,y,42,34},"1",WHITE,false))a->qty=1;
+    if(button(a,(Rect){right-52,y,52,34},"10x",CYAN,false))a->qty*=10;
+    if(over(a,(Rect){x,y,r.w,34})){
+        a->qty+=a->in.scroll*step;
+        tip(a,"Number to build","Scroll or use + and -. Shift adjusts ten at a time. 10x multiplies the count by ten. Maximum %d.",MAX_BUILDINGS);
+    }
+    a->qty=bound(a->qty,1,MAX_BUILDINGS);
+    snprintf(s,sizeof s,"%d",a->qty);
+    fit(c,x,y+7,r.w-265,BOLD,17,WHITE,"Buildings");
+    center(c,(Rect){right-218,y,74,34},MONO,18,GOLD,s);
+    y+=41;
+    fit(c,x,y+7,r.w-265,BOLD,17,WHITE,"Upgrades");
+    const char *names[]={"Base","+1","+2","+3"};
+    for(int i=0;i<4;i++){
+        Rect b={right-256+65*i,y,61,34};
+        if(rank_of(g)>=2*i-1){
+            if(button(a,b,names[i],CYAN,level==i))level=i;
+            if(over(a,b))tip(a,"Machine upgrades","Include %d extra metal plates per building. Upgrade each machine after construction.",i*(i+1));
+        }else{
+            action(a,b,names[i],MUTED,false);
+            if(over(a,b))tip(a,"Upgrade locked","Reach Hub %d to install this level.",i*2);
+        }
+    }
+    a->focus=level;y+=41;
+    Stack starter=kit_fuel(k);
+    if(starter.id){
+        snprintf(s,sizeof s,"%s   /   %d %s each",a->filter?"Fuel included":"Add fuel",starter.n,name_of(starter.id));
+        if(button(a,(Rect){x,y,r.w,34},s,GOLD,a->filter))a->filter=!a->filter;
+        y+=42;
+    }
+    int id=kit_target((SiteKit){k,a->qty,level,starter.id&&a->filter});
+    SupplyBill bill;
+    if(!manifest_bill(g,MAN_SITE,id,&bill)){a->modal=0;return;}
+    Stack cost[5]={0};
+    bool space=true;
+    for(int i=0;i<bill.count;i++){
+        Id item=bill.ids[i];cost[i]=(Stack){item,bill.need[item]};
+        if(bill.need[item]>storage_capacity(g,item))space=false;
+    }
+    y+=25;
+    if(cost_rows(a,(Rect){x,y,r.w,bottom-83-y},cost,bill.count,1))return;
+    fit(c,x,bottom-70,r.w,REG,16,space?MUTED:GOLD,space?
+        "Stored parts count. Building and upgrades spend them.":
+        "Exceeds storage. Build crates or reduce the order.");
+    if(button(a,(Rect){x,bottom-40,96,40},"Back",WHITE,false))a->modal=0;
+    if(action(a,(Rect){x+104,bottom-40,r.w-104,40},"Review parts",CYAN,space))prepare_manifest(a,MAN_SITE,id);
+}
+
 static void construction(App *a,Rect r,int k){
     Game *g=a->g;
     Canvas *c=&a->screen;
     const Machine *m=machines+k;
     bool known=unlocked(g,m->tech),ready=affordable(g,k);
+    if(a->panel==CONSTRUCT&&a->modal&&known&&!g->s.p.sandbox){
+        machine_kits(a,r,k);return;
+    }
     char s[128];
     int bottom=r.y+r.h;
     art(a,k,r.x,r.y,72,0,0,true);
@@ -596,7 +659,11 @@ static void construction(App *a,Rect r,int k){
         (ready?"Building parts in storage.":"Waiting for building parts."):
         (ready?"Ready to build. Choose a site in the world.":"Plans finish when nearby and all parts are in storage."));
     shortcuts(a,(Rect){r.x,bottom-106,r.w,57},BUILD,k);
-    if(action(a,(Rect){r.x,bottom-40,r.w,40},plan?"Place another":ready?"Place building":"Place plan",plan?BLUE:GOLD,true))
+    int extra=plan||g->s.p.sandbox?0:153;
+    if(extra&&button(a,(Rect){r.x+r.w-extra+8,bottom-40,extra-8,40},"Order parts",CYAN,false)){
+        a->modal=1;a->qty=1;a->focus=a->filter=0;
+    }
+    if(action(a,(Rect){r.x,bottom-40,r.w-extra,40},plan?"Place another":ready?"Place building":"Place plan",plan?BLUE:GOLD,true))
         select_tool(a,BUILD,k);
 }
 

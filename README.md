@@ -29,6 +29,7 @@ The first age teaches firing, smelting and casting. Steam opens the first produc
 - **T → Program** lets a powered [research mainframe](docs/studies.md) work through a study, a Hub goal or an entire age. It pays for one study at a time. **Auto craft** orders missing parts. **Mine missing inputs** also hires crews after Quantum memory. Keep steam or cell packs for shipping. The [program pilot](docs/program-run.md) reached the first satellite with 79 manual fabrication orders on seed 2177.
 - **N → Grids → Forecast** checks [night power](docs/power.md) at the present load. Move steam from your pack to turbines or build more capacity.
 - **L** opens twelve layouts plus your saved designs. Upgrades cost plates. Expedition blueprints transfer settings and start with empty tanks. Ctrl-click to [send it to a powered depot](docs/fieldwork.md). Hold Shift too to pay for excavation.
+- **B → Order parts** plans a batch of machines before you pick a location. Include upgrade plates and starter fuel, then select **Review parts** to check storage and order missing components.
 - **U** opens [Supplies](docs/construction.md). Prepare one study, delivery or launch, or fill multiple building plans. With a research bench, **Craft set** combines several missing parts in one paid order. **Inputs** shows missing materials, station requirements and [mining orders](docs/sourcing.md). Choose **Keep 8 drones** on the fifth repair to build an extra crew before delivery.
 - **J** sets stock targets and tracks eight optional factory projects. Restocking needs a steam assembler, working stations, materials and shipping fuel. Click the target to type a quantity, then select **Inputs** to estimate the raw materials. After Quantum memory, choose **Start mining** to let spare drones fetch ingredients from the planet.
 - When drilling fills storage, **E** selects the blocking material. Move it into production, add a field crate or choose **Discard excess** for that material. If a solar array stops, inspect its four strips with **F**. A glass cover keeps shallow rain off the array.
@@ -41,7 +42,7 @@ The first age teaches firing, smelting and casting. Steam opens the first produc
 - **O** launches orbital modules after the Hub receives a reply. They improve solar output at night, bore reach, storage, construction range and station speed.
 - **O → Asteroid belt** opens the [Crown and Starport](docs/starport.md). Each ship needs two mines, manufactured parts and sustained grid power. Complete the Crown to open paid routes between sectors. **Starport → Mine fleet** splits the next ship’s ore order among crews according to demand and estimates the additional power and packs. Use [Keep refinery running](docs/fuel-guard.md) to leave a route, drones and fuel for input mining.
 
-- **Starport → Queue** schedules [up to eight launches of each class](docs/convoys.md). Powered depots load paid stock and build ships. Each automatic launch uses a charged lift and a cell pack above your reserve.
+- **Starport → Queue** schedules [up to eight launches of each class](docs/convoys.md). **Auto supply** lets a powered mainframe order parts and send mining crews. After restoring the second sun, you can include Helios relays. Each automatic launch or relay installation needs a charged lift and a cell pack above your reserve. **Auto supply → Outposts** sets a separate limit for [paid route extensions](docs/settlement.md#eight-consecutive-forges).
 - **Mine fleet → Outposts** sends up to twelve depots from one screen. Review the sites, parts and power first. A delivery spends a drone and two spare packs per site. You still pay for the machines and upgrades. See the [twelve-outpost run](docs/settlement.md) for a ship supplied by 24,576 drones.
 
 ### Visit the four worlds
@@ -82,8 +83,8 @@ After **Remote construction** and **Quantum memory**, press **L** to [place a fa
 | --- | --- |
 | A / D, W or Space, S | Walk, fly, descend. Move the camera in Sandbox |
 | Left / right mouse | Drill or use a tool, spray or erase. Select a machine to inspect it |
-| Wheel / Shift + wheel | Zoom / change brush size |
-| Middle drag | Pan. Move to resume following the robot |
+| Wheel or trackpad scroll / Shift + scroll | Zoom / change brush size. Zoom follows your robot or the cell under the pointer in a detached view |
+| V + drag or middle drag | Pan. Move or press Esc to follow the robot again |
 | E / C / B | Pack, fabrication, construction |
 | G / T | Guide and research |
 | U / O | Supplies and orbital program |
@@ -100,6 +101,8 @@ After **Remote construction** and **Quantum memory**, press **L** to [place a fa
 | F1 / F2 / F3 / F11 | Help, hide UI, performance counters, fullscreen |
 | F5 / F9 / Esc | Save, load, close panel or pause |
 | F6 / F7 / Shift+F7 / F8 | Set start, reset, undo reset, scope in creative worlds |
+
+**Esc → Settings → Display & audio → Reduce motion** keeps the camera closer during changes of direction and stills the animated sky. The robot stays level while walking on flat ground with either setting. While walking, move the pointer to see which material is under it.
 
 Command also works for the Ctrl shortcuts on macOS. Main controls can be rebound in Settings. Expedition, Sandbox and Laboratory have independent autosaves. Use **Esc → Save world** for one of four manual slots. [Autosaves](docs/saves.md) run in the background every 90 seconds of simulation time. Normal exit waits for the final save. On macOS, saves and blueprints live in `~/Library/Application Support/TimTech/Starfall/`.
 
@@ -123,6 +126,10 @@ TIMTECH_JOURNEY=stars make journey
 TIMTECH_JOURNEY=program make journey
 TIMTECH_JOURNEY=industry make journey
 TIMTECH_JOURNEY=helios make journey
+TIMTECH_JOURNEY=queue make journey
+TIMTECH_HELIOS=queue build/check Settlement
+build/timtech --motion-test
+TIMTECH_WALK=1 build/check Opening
 make balance
 TIMTECH_SWEEP=1 make balance
 TIMTECH_SCALE=1 build/check Industrial
@@ -139,6 +146,8 @@ make sanitize
 make screenshots
 ```
 
+The motion test follows the rendered helmet, checks stop and reverse at 30, 60, 90 and 120 frames per second, and covers lighting, flight, zoom and remote views. The extended opening test walks to the first clay deposit, across the pond and back on 64 seeds. It checks that bridges still support the robot and that walls still block it.
+
 `make verify` runs the engine tests, synthetic input checks and hidden SDL loops. `make bench` measures simulation and CPU rendering without display presentation or audio. The 20,000 and 65,536 site render tests use real ore, steam, generation and transport with simplified machine footprints. The Industrial test checks every footprint and includes power loss and a save. See [the 65,536-site trial](docs/scale.md).
 
-For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.14 loads saves from 1.0 through 1.13. Existing orders and devices keep their settings. New automation options start off. The 1.13 app has lower size limits. Earlier versions cannot open a 1.14 save. Keep a copy before opening an old world if you plan to run the older app again.
+For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.15.1 reads saves from 1.0 through 1.15.0. Existing orders and devices keep their settings. Auto supply starts off. Versions before 1.15 cannot open a 1.15 save. The first save after an upgrade [keeps the old file](docs/saves.md).

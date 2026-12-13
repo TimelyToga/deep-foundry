@@ -5,7 +5,7 @@
 // The shipyard pays for two independent things: stored material and new cuts
 // in the belt. A loaded drone already has credit for its cut but has not yet
 // delivered the ore. Future work counts only for active, finite assignments.
-static int lane_need(Game *g,int t,int j,bool helios,int *incoming){
+static int lane_need(Game *g,int t,int j,bool helios,int *incoming,int *stalled){
     Stack bill[4];
     if(helios)relay_bill(t,bill);else ship_bill(g,t,bill);
     Id ore=bill[j].id;
@@ -30,9 +30,16 @@ static int lane_need(Game *g,int t,int j,bool helios,int *incoming){
     // Count a depot once even when several crews use its landing pad.
     for(int i=0;i<g->s.used&&units>cuts;i++){
         const Building *b=&g->s.buildings[i];
-        if(b->kind!=B_DEPOT||!depot_powered(g,b))continue;
+        if(b->kind!=B_DEPOT||b->ghost)continue;
+        bool online=depot_powered(g,b);
+        if(!online&&!stalled)continue;
+        // A player may deliberately replace a stranded shipment. A repeating
+        // queue waits for recovery instead of paying to mine those cells twice.
         for(int k=0;k<STOCK;k++)
-            if(b->slots[k].id==ore)units=max_i(0,units-b->slots[k].n);
+            if(b->slots[k].id==ore&&b->slots[k].n>0){
+                if(!online&&!*stalled)*stalled=i+1;
+                units=max_i(0,units-b->slots[k].n);
+            }
     }
     *incoming=before-max_i(units,cuts);
     return max_i(units,cuts);
@@ -124,8 +131,9 @@ void mining_plan(Game *g,int type,int crews,int size,int step,MiningPlan *out){
 void fleet_plan(Game *g,int type,int crews,int size,int step,bool guard,MiningPlan *out){
     project_plan(g,type,crews,size,step,guard,false,out);
 }
-void project_plan(Game *g,int type,int crews,int size,int step,bool guard,bool helios,MiningPlan *out){
-    *out=(MiningPlan){.type=type,.crews=crews,.size=size,.step=step,.guard=guard,.helios=helios,.guide_mark=-1};
+static void quote(Game *g,int type,int crews,int size,int step,bool guard,bool helios,bool automatic,MiningPlan *out){
+    *out=(MiningPlan){.type=type,.crews=crews,.size=size,.step=step,.guard=guard,.helios=helios,
+                      .automatic=automatic,.guide_mark=-1};
     if(helios&&(!relay_open(g,type)||(g->s.p.helios.paid&(1<<type)))){
         out->blocked="Select an unbuilt Helios relay and commission its second ship.";return;
     }
@@ -144,7 +152,7 @@ void project_plan(Game *g,int type,int crews,int size,int step,bool guard,bool h
     for(int j=0;j<2;j++){
         Id id=asteroids[ships[type].site[j]].ore;
         if(!wing_material(g,id)){out->blocked="A higher drill grade is required.";return;}
-        required[j]=out->shortfall[j]=lane_need(g,type,j,helios,&out->incoming[j]);
+        required[j]=out->shortfall[j]=lane_need(g,type,j,helios,&out->incoming[j],automatic?&out->stalled:NULL);
     }
     if(!required[0]&&!required[1]){out->blocked="All ore is loaded, stored or assigned.";return;}
     if(!left){out->blocked="Return or fabricate more survey drones.";return;}
@@ -166,6 +174,9 @@ void project_plan(Game *g,int type,int crews,int size,int step,bool guard,bool h
         if(left<2){out->blocked="The refinery and fleet each need at least one drone.";return;}
         left-=min_i(inputs,max_i(1,left-crews));
     }
+    // Keep one delivery drone and one depot controller in storage while
+    // extensions are authorized. They still have to be paid at dispatch.
+    if(automatic&&p->yard.outposts&&left>2)left-=2;
     int limit=min_i(crews,left);
     // Give both ores a route first. Then assign the next crew to the
     // larger deficit against the proportional split. Exact public pads
@@ -228,6 +239,13 @@ void project_plan(Game *g,int type,int crews,int size,int step,bool guard,bool h
             "Keep enough spare packs for the order and each crew's first cut.";
 }
 
+void project_plan(Game *g,int type,int crews,int size,int step,bool guard,bool helios,MiningPlan *out){
+    quote(g,type,crews,size,step,guard,helios,false,out);
+}
+void yard_plan(Game *g,int type,int crews,int size,int step,bool guard,bool helios,MiningPlan *out){
+    quote(g,type,crews,size,step,guard,helios,true,out);
+}
+
 static bool same_order(const MiningPlan *a,const MiningPlan *b){
     if(a->blocked||a->count!=b->count||a->count<1||a->count>MAX_MARKS)return false;
     if(a->guard&&(a->guide_mark!=b->guide_mark||a->refinery_target!=b->refinery_target||
@@ -244,7 +262,8 @@ static bool same_order(const MiningPlan *a,const MiningPlan *b){
 const char *send_mining_plan(Game *g,const MiningPlan *approved){
     if(!approved)return "Review the crew plan before sending.";
     MiningPlan live;
-    project_plan(g,approved->type,approved->crews,approved->size,approved->step,approved->guard,approved->helios,&live);
+    quote(g,approved->type,approved->crews,approved->size,approved->step,approved->guard,
+          approved->helios,approved->automatic,&live);
     if(live.blocked)return live.blocked;
     if(!same_order(approved,&live))return "Crew plan changed. Review it before sending.";
     Progress *p=&g->s.p;

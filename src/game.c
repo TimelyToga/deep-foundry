@@ -882,6 +882,7 @@ void tick_game(Game *g,int ax,int ay,bool thrust){
     if(g->s.p.order_count&&g->s.p.elapsed%6==0)tick_mine_orders(g);
     if(g->s.p.manifest_kind)tick_manifest(g);
     if(g->s.p.auto_supply)tick_supply(g);
+    if(g->s.p.convoy.running&&g->s.p.yard.mode)yard_tick(g);
     Progress *p=&g->s.p;
     if(p->launch>0&&--p->launch_left<=0){
         ++p->orbital[p->launch-1];p->launch=0;

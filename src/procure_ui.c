@@ -379,6 +379,7 @@ static void destination(App *a,int kind,int id){
     case MAN_CROWN:crown_view(a,id);break;
     case MAN_SHIP:port_view(a,id);break;
     case MAN_HELIOS:helios_view(a,id);break;
+    case MAN_SITE:pick_building(a,site_kit(id).kind);break;
     case MAN_DAWN:case MAN_HABITAT:dawn_view(a,id);a->focus=kind==MAN_DAWN;break;
     }
 }
@@ -473,8 +474,8 @@ static void milestone(App *a,Rect area,int kind,int id,const SupplyBill *bill){
         stored+=inventory(g,part)>=bill->need[part];
     }
     bool ready=stored==bill->count;
-    static const char *links[]={"","View study","View Hub","View orbit","View Crown","View ship","View colony","View habitat","View Helios"};
-    _Static_assert(COUNT(links)==MAN_HELIOS+1,"link for each cargo destination");
+    static const char *links[]={"","View study","View Hub","View orbit","View Crown","View ship","View colony","View habitat","View Helios","Build"};
+    _Static_assert(COUNT(links)==MAN_SITE+1,"link for each cargo destination");
     if(button(a,(Rect){x+left-133,y,133,35},links[kind],ready?GREEN:BLUE,false)){
         destination(a,kind,id);return;
     }
@@ -493,6 +494,11 @@ static void milestone(App *a,Rect area,int kind,int id,const SupplyBill *bill){
     case MAN_HUB:snprintf(title,sizeof title,"Hub   /   %s",stages[id].name);break;
     case MAN_MODULE:snprintf(title,sizeof title,"%s   /   Module %d",module_name[id],g->s.p.orbital[id]+1);break;
     case MAN_HELIOS:snprintf(title,sizeof title,"Helios   /   %s",lands[id].name);break;
+    case MAN_SITE:{
+        SiteKit k=site_kit(id);
+        snprintf(title,sizeof title,"%d x %s   /   +%d%s",k.count,machines[k.kind].name,k.level,k.fuel?" with fuel":"");
+        break;
+    }
     case MAN_SHIP:snprintf(title,sizeof title,"Starport   /   %s",ships[id].name);break;
     case MAN_DAWN:snprintf(title,sizeof title,"%s   /   Restoration",lands[id].name);break;
     case MAN_HABITAT:snprintf(title,sizeof title,"%s   /   %s",lands[id].name,nurseries[id].name);break;
@@ -523,7 +529,8 @@ static void milestone(App *a,Rect area,int kind,int id,const SupplyBill *bill){
         "The dock takes parts as they arrive. Order ore from the ship screen.":kind==MAN_DAWN?
         "Use Worlds to mine the ore and deliver the parts.":kind==MAN_HABITAT?
         "Return to the habitat to add each material in sequence.":kind==MAN_HELIOS?
-        "Order both belt ores in Helios. Install the relay to spend the parts.":
+        "Order both belt ores in Helios. Install the relay to spend the parts.":kind==MAN_SITE?
+        "Build and upgrade the machines to spend the parts. Load fuel on site.":
         "You can still use these parts for other projects.");
     order_bar(a,(Rect){x,y+h+14,w,78},kind,id,missing,ready);
     if(a->panel!=SUPPLIES)return;

@@ -100,6 +100,20 @@ static const char *clearance(Game *g,DropOrder o){
     return NULL;
 }
 
+static void module_parts(int cost[ITEM_COUNT],Module m,int count){
+    const Machine *type=&machines[m.kind];
+    for(int j=0;j<COUNT(type->cost);j++){
+        Stack s=type->cost[j];
+        if(s.id)cost[s.id]+=s.n*count;
+    }
+    cost[P_PLATE]+=m.level*(m.level+1)*count;
+}
+void solar_outpost_parts(int cost[ITEM_COUNT]){
+    memset(cost,0,sizeof(int)*ITEM_COUNT);
+    for(int i=0;i<COUNT(solar);i++)module_parts(cost,solar[i],1);
+    cost[P_DRONE]++;
+}
+
 void drop_plan(Game *g,DropOrder o,DropPlan *out){
     *out=(DropPlan){.order=o,.blocked=clearance(g,o)};
     if(out->blocked)return;
@@ -117,11 +131,7 @@ void drop_plan(Game *g,DropOrder o,DropPlan *out){
         out->demand+=watts_used(&b);
         if(m.kind==B_SOLAR)out->supply+=solar_output(&b,night,SOLAR_STRIPS);
         else if(m.kind==B_FUSION)out->supply+=type->watts*(1<<m.level);
-        for(int j=0;j<COUNT(type->cost);j++){
-            Stack s=type->cost[j];
-            if(s.id)out->cost[s.id]+=s.n*o.count;
-        }
-        out->cost[P_PLATE]+=m.level*(m.level+1)*o.count;
+        module_parts(out->cost,m,o.count);
     }
     out->machines=count*o.count;
     for(int i=0;i<o.count;i++){

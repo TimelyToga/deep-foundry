@@ -28,7 +28,7 @@
  * objects as fixed-size records. The layout signature rejects saves made by
  * an incompatible build before any record is used. */
 enum {
-  SAVE_VERSION = 12,
+  SAVE_VERSION = 13,
   SAVE_MAX_CHUNKS = 1048576
 };
 static const uint64_t SAVE_MAX_BYTES = UINT64_C(8) << 30;
@@ -235,6 +235,38 @@ static bool prepare_save(Game *g, const char *path, SaveHeader *header, size_t *
   return true;
 }
 
+// Retain the previous format before the first save with a newer writer.
+// Files are replaced by rename, never edited in place, so a sibling hard
+// link preserves even a multi-gigabyte world without another full copy.
+static bool keep_older_save(const char *path) {
+  struct stat st;
+  if (lstat(path, &st) != 0) return errno == ENOENT;
+  if (!S_ISREG(st.st_mode)) return false;
+  if (st.st_size < (off_t)(sizeof(magic) + sizeof(uint32_t))) return true;
+  FILE *f = fopen(path, "rb");
+  if (!f) return false;
+  unsigned char tag[sizeof(magic)];
+  uint32_t version = 0;
+  bool ok = fread(tag, sizeof(tag), 1, f) == 1 && fread(&version, sizeof(version), 1, f) == 1;
+  fclose(f);
+  if (!ok) return false;
+  if (memcmp(tag, magic, sizeof(tag)) != 0 || version == SAVE_VERSION) return true;
+  if (version > SAVE_VERSION) {
+    fprintf(stderr, "Cannot replace a world from a newer version of Starfall.\n");
+    return false;
+  }
+  for (int i = 0; i < 1000; i++) {
+    char name[4096];
+    if (!i) snprintf(name, sizeof(name), "%s.v%u.bak", path, version);
+    else snprintf(name, sizeof(name), "%s.v%u.%d.bak", path, version, i);
+    if (link(path, name) == 0) return true;
+    if (errno != EEXIST) return false;
+    struct stat old;
+    if (!lstat(name, &old) && st.st_dev == old.st_dev && st.st_ino == old.st_ino) return true;
+  }
+  return false;
+}
+
 static bool write_save(World *w, State *state, int *docks, SaveHeader h, const char *path) {
   char temp[4096];
   int z = snprintf(temp, sizeof(temp), "%s.tmp.XXXXXX", path);
@@ -314,6 +346,7 @@ static bool write_save(World *w, State *state, int *docks, SaveHeader h, const c
             fflush(f) == 0 && fsync(fileno(f)) == 0;
   if (fclose(f) != 0)
     ok = false;
+  if (ok && !keep_older_save(path)) ok = false;
   if (ok && rename(temp, path) != 0) {
     fprintf(stderr, "Cannot replace save %s: %s\n", path, strerror(errno));
     ok = false;
@@ -510,9 +543,10 @@ bool load_game(Game *g, const char *path) {
   bool ninth = h.version == 9 && h.progress_size == offsetof(Progress,studies);
   bool tenth = h.version == 10 && h.progress_size == offsetof(Progress,reserve_steam);
   bool eleventh = h.version == 11 && h.progress_size == offsetof(Progress,helios);
+  bool twelfth = h.version == 12 && h.progress_size == offsetof(Progress,yard);
   bool current = h.version == SAVE_VERSION && h.progress_size == sizeof(Progress);
   if (!s.ok || memcmp(got_magic, magic, sizeof(magic)) ||
-      (!initial && !second && !third && !fourth && !fifth && !sixth && !seventh && !eighth && !ninth && !tenth && !eleventh && !current) || h.endian != 0x01020304 ||
+      (!initial && !second && !third && !fourth && !fifth && !sixth && !seventh && !eighth && !ninth && !tenth && !eleventh && !twelfth && !current) || h.endian != 0x01020304 ||
       h.cell_size != sizeof(Cell) || h.bool_size != sizeof(bool) ||
       h.material_count != MAT_COUNT || h.item_count != ITEM_COUNT ||
       h.tech_count != TECH_COUNT ||
@@ -550,7 +584,7 @@ bool load_game(Game *g, const char *path) {
   record(&s, tmp->s.jobs, (size_t)jobs * sizeof(Job), false);
   record(&s, tmp->s.marks, sizeof(tmp->s.marks), false);
   int docks[MAX_MARKS];
-  if (current || eleventh || tenth || ninth || eighth || seventh || sixth || fifth) record(&s, docks, sizeof(docks), false);
+  if (current || twelfth || eleventh || tenth || ninth || eighth || seventh || sixth || fifth) record(&s, docks, sizeof(docks), false);
   record(&s, &tmp->s.target_item, sizeof(tmp->s.target_item), false);
   record(&s, &tmp->s.target_tech, sizeof(tmp->s.target_tech), false);
   record(&s, &tmp->s.achievements, sizeof(tmp->s.achievements), false);
@@ -623,7 +657,7 @@ bool load_game(Game *g, const char *path) {
   tmp->silent=g->silent;
   tmp->focus_rx=340;tmp->focus_ry=213;
   rebuild_sites(tmp);
-  if (current || eleventh || tenth || ninth || eighth || seventh || sixth || fifth) restore_wing_depots(tmp, docks);
+  if (current || twelfth || eleventh || tenth || ninth || eighth || seventh || sixth || fifth) restore_wing_depots(tmp, docks);
   game_free(g);
   *g = *tmp;
   free(tmp);

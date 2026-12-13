@@ -161,7 +161,9 @@ static bool launch(Game *g, const Stack bill[4]) {
     return true;
 }
 
-static bool run(Game *g, bool scale, bool mega, bool ring) {
+#include "settlement_queue.h"
+
+static bool run(Game *g, bool scale, bool mega, bool ring, bool queue) {
     int n = scale ? 12 : 2;
     Stack bill[4];
     DropPlan drop;
@@ -186,6 +188,7 @@ static bool run(Game *g, bool scale, bool mega, bool ring) {
     Progress *p = &g->s.p;
     printf("Setup %" PRIu64 " ticks, %d machines delivered, %d W per outpost\n",
            p->elapsed, drop.machines, drop.supply);
+    if (queue) return launch_eight(g, bill, &drop);
     CHECK(mine(g, n, bill, &plan) && launch(g, bill));
     int made = (int)p->made[P_BATTERY], left = inventory(g, P_BATTERY);
     CHECK(!g->s.job_count && left >= TARGET && made%20==0 && made <= (scale ? 360 : 40));
@@ -220,10 +223,12 @@ int test_settlement(void) {
     Game *g = calloc(1, sizeof *g);
     if (!g) return 1;
     const char *setting = getenv("TIMTECH_MEGA");
-    bool ring = getenv("TIMTECH_HELIOS") && !strcmp(getenv("TIMTECH_HELIOS"),"1");
+    const char *helios = getenv("TIMTECH_HELIOS");
+    bool queue = helios && !strcmp(helios, "queue");
+    bool ring = queue || (helios && !strcmp(helios, "1"));
     bool mega = ring || (setting && !strcmp(setting, "1"));
     bool full = mega || (scale && !strcmp(scale, "1")) || (voyage && !strcmp(voyage, "settlement"));
-    bool ok = run(g, full, mega, ring);
+    bool ok = run(g, full, mega, ring, queue);
     game_free(g);
     free(g);
     return !ok;

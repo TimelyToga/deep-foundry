@@ -61,6 +61,14 @@ typedef struct {
 typedef struct {
     int left[SHIP_TYPES],next,running;
 } Convoy;
+enum { YARD_PARTS=1, YARD_INPUTS=2, YARD_ORE=4, YARD_ALL=7 };
+typedef struct {
+    int mode,crews,size,west; // zero size and crew count use the queue defaults
+    int relays; // Exact set of Helios installations approved with this queue.
+    int ore_marks,input_marks; // only while a finite order is in the field
+    int outposts; // remaining solar deliveries authorized for this queue
+    uint64_t groups,jobs,inputs; // lifetime paid orders of each kind
+} YardSupply;
 typedef struct {
     int goal,running,craft,managed,credit;
 } Studies;
@@ -138,6 +146,8 @@ typedef struct {
     uint64_t bore_shipped,bore_shipping_steam;
     // V12. First-system relays and prepaid parallel production.
     Helios helios;
+    // V13. Starport orders never own the player's current manifest.
+    _Alignas(uint64_t) YardSupply yard;
 } Progress;
 typedef struct {
     double x,y,vx,vy; // Feet center
@@ -200,6 +210,7 @@ typedef struct {
     int manifest_status,manifest_recipe;
     const char *mining_hold,*stock_hold[MAX_TARGETS];
     const char *study_hold,*freight_hold;
+    char yard_parts[132],yard_ore[132];
     int study_item,study_station,study_fix;
     int freight_assembler,freight_scan,freight_ticks,freight_count,freight_stops[64];
     int freight_idle,freight_last;
@@ -234,7 +245,7 @@ static inline int automation_stock(const Game *g,Id id){
     return max_i(0,g->s.p.amount[id]-keep);
 }
 static inline bool helios_on(const Game *g){return g->s.p.helios.work==HELIOS_WORK;}
-static inline bool unlocked(Game *g,int t){return !t||g->s.p.tech[t]||g->s.p.sandbox;}
+static inline bool unlocked(const Game *g,int t){return !t||g->s.p.tech[t]||g->s.p.sandbox;}
 static inline int rank_of(Game *g){return g->s.p.sandbox?TIERS-1:g->s.p.tier;}
 static inline Pos snap(Pos p){return div_floor(p,TILE)*TILE;}
 static inline Id mined(Id i){return i==M_COAL_SEAM?M_COAL:i==M_SAPLING?M_SEED:i;}

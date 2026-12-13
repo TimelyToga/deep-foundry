@@ -1,7 +1,8 @@
 #include "procure.h"
 #include "studies.h"
 #include "crown.h"
-#include "port.h"
+#include "convoy.h"
+#include "outpost.h"
 #include "dawn.h"
 #include "helios.h"
 #include "sourcing.h"
@@ -259,12 +260,36 @@ void tick_supply(Game *g){
     }
 }
 
+// A construction list is an inventory target. Placing, upgrading and
+// loading machines still spend their full costs at the construction site.
+Stack kit_fuel(int kind){
+    switch(kind){
+    case B_TURBINE:return (Stack){M_STEAM,64};
+    case B_GEO:return (Stack){M_WATER,16};
+    case B_GENERATOR:return (Stack){M_OIL,32};
+    case B_REACTOR:return (Stack){M_TA_DUST,4};
+    case B_FUSION:return (Stack){M_DEUTERIUM,2};
+    default:return (Stack){0};
+    }
+}
+int kit_target(SiteKit kit){
+    if(kit.kind<=0||kit.kind>=B_COUNT||kit.count<1||kit.count>MAX_BUILDINGS||
+       (unsigned)kit.level>3||(kit.fuel&&!kit_fuel(kit.kind).id))return 0;
+    return kit.kind+B_COUNT*(kit.level+4*kit.fuel+8*(kit.count-1));
+}
+SiteKit site_kit(int id){
+    if(id<=0||id>=8*B_COUNT*MAX_BUILDINGS)return (SiteKit){0};
+    int options=id/B_COUNT;
+    return (SiteKit){id%B_COUNT,1+options/8,options%4,!!(options&4)};
+}
+
 // The price always comes from the same source as the final payment.
 // A preview is saved, but only an explicit one-time order can spend stock.
 static bool valid_target(int kind,int id,int level){
     if(kind!=MAN_MODULE&&kind!=MAN_SHIP&&kind!=MAN_DAWN&&kind!=MAN_HABITAT&&level)return false;
     switch(kind){
     case MAN_NONE:return !id;
+    case MAN_SITE:return id>0&&kit_target(site_kit(id))==id;
     case MAN_HELIOS:return (unsigned)id<SHIP_TYPES;
     case MAN_STUDY:return id>T_FREE&&id<TECH_COUNT;
     case MAN_HUB:return id>=0&&id<TIERS;
@@ -289,6 +314,10 @@ static bool outstanding(Game *g,int kind,int id){
     Progress *p=&g->s.p;
     if(p->sandbox||!valid_target(kind,id,0))return false;
     switch(kind){
+    case MAN_SITE:{
+        SiteKit k=site_kit(id);
+        return unlocked(g,machines[k.kind].tech)&&rank_of(g)>=2*k.level-1;
+    }
     case MAN_STUDY:return !p->tech[id]&&p->research!=id;
     case MAN_HUB:return !p->won&&p->tier<=id;
     case MAN_MODULE:return p->won&&p->launch!=id+1&&p->orbital[id]<16;
@@ -338,6 +367,17 @@ bool manifest_bill(Game *g,int kind,int id,SupplyBill *bill){
     if(!outstanding(g,kind,id))return false;
     Stack cargo[4]={0};
     switch(kind){
+    case MAN_SITE:{
+        SiteKit k=site_kit(id);
+        const Machine *m=&machines[k.kind];
+        for(int j=0;j<COUNT(m->cost);j++)add(bill,m->cost[j].id,m->cost[j].n*k.count,true);
+        add(bill,P_PLATE,k.level*(k.level+1)*k.count,true);
+        if(k.fuel){
+            Stack s=kit_fuel(k.kind);
+            add(bill,s.id,k.count*s.n,true);
+        }
+        break;
+    }
     case MAN_STUDY:memcpy(cargo,techs[id].cost,sizeof techs[id].cost);break;
     case MAN_HUB:
         memcpy(cargo,stages[id].cost,sizeof stages[id].cost);
@@ -407,7 +447,7 @@ static const char *study_crew(Game *g,int i){
 // idle Guide waypoint or create a new pin. Other crews and named pins stay
 // untouched. A failed assignment restores the old pin, including its name.
 static const char *order_material(Game *g,const SupplyBill *bill,MineRule rule){
-    bool stock=bill->order_recipe!=0,study=bill->study;
+    bool stock=bill->order_recipe!=0||bill->yard,study=bill->study;
     Progress *p=&g->s.p;
     if(!bill->online[B_ASSEMBLER]||(!study&&!bill->online[B_DEPOT])){
         if(study){g->study_fix=STUDY_STATION;g->study_station=B_ASSEMBLER;}
@@ -477,7 +517,7 @@ static const char *order_material(Game *g,const SupplyBill *bill,MineRule rule){
         int n=min_i(target,free_space(g,s.id));
         if(n<1){if(study)g->study_fix=STUDY_ITEM;why="Make room in storage";continue;}
         Point site=belt?belt_site(g->w.seed,p->manifest_id,p->belt_sector):s.site;
-        int i=belt?belt_mark(g,p->manifest_id,false):guide_pin(g,site,s.id,false,study);
+        int i=belt?belt_mark(g,p->manifest_id,false):guide_pin(g,site,s.id,false,study||bill->yard);
         if(belt&&i<0)for(int k=0;k<MAX_MARKS;k++)if(!g->s.marks[k].active){i=k;break;}
         if(i<0){why="No free waypoint";continue;}
         if(study&&!p->wings[i].charge){
@@ -493,7 +533,7 @@ static const char *order_material(Game *g,const SupplyBill *bill,MineRule rule){
         if(p->wings[i].drones||(!p->wings[i].charge&&!automation_stock(g,P_BATTERY))){
             why=p->wings[i].drones?"Crew already assigned":"Need a pack above the reserve";continue;
         }
-        if(stock&&!p->wings[i].charge&&fresh_charges(g)<1){
+        if(stock&&!p->wings[i].charge&&fresh_charges(g)<1+(bill->yard&&refinery_order(g)>=0?REFINERY_PACKS:0)){
             why=!p->shipments_left?"One pack held for shipping":"Waiting for a charged crew";
             continue;
         }
@@ -501,7 +541,7 @@ static const char *order_material(Game *g,const SupplyBill *bill,MineRule rule){
         int flags=p->guide_marks;
         Pos radius=p->mark_radius[i];
         char name[sizeof p->mark_name[0]];memcpy(name,p->mark_name[i],sizeof name);
-        int pin=belt?belt_mark(g,p->manifest_id,true):guide_pin(g,site,s.id,true,study);
+        int pin=belt?belt_mark(g,p->manifest_id,true):guide_pin(g,site,s.id,true,study||bill->yard);
         if(pin!=i)continue;
         // Only automatic Guide pins can travel for a milestone order.
         // Smaller squares spend less time proving a region is empty.
@@ -517,6 +557,11 @@ static const char *order_material(Game *g,const SupplyBill *bill,MineRule rule){
             why=wing_order(g,i,s.id,size,n,true);
             if(!why){
                 if(mobile)wing_roam(g,i,rule.moves);
+                if(bill->yard){
+                    p->yard.input_marks|=1<<i;
+                    p->yard.inputs++;
+                    if(refinery_order(g)>=0)p->refinery_guard|=1<<i;
+                }
                 notice(g,0x91e6d7,"Crew %02d   /   %d %s for this order",i+1,n,name_of(s.id));
                 if(study)return study_crew(g,i);
                 return NULL;
@@ -624,4 +669,91 @@ void tick_mine_orders(Game *g){
         g->silent=silent;
         return;
     }
+}
+
+// Order a single kit only when a live route actually needs it. Give any
+// earlier site plans first claim on these parts and count pending batches.
+static bool extension_bill(Game *g,SupplyBill *b){
+    if(!g->s.p.yard.outposts||g->s.p.transport_cooldown)return false;
+    int crew=yard_stranded(g);
+    Pos sector;
+    int site=crew<0?-1:wing_destination(g,crew,&sector);
+    if(site<0)return false;
+    Point q=belt_site(g->w.seed,site,sector);
+    if(depot_for_site(g,q)>=0||building_at(g,q.x-2*TILE,q.y-TILE))return false;
+    SupplyBill plans;
+    supply_bill(g,&plans);
+    int cost[ITEM_COUNT];
+    solar_outpost_parts(cost);
+    memset(b,0,sizeof *b);
+    for(int id=1;id<ITEM_COUNT;id++)if(cost[id])add(b,id,cost[id]+plans.need[id],true);
+    supply_snapshot(g,b);
+    return true;
+}
+
+// The queue never replaces a selected delivery, work order or research goal.
+// This private bill counts finished, loaded and pending parts before ordering.
+void yard_parts_tick(Game *g){
+    Progress *p=&g->s.p;
+    char *msg=g->yard_parts;
+    size_t length=sizeof g->yard_parts;
+    bool source=(p->yard.mode&YARD_INPUTS)&&p->elapsed%30==3;
+    const char *first=NULL;
+    Id blocked=0;
+    int relay=convoy_relay(g);
+    for(int j=-1;j<SHIP_TYPES;j++){
+        int t=(p->convoy.next+max_i(0,j))%SHIP_TYPES;
+        SupplyBill b;
+        if(j<0){
+            if(!extension_bill(g,&b))continue;
+        }else{
+            if(relay>=0?t!=relay:(!p->convoy.left[t]||p->port.flight==t+1))continue;
+            if(!manifest_bill(g,relay>=0?MAN_HELIOS:MAN_SHIP,t,&b))continue;
+        }
+        const char *purpose=j<0?"Route outpost":ships[t].name;
+        b.manifest=false;
+        b.yard=true;
+        int jobs=g->s.job_count;
+        bool missing=false;
+        int status=D_HOLD,choice=-1;
+        Id part=0;
+        for(int k=0;k<b.count;k++){
+            Id id=b.ids[k];
+            int n=shortfall(g,&b,id);
+            if(!n)continue;
+            missing=true;part=id;
+            if(!try_product_for(g,&b,id,n,&choice,&status))continue;
+            if(g->s.job_count>jobs){
+                p->yard.jobs++;
+                snprintf(msg,length,"%s   /   Making %s",purpose,name_of(id));
+                return;
+            }
+            if(status==D_ASSEMBLER||status==D_FUEL)break;
+        }
+        if(!missing)continue;
+        const char *why=NULL;
+        switch(status){
+        case D_FUEL:why="Keep a spare pack for freight";break;
+        case D_ASSEMBLER:why="Power a steam assembler";break;
+        case D_OFF:case D_STATION:why=choice<0?"Build production line":machines[recipes[choice].machine].name;break;
+        case D_FULL:why="Make room in storage";break;
+        case D_BUSY:why="Waiting for a station";break;
+        default:
+            if(source){
+                uint64_t before=p->yard.inputs;
+                why=order_material(g,&b,(MineRule){32,p->yard.west?-8:8});
+                if(before!=p->yard.inputs){
+                    snprintf(msg,length,"%s   /   Gathering for %s",purpose,name_of(part));
+                    return;
+                }
+            }
+            if(!why)why=p->yard.input_marks?"Gathering inputs":"Missing ingredients";
+            break;
+        }
+        if(!first){first=why;blocked=part;}
+    }
+    // Keep an actionable mining reason visible until the next source pass.
+    if(!first)snprintf(msg,length,"Parts stored, loaded or ordered");
+    else if(source||!(p->yard.mode&YARD_INPUTS)||!msg[0])
+        snprintf(msg,length,"%s   /   %s",name_of(blocked),first);
 }

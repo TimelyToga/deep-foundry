@@ -190,7 +190,9 @@ static void follow_robot(App *a){
     c->y=(r==&c->pose||!r->grounded?r->y:floor(r->y))-10-9./c->zoom;
 }
 void leave_panel(App *a){
-    if(a->panel==ORBIT&&a->sub==5)port_view(a,a->tab);
+    if(a->panel==ORBIT&&a->sub==5&&a->modal==2)a->modal=1;
+    else if(((a->panel==ORBIT&&a->sub==5)||a->panel==CONSTRUCT)&&a->modal)a->modal=0;
+    else if(a->panel==ORBIT&&a->sub==5)port_view(a,a->tab);
     else if(a->panel==ORBIT&&a->sub==3)close_outposts(a);
     else if((a->panel==SUPPLIES||(a->panel==ORBIT&&(a->sub==2||a->sub==4||a->sub==6)))&&a->modal)a->modal=0;
     else if(a->panel==ORBIT&&a->sub==6)open_panel(a,ORBIT);

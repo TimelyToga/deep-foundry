@@ -140,7 +140,7 @@ static bool charge_ring(Trip *t) {
     return true;
 }
 
-static bool raise_helios(Trip *t) {
+static bool staff_workshop(Trip *t, int oil) {
     Game *g = t->g;
     CHECK(!g->s.p.sandbox && !g->w.creative && dawn_stars(g) == 1 && g->s.p.helios.paid == 0, "second sun");
     wait_ticks(t, 1 + g->s.p.transport_cooldown);
@@ -154,12 +154,18 @@ static bool raise_helios(Trip *t) {
            "orders.\n",
            g->w.tick, inventory(g, P_DRONE), inventory(g, P_BATTERY), stock_count(core, M_DEUTERIUM),
            g->lift_watts, g->s.bot.hp, t->jobs);
-    CHECK(craft(t, M_OIL, 384), "oil");
+    CHECK(craft(t, M_OIL, oil), "oil");
     FuelFleet f;
     fuel_fleet(g, FUEL_BELT, &f);
     Stack price = {P_DRONE, f.manual};
     invoice(t, &price, 1, 1);
     CHECK(f.manual == 8 && !order_fuel_fleet(g, &f, FLEET_FIT) && paid(t), "fit fleet %d", f.manual);
+    return true;
+}
+
+static bool raise_helios(Trip *t) {
+    Game *g = t->g;
+    CHECK(staff_workshop(t, 384), "staff workshop");
     int order[] = {FORGE, CARRIER, PROSPECTOR, SAILSHIP};
     for (int i = 0; i < 4; i++)
         CHECK(class_two(t, order[i]), "build ship and relay %d", i);

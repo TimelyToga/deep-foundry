@@ -9,6 +9,16 @@ Place a blueprint or a machine plan. Press **U** and select **Plans** to see wha
 
 Select a row, then **Recipe** to open Fabrication with the shortage rounded up to whole batches. Adjust the amount and choose **Craft** or **Craft chain**. **Sources** shows other ways to make the part. For raw materials, track a deposit in the guide or use **Survey** to mark a site.
 
+## Prepare machines before choosing sites
+
+![Order parts and starter fuel for four upgraded stellar rings](starfall/sitekit.png)
+
+Open **B**, select an unlocked machine and choose **Order parts**. Set the count with **+**, **−** or **10x**. Shift changes the count by ten. Select **Base**, **+1**, **+2** or **+3**. Upgraded machines need a total of 2, 6 or 12 extra plates each. The three upgrades become available at Hubs 2, 4 and 6.
+
+For a generator, **Add fuel** includes an initial load for each machine. The order includes 32 oil for a gas generator, 64 steam for a turbine, 16 water for a vent turbine, 4 tantalum dust for an isotope pile or 2 heavy water for a stellar ring.
+
+Choose **Review parts**. If any stack is larger than your storage capacity, order fewer machines or add storage. In Supplies, use **Order once** for the missing parts. Open **Inputs** to check raw materials and request mining. Place and upgrade the machines when ready. The order supplies components. Each installation spends those components at its site.
+
 ## Make a set at the research bench
 
 Place a research bench. In **U**, choose **Plans** or a milestone with missing parts. With automatic orders off, select **Craft set**. The left column shows what you will pay. The right column shows what the job will produce, including surplus parts.

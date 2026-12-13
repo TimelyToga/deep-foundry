@@ -6,6 +6,8 @@ After the first four colonies restore the second sun, open **O → Helios**. A r
 
 ## How to start the ring
 
+For automatic mining, assembly and relay installation, use [Queue → Auto supply](convoys.md). You can also control each stage directly.
+
 1. Commission a second ship of the class shown on a relay. **Open Starport** takes you there.
 2. Use **Mine fleet** for the two designated asteroids. Each relay needs 32,768 units of each ore. You need both the ore in storage and that many unspent cuts on the matching asteroid. Ships and relays draw from the same record.
 3. Select **Prepare parts** for 16 anchors and 32 matrices. **Install relay** spends all four stacks. The four relays together consume 262,144 ore, 64 anchors and 128 matrices.
@@ -43,6 +45,14 @@ Run `TIMTECH_JOURNEY=helios make journey` to repeat it.
 4. Build a stellar ring two tiles west of each original colony depot. Upgrade it once and load two heavy water. Together the four grids sustained all four relays at full power for 60 seconds.
 
 The pilot recorded 173 manual fabrication orders in all. That count excludes travel, structure placement, other controls and automatic orders.
+
+## Run the queue from a fresh landing
+
+Run `TIMTECH_JOURNEY=queue make journey`. The same pilot returns to the workshop after restoring the second sun. It fits service drones at eight depots, orders one more ship of each class, enables all supply switches and adds the four relays. Two crews of up to 128 drones supply the yard. The test does not give the pilot free stock or technology.
+
+In this run the queue finished in 46,339 ticks, or 25.74 simulated minutes. The factory completed 69 jobs. Crews mined 361,587 cells in 67 assignments. The yard spent 8 packs on group dispatches, 67 on cuts and 8 on launches and relay installations. Service drones delivered 13 loads of 32 oil. The workshop used existing freight credit.
+
+The pilot ordered four level-one stellar ring kits with fuel, delivered them to the colonies and paid for the upgrades. The ring came online at tick 308,602, **171.45 simulated minutes from landing**. The pilot had 257 drones, 20 packs and 100 HP left. The route used 150 manual fabrication orders. These times exclude reading menus, planning and player input.
 
 ## Reproduce the large tests
 

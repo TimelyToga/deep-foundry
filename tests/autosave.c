@@ -150,6 +150,37 @@ static bool collision(Game *g, const char *path, const char *ref) {
     return true;
 }
 
+static bool upgrade(Game *g, const char *path) {
+    const char *old = "tests/fixtures/starfall-v12.timtech";
+    char backup[160];
+    snprintf(backup,sizeof backup,"%s.v12.bak",path);
+    FILE *src = fopen(old,"rb"), *dest = fopen(path,"wb");
+    CHECK(src && dest);
+    unsigned char block[65536];
+    size_t n;
+    while ((n = fread(block,1,sizeof block,src))) CHECK(fwrite(block,1,n,dest)==n);
+    CHECK(!ferror(src) && fclose(src)==0 && fclose(dest)==0);
+    CHECK(load_game(g,path) && g->s.p.helios.credit==221);
+    float original=g->s.bot.hp;
+    g->s.bot.hp=original>50?24:71;
+    CHECK(start_autosave(g,path) && finish_autosave(g,true)==SAVE_DONE);
+    CHECK(same_file(old,backup) && load_game(g,path) && g->s.bot.hp!=(float)original);
+    CHECK(save_game(g,path) && same_file(old,backup));
+    CHECK(load_game(g,backup) && g->s.p.helios.credit==221 && g->s.bot.hp==original);
+    CHECK(unlink(backup)==0);
+    // Never let this writer replace a slot from a future version.
+    dest=fopen(path,"r+b");
+    uint32_t future=999;
+    CHECK(dest && !fseek(dest,8,SEEK_SET) && fwrite(&future,sizeof future,1,dest)==1 && !fclose(dest));
+    CHECK(!save_game(g,path));
+    src=fopen(path,"rb");
+    uint32_t version;
+    CHECK(src && !fseek(src,8,SEEK_SET) && fread(&version,sizeof version,1,src)==1 && !fclose(src));
+    CHECK(version==future && unlink(path)==0);
+    puts("Autosave: kept the complete v12 world through a background upgrade and a manual save. Future slot preserved.");
+    return true;
+}
+
 int test_autosave(void) {
     char a[] = "/tmp/timtech-async-XXXXXX", b[] = "/tmp/timtech-ref-XXXXXX";
     int first = mkstemp(a), second = mkstemp(b);
@@ -159,6 +190,7 @@ int test_autosave(void) {
         close(second);
     Game *g = calloc(1, sizeof *g);
     bool ok = first >= 0 && second >= 0 && g && collision(g, a, b);
+    if (ok) ok = upgrade(g, a);
     const char *big = getenv("TIMTECH_ARCHIVE");
     if (ok && big) {
         game_free(g);

@@ -28,5 +28,7 @@ typedef struct {
 
 // Quotes may page in landing terrain. They never edit it, pay a bill, assign
 // a pin or issue a building order. Sending rechecks every pad and fee.
+// Stock for one fully upgraded solar outpost, including its delivery drone.
+void solar_outpost_parts(int cost[ITEM_COUNT]);
 void drop_plan(Game *g,DropOrder order,DropPlan *out);
 const char *send_drop(Game *g,const DropPlan *review);

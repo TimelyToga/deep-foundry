@@ -352,7 +352,19 @@ static bool convoy_scene(App *a,const char *name){
             if(low&&p->port.work[0]!=ship_energy(g,0))return false;
         }
     }
-    convoy_view(a,0);return true;
+    convoy_view(a,0);
+    if(strstr(name,"supply")){
+        p->dawn.primed=p->dawn.paid=p->dawn.restored=DAWN_ALL;
+        if(!example_machine(g,B_COMPUTER,128)||!example_machine(g,B_ASSEMBLER,112)||
+           !example_machine(g,B_FUSION,96))return false;
+        Building *plant=building_at(g,96,-16);
+        if(!plant||!stock_add(plant,M_DEUTERIUM,4))return false;
+        simulate(a,2);
+        if(!convoy_relays(g,DAWN_ALL)||!yard_configure(g,YARD_ALL,2,128,false))return false;
+        a->modal=strstr(name,"route")?2:1;
+        if(a->modal==2&&!yard_allow_outposts(g,4))return false;
+    }
+    return true;
 }
 static bool helios_scene(App *a,const char *name){
     new_game(a,2177,false,PLANET,-1);
@@ -461,7 +473,17 @@ static bool traffic_scene(App *a,const char *name){
 static bool scene(App *a,const char *name){
     uint32_t seed=a->seed;
     a->time=3.2;a->in.mx=a->screen.w-14;a->in.my=a->screen.h/2;
-    if(!strncmp(name,"helios",6)){
+    if(!strncmp(name,"sitekit",7)){
+        new_game(a,2177,false,PLANET,-1);
+        Game *g=a->g;
+        memset(g->s.p.tech,1,sizeof g->s.p.tech);g->s.p.tier=TIERS-1;
+        gain(g,P_TURBINE,7);gain(g,P_FUSION,3);gain(g,P_SHIELD,28);gain(g,P_PLATE,12);
+        if(strstr(name,"list"))prepare_manifest(a,MAN_SITE,kit_target((SiteKit){B_FUSION,4,1,true}));
+        else{
+            pick_building(a,B_FUSION);
+            if(!strstr(name,"start")){a->modal=1;a->qty=4;a->focus=a->filter=1;}
+        }
+    }else if(!strncmp(name,"helios",6)){
         if(!helios_scene(a,name))return false;
     }else if(!strncmp(name,"descent",7)){
         if(!descent_scene(a,name))return false;
@@ -1456,6 +1478,7 @@ int game_diagnostics(App *a,const char *capture,const char *image,const char *ga
             "bore","borelive","borepick","borelow","borelocked","power","powerempty","powerlarge","programtree","programstation",
             "probe","probelow","probeempty","probefuel","probefuelauto","probefuelautodone","probefuelregions","program","programrun","programlow","programempty","programbay","programbaywide",
             "lifts","liftstation","liftbay","liftbaywide","liftlow","liftempty","convoy","convoyrun","convoylow","convoyempty",
+            "convoysupply","convoysupplyroute","sitekitstart","sitekit","sitekitlist",
             "land2moon","land2ruins","land3panelonline","land0panelreset","land1panelonlinenext","twin","twinnight",
             "relay0","relay2","relay7","signals","relay2online","drones","wings","working","dronefield"};
         for(int j=0;j<COUNT(scenes);j++){

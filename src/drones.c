@@ -225,6 +225,11 @@ int guide_mine(Game *g,Point site,Id raw,bool create){
 const char *wing_assign(Game *g,int i,Id raw,int drones,int goal){
     return wing_order(g,i,raw,drones,goal,false);
 }
+static void release_order(Progress *p,int i){
+    p->refinery_guard&=~(1<<i);
+    p->yard.ore_marks&=~(1<<i);
+    p->yard.input_marks&=~(1<<i);
+}
 const char *wing_order(Game *g,int i,Id raw,int drones,int goal,bool once){
     if(g->s.p.sandbox||!unlocked(g,T_DRONES))return "Research Remote construction first.";
     if(i<0||i>=MAX_MARKS||!g->s.marks[i].active||!wing_radius(g,i))
@@ -244,7 +249,7 @@ const char *wing_order(Game *g,int i,Id raw,int drones,int goal,bool once){
     if(n<0&&-n>free_space(g,P_DRONE))return "Make room for the returning drones.";
     int dock=wing_depot(g,i);
     if(dock<0&&!w->drones)return "Build a construction depot closer to the mark.";
-    g->s.p.refinery_guard&=~(1<<i);
+    release_order(&g->s.p,i);
     g->s.p.amount[P_DRONE]-=n;
     if(n||w->raw!=raw)g->s.p.wing_power[i]=0;
     if(w->raw!=raw){
@@ -267,7 +272,7 @@ const char *wing_recall(Game *g,int i){
     if(free_space(g,P_DRONE)<w->drones)return "Make room for the returning drones.";
     gain(g,P_DRONE,w->drones);
     *w=(Wing){.charge=w->charge};
-    g->s.p.refinery_guard&=~(1<<i);
+    release_order(&g->s.p,i);
     g->s.p.wing_lot[i]=0;
     g->s.p.wing_step[i]=g->s.p.ground_moves[i]=0;
     g->wing_dock[i]=-1;g->wing_status[i]=W_READY;g->s.p.wing_power[i]=0;
@@ -508,7 +513,7 @@ static int cycle(Game *g,int i){
     int delivered=stock_add(b,item,w->cargo);
     w->cargo-=delivered;w->recovered+=delivered;
     if(*lot>0&&(*lot-=delivered)==0){
-        g->s.p.refinery_guard&=~(1<<i);
+        release_order(&g->s.p,i);
         *lot=-1;
         notice(g,0x82e4d5,"Mine %02d   /   %d %s delivered",i+1,w->goal,name_of(item));
     }

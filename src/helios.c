@@ -1,4 +1,5 @@
 #include "helios.h"
+#include "convoy.h"
 #include "drones.h"
 #include "sound.h"
 
@@ -45,6 +46,7 @@ bool install_relay(Game *g,int k){
     pay(g,bill,4,1);
     // ship_credit subtracts the same cut requirement from future hulls.
     g->s.p.helios.paid|=1<<k;
+    convoy_installed(g,k);
     notice(g,lands[k].tint,"%s   /   Helios relay installed",lands[k].name);
     chime(g,SND_UNLOCK);
     return true;

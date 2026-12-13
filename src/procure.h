@@ -8,7 +8,7 @@ typedef struct {
     Id ids[ITEM_COUNT];
     int count,plates,locked_plates,fuel;
     int order_recipe; // Dispatch preview only. One-based, zero for automatic selection.
-    bool online[B_COUNT],manifest,study;
+    bool online[B_COUNT],manifest,study,yard;
 } SupplyBill;
 
 void supply_bill(Game *g,SupplyBill *bill);
@@ -36,7 +36,7 @@ static inline int shortfall(Game *g,const SupplyBill *bill,Id id){
     int missing=max_i(0,supply_target(g,bill,id)-inventory(g,id));
     return max_i(0,missing-bill->pending[id]);
 }
-static inline bool supply_unlocked(Game *g){
+static inline bool supply_unlocked(const Game *g){
     return !g->s.p.sandbox&&unlocked(g,T_DRONES)&&unlocked(g,T_NETWORK);
 }
 void tick_supply(Game *g);
@@ -52,13 +52,18 @@ typedef struct {
 const char *bench_preview(Game *g,const SupplyBill *bill,BenchOrder *order);
 const char *bench_queue(Game *g,const SupplyBill *bill,const Job *approved);
 
-enum { MAN_NONE, MAN_STUDY, MAN_HUB, MAN_MODULE, MAN_CROWN, MAN_SHIP, MAN_DAWN, MAN_HABITAT, MAN_HELIOS };
+enum { MAN_NONE, MAN_STUDY, MAN_HUB, MAN_MODULE, MAN_CROWN, MAN_SHIP, MAN_DAWN, MAN_HABITAT, MAN_HELIOS, MAN_SITE };
+typedef struct { int kind,count,level; bool fuel; } SiteKit;
+Stack kit_fuel(int kind);
+int kit_target(SiteKit kit);
+SiteKit site_kit(int id);
 bool manifest_valid(Game *g);
 bool manifest_bill(Game *g,int kind,int id,SupplyBill *bill);
 bool select_manifest(Game *g,int kind,int id);
 enum { MINING_HUB=4, EXTRA_CREW=8 };
 void keep_hub_crew(Game *g,bool keep);
 void tick_manifest(Game *g);
+void yard_parts_tick(Game *g);
 
 // A stock order may borrow drones in one-time batches. Pausing the order
 // stops new runs. Drones and paid jobs already in the field finish normally.

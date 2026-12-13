@@ -260,3 +260,5 @@ int test_convoy(void){
     free(g);
     return !ok;
 }
+
+#include "yard_cases.h"

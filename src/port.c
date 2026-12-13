@@ -120,6 +120,7 @@ bool ship_launch(Game *g,int t){
     }
     yard->flight=t+1;yard->launch_left=LAUNCH_TICKS;
     q->left[t]=min_i(q->left[t],convoy_limit(g,t));
+    if(!convoy_total(g))g->s.p.yard.mode=g->s.p.yard.outposts=0;
     chime(g,SND_WARP);
     return true;
 }

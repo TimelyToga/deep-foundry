@@ -10,7 +10,7 @@ void open_mining_plan(App *a){
     a->group_review=(MiningPlan){.helios=a->sub==6};
 }
 
-static void adjust(App *a,Rect r,int *value,int maximum,bool double_step){
+void fleet_adjust(App *a,Rect r,int *value,int maximum,bool double_step){
     Canvas *c=&a->screen;
     int x=r.x,y=r.y,w=r.w;
     char buf[88];
@@ -24,8 +24,8 @@ static void adjust(App *a,Rect r,int *value,int maximum,bool double_step){
 }
 static void route_controls(App *a,Rect r){
     int x=r.x,y=r.y,w=r.w;
-    adjust(a,(Rect){x,y,w,35},&a->qty,MAX_MARKS,false);
-    adjust(a,(Rect){x,y+41,w,35},&a->recipe,wing_limit(a->g),true);
+    fleet_adjust(a,(Rect){x,y,w,35},&a->qty,MAX_MARKS,false);
+    fleet_adjust(a,(Rect){x,y+41,w,35},&a->recipe,wing_limit(a->g),true);
     int third=(w-12)/3;
     const char *label[]={"Stay here","Sector +","Sector -"};
     const int step[]={0,1,-1};

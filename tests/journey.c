@@ -12,8 +12,8 @@ typedef struct {
     int mine_programs, mine_studies, mined_studies, study_lots, study_cells, study_packs;
     uint32_t gold_start, gold_end;
     int goals, accelerated, normal_ticks, powered_ticks, steam_fees, probes, mine_dock;
-    int sets[MAN_HELIOS + 1], reviews, stacks, chains;
-    int requests[MAN_HELIOS + 1], topups, shipments, fees, auto_batches, auto_steps;
+    int sets[MAN_SITE + 1], reviews, stacks, chains;
+    int requests[MAN_SITE + 1], topups, shipments, fees, auto_batches, auto_steps;
     int discards, drill_packs;
     int mining, coordinated, managed_cells, managed_lots, managed_packs;
     int cuts, jobs, batches, recalls, night, wing_cells, wing_packs, assignments, ticks, unpowered, study;
@@ -257,14 +257,21 @@ static bool extract(Trip *t, int slot, Id id, int crew, int n, int *local_energy
                   "ore in transit");
             *local_energy -= load;
         }
-        if (slot > 0) {
+        if (slot > 0 || ground_region(g, slot)) {
             int dock = wing_depot(g, slot);
             CHECK(dock >= 0, "lost depot");
             Building *depot = &g->s.buildings[dock];
-            saw_load |= g->networks[depot->network].demand == watts_used(depot) + wing_watts(crew);
+            // A reused Guide pin can be anywhere in the list. At home the
+            // mine shares a grid with workshop machinery and other requests.
+            Network net = g->networks[depot->network];
+            int mine = watts_used(depot) + wing_watts(crew);
+            if (ground_region(g, slot))
+                saw_load |= flying && net.demand >= mine && net.generated > 0 && depot->fraction;
+            else
+                saw_load |= net.demand == mine;
         }
     }
-    CHECK(!slot || saw_load, "local mining power");
+    CHECK((!slot && !ground_region(g, slot)) || saw_load, "local mining power");
     int sent = (n - old + wing->charge - charge) / wing_pack(g);
     CHECK(g->s.p.delivered - delivered == (uint64_t)(n - old) &&
               g->s.p.harvested[id] - before == (uint64_t)(n - old) &&
@@ -522,7 +529,8 @@ static bool coordinate(Trip *t, int kind, int id) {
     uint64_t before[ITEM_COUNT], ore = p->drone_ore;
     memcpy(before, p->harvested, sizeof before);
     int requested[ITEM_COUNT] = {0};
-    int credit = 0, crew = 0, ordered = 0, lots = 0;
+    int credit = 0, crew = 0, ordered = 0, lots = 0, moves = 0;
+    uint64_t charges = g->drone_packs;
     for (int i = 0; i < MAX_MARKS; i++) {
         CHECK(!p->wings[i].drones, "crew still assigned");
         credit += p->wings[i].charge;
@@ -533,6 +541,8 @@ static bool coordinate(Trip *t, int kind, int id) {
     uint32_t start = g->w.tick, idle = 0;
     do {
         int active = 0, loaded = 0;
+        int limit[MAX_MARKS];
+        memcpy(limit, p->ground_moves, sizeof limit);
         for (int i = 0; i < MAX_MARKS; i++) {
             if (p->wings[i].drones) active |= 1 << i;
             if (p->wings[i].cargo) loaded |= 1 << i;
@@ -542,8 +552,10 @@ static bool coordinate(Trip *t, int kind, int id) {
         for (int i = 0; i < MAX_MARKS; i++) {
             Wing *w = &p->wings[i];
             if (!w->drones) continue;
-            CHECK(g->wing_status[i] != W_EMPTY && g->wing_status[i] != W_FUEL, "lot %s, %s", name_of(w->raw),
-                  wing_states[g->wing_status[i]]);
+            if ((active & (1 << i)) && !(loaded & (1 << i)) && abs(limit[i]) > abs(p->ground_moves[i]))
+                moves += abs(limit[i]) - abs(p->ground_moves[i]);
+            CHECK((g->wing_status[i] != W_EMPTY || p->ground_moves[i]) && g->wing_status[i] != W_FUEL,
+                  "lot %s, %s, moves %d", name_of(w->raw), wing_states[g->wing_status[i]], p->ground_moves[i]);
             crew += w->drones;
             // A lot can unload, return and reuse the same slot in one tick.
             if (!(active & (1 << i)) || ((loaded & (1 << i)) && !w->cargo && !w->recovered)) {
@@ -589,7 +601,8 @@ static bool coordinate(Trip *t, int kind, int id) {
     CHECK(ordered >= credit && ordered == mined_cells && p->drone_ore - ore == (uint64_t)ordered &&
               (ordered - credit) % wing_pack(g) == 0 && !p->manifest_mine && wings_valid(g),
           "order %d, cut %d", ordered, mined_cells);
-    int packs = (ordered - credit) / wing_pack(g);
+    int packs = (ordered - credit) / wing_pack(g) + moves;
+    CHECK(g->drone_packs - charges == (uint64_t)packs, "charges for cuts and %d moves", moves);
     t->expected[P_BATTERY] -= packs;
     t->wing_packs += packs;
     t->wing_cells += ordered;
@@ -1095,10 +1108,12 @@ static bool complete_crown(Trip *t) {
 
 #include "stars.h"
 #include "helios_run.h"
+#include "yard_run.h"
 
 int test_journey(void) {
     const char *run = getenv("TIMTECH_JOURNEY");
-    bool helios = run && !strcmp(run, "helios");
+    bool queue = run && !strcmp(run, "queue");
+    bool helios = queue || (run && !strcmp(run, "helios"));
     bool industry = helios || (run && !strcmp(run, "industry"));
     bool program = industry || (run && !strcmp(run, "program"));
     bool stars = program || (run && !strcmp(run, "stars"));
@@ -1108,7 +1123,7 @@ int test_journey(void) {
     bool belt = automatic || (run && !strcmp(run, "crown"));
     if (!belt && (!run || strcmp(run, "1"))) {
         puts("Live planet skipped. Set TIMTECH_JOURNEY to 1, crown, auto, exact, full, bench, stars, program or "
-             "industry or helios. See docs/journey.md.");
+             "industry, helios or queue. See docs/journey.md.");
         return 0;
     }
     Game *g = calloc(1, sizeof *g);
@@ -1167,7 +1182,7 @@ int test_journey(void) {
                trip.sets[MAN_SHIP], trip.sets[MAN_DAWN], trip.sets[MAN_HABITAT], trip.requests[MAN_SHIP],
                trip.requests[MAN_DAWN], trip.requests[MAN_HABITAT]);
     }
-    if (ok && helios) ok = raise_helios(&trip);
+    if (ok && helios) ok = queue ? queue_to_helios(&trip) : raise_helios(&trip);
     game_free(g);
     free(g);
     return !ok;

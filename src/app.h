@@ -234,6 +234,7 @@ void service_view(App *a,int mark);
 void service_panel(App *a,Rect area);
 void open_land_outpost(App *a,int k);
 void open_mining_plan(App *a);
+void fleet_adjust(App *a,Rect r,int *value,int maximum,bool double_step);
 void mining_plan_panel(App *a,Rect r);
 void crown_view(App *a,int section);
 void open_outposts(App *a,int site,Pos sector,int crew);

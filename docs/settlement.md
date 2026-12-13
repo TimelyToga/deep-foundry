@@ -45,3 +45,13 @@ The test checks that reserving one pack too many blocks dispatch without spendin
 - Each solar outpost produced 20,160 W. The largest load was 16,420 W per grid. The fleet used 9.72 MJ.
 - Dispatch made 240 packs in eleven orders. Cuts used 138, sector moves used 36, outpost flights used 24 and the two order fees used one each. Together with three starting packs that left 43.
 - The Forge arrived after 7,485 ticks, about four minutes and ten seconds. Loading time now exceeds mining time.
+
+## Eight consecutive Forges
+
+Run `TIMTECH_HELIOS=queue build/check Settlement` after `make check`.
+
+The test starts from the same late-game setup with twelve paid outposts. It adds a lift, a mainframe, a press and production lines. The fixture supplies ingredients for packs, finished components and outposts. The game must mine all ore for eight maximum-size Forges. The queue can extend routes east. It must make its own upgrade plates. The test saves and reloads with active drone cargo after the third ship.
+
+On seed 2177 the queue completed eight launches in 188,715 ticks, or 104.84 simulated minutes. The peak was 98,304 working drones. They mined and delivered 12,582,912 ore. The yard shipped 12,584,960 units including the finished parts. The factory completed 29 jobs and added five solar outposts. The last five launches each needed a new depot.
+
+The test began with 3 packs and the factory made 2,060. Mining and relocation consumed 1,970, freight and launches used 9, deliveries to the original and new outposts used 34, and eight group orders used 8. There were 42 left at the end. The test checks the cargo, inventory, delivery fees and ore credits after the final flight.
