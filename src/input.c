@@ -1,4 +1,5 @@
 #include "app.h"
+#include "experiment.h"
 
 enum Action {
     LEFT,RIGHT,UP,DOWN,JET,INVENTORY,CRAFTING,BUILDINGS,TECHNOLOGY,FIELD_GUIDE,
@@ -117,6 +118,15 @@ static void shortcut(App *a){
     }
     if(key(a,SDL_SCANCODE_F))a->editing=a->panel==PACK||a->panel==PALETTE||a->panel==CONSTRUCT||a->panel==STATION||a->panel==FABRICATE||a->panel==FLEET||(a->panel==DISPATCHER&&(a->tab==0||a->tab==3)&&a->sub);
 }
+// The tools occupy part of the image. Keep the scene centered in the free
+// space without moving the saved camera or changing which chunks simulate.
+static double view_center(const App *a){
+    const Experiment *e=a->experiment;
+    int offset=0;
+    if(e&&e->visible&&a->page==RUNNING&&a->panel==CLOSED&&!a->ui_off)
+        offset=(e->right?-1:1)*(scope_width(a)+20);
+    return (a->screen.w+offset)*.5;
+}
 void controls(App *a){
     Input *in=&a->in;
     Game *g=a->g;
@@ -135,6 +145,7 @@ void controls(App *a){
         }
         return;
     }
+    if(experiment_keys(a))return;
     if(key(a,SDL_SCANCODE_ESCAPE)){
         if(a->page!=RUNNING){leave_menu(a);return;}
         if(a->ui_off){a->ui_off=false;return;}
@@ -197,7 +208,7 @@ void controls(App *a){
         int z=bound(a->cam.zoom+(in->scroll>0?1:-1),1,9);
         if(z!=a->cam.zoom){
             if(a->cam.detached||g->s.p.sandbox){
-                double dx=in->mx-a->screen.w*.5,dy=in->my-a->screen.h*.5;
+                double dx=in->mx-view_center(a),dy=in->my-a->screen.h*.5;
                 a->cam.x+=dx/a->cam.zoom-dx/z;a->cam.y+=dy/a->cam.zoom-dy/z;
             }
             a->cam.zoom=z;
@@ -208,7 +219,7 @@ static void viewport(App *a){
     Camera *c=&a->cam;int z=c->zoom;
     c->x=clamp(c->x,-LIMIT+8192,LIMIT-8192);
     c->y=clamp(c->y,-LIMIT+8192,LIMIT-8192);
-    c->left=(Pos)round(c->x-a->screen.w*.5/z);
+    c->left=(Pos)round(c->x-view_center(a)/z);
     c->top=(Pos)round(c->y-a->screen.h*.5/z);
     a->wx=cursor_x(a);a->wy=cursor_y(a);
 }
@@ -262,6 +273,7 @@ static void advance(App *a,double dt){
         }
         fleet_tick(a);
         a->accum-=1;
+        if(sandbox)experiment_tick(a);
     }
     if(a->accum>8)a->accum=0;
     if(a->trip_item){
@@ -300,10 +312,11 @@ void frame(App *a,double dt){
     paint_world(a);
     if(a->page==RUNNING){
         bool open=a->panel!=CLOSED;
-        if(!a->ui_off&&!open)preview_tool(a);
+        if(!a->ui_off&&!open&&!experiment_placing(a))preview_tool(a);
         if(open)panels(a);
         else if(!a->ui_off)hud(a);
-        if(!open&&a->page==RUNNING&&a->panel==CLOSED&&!a->in.consumed&&(!a->in.ui||a->dragging))
+        if(!open&&a->page==RUNNING&&a->panel==CLOSED&&!experiment_pointer(a)&&
+           !a->in.consumed&&(!a->in.ui||a->dragging))
             world_tools(a);
     }else menu(a);
     tooltip(a);

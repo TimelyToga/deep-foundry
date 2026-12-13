@@ -12,8 +12,8 @@ const char *workshop_hints[WORKSHOP_COUNT]={
     "Place a cell against the lower wire under the cyan diamond. Compare the two flow rates.",
     "Seal the gap in the right kiln with brick. Watch the loose clay inside turn into solid brick.",
     "Pour water into the right tower. Heat makes steam at the floor. Cold plates turn it back into rain.",
-    "Block the beam with plasteel to stop the bore. Erase the obstruction to resume mining.",
-    "Sprinkle iron dust over the center slot. The magnet pulls it out of the sand and onto the upper belt.",
+    "Block the beam at the arrows to stop mining. Right-click to erase the block. A lab loom refills the ore.",
+    "Drop iron dust in the funnel. The magnet sends iron left on the upper belt. Sand goes right.",
     "Feed sand into the left moon. Two powered fold gates deliver it to the far side of the right moon.",
     "Connect the cyan tips with wire. Watch the second bank of emitters light the other half of the crown."
 };
@@ -260,7 +260,11 @@ static void mine(Game *g){
     site(g,8,-2,B_CRATE,0,0);
     put(w,0,-24,circuit_cell(M_SOLAR,1,0));
     row(w,1,15,-24,M_LAMP);
+    for(int s=-1;s<=1;s+=2)
+        for(int j=-1;j<=1;j+=2)
+            line_cells(w,-55,-24+8*s,-55+7*j,-24+15*s,1,M_OPAL);
     for(int i=-2;i<=2;i++){
+        if(!i)continue;
         int x=-55+i*19;
         for(int s=-1;s<=1;s+=2)diamond(w,x,-24+s*(11+abs(i)*4),3,M_CRYSTAL);
     }
@@ -281,10 +285,17 @@ static void mine(Game *g){
             dot(w,x,j,id);
         }
     }
+    /* The sandbox loom samples copper on the left and replaces one
+     * cell at the exposed edge of the shaft on the right. */
+    for(int s=-1;s<=1;s+=2)
+        line_cells(w,34,60,28,60+6*s,1,M_AMETHYST);
+    dot(w,36,60,M_CU_ORE);
+    dot(w,37,60,M_COPY);
 }
 static void harvest(Game *g){
     World *w=&g->w;
-    site(g,-1,-1,B_MAGNET,0,0);
+    Building *magnet=site(g,-1,-1,B_MAGNET,0,0);
+    if(magnet)magnet->level=3;
     power(g,-2,1);
     for(int x=-2;x>=-7;x--)site(g,x,-1,B_BELT,2,0);
     site(g,-8,-1,B_OUTLET,1,0);
@@ -292,6 +303,12 @@ static void harvest(Game *g){
     for(int x=1;x<=6;x++)site(g,x,1,B_BELT,0,0);
     site(g,7,1,B_OUTLET,1,0);
     funnel(w,8,-16,53,M_OPAL);
+    /* A four-cell throat keeps a dense pour within the magnet's
+     * 32 grains per tick even at six cells of fall per tick. */
+    for(int j=0;j<12;j++){
+        row(w,-1-j/2,5-j,-17-j,M_PLASTEEL);
+        row(w,10+j,16+j/2,-17-j,M_PLASTEEL);
+    }
     col(w,-1,0,15,M_HULL_GLASS);
     col(w,16,-16,15,M_HULL_GLASS);
     rect_cells(w,-2,-56,20,22,M_SAND);
@@ -302,6 +319,13 @@ static void harvest(Game *g){
         rect_cells(w,x-5,-37,11,7,M_PLASTEEL);
     }
     rect_cells(w,-100,-68,43,11,M_ECHO);
+    for(int i=0;i<3;i++){
+        int x=34+16*i;
+        for(int s=-1;s<=1;s+=2){
+            line_cells(w,-x,8,-x+6,8+6*s,1,M_ECHO);
+            line_cells(w,x,8,x-6,8+6*s,1,M_OPAL);
+        }
+    }
     bowl(w,-118,61,43,53,M_ECHO);
     bowl(w,118,61,43,25,M_OPAL);
     deck(w,-45,62,32,M_ECHO);

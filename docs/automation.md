@@ -2,7 +2,7 @@
 
 ## Build a first line
 
-Press **B** to build, **R** to rotate a placement and **F** over a machine to open it. **N** shows the fleet. **L** opens blueprints, including the ore line and sixteen-bore mine. Blueprints copy settings. Fill the supply crates after placing one. Press **P** to pause and **.** to advance one tick.
+Press **B** to build, **R** to rotate a placement and **F** over a machine to open it. **N** shows the fleet. **L** opens blueprints, including the ore line and sixteen-bore mine. Blueprints copy settings. Fill the supply crates after placing one. Sandbox and Laboratory can also [copy the contents](creative-plans.md). Press **P** to pause and **.** to advance one tick.
 
 Start with a **Field crate → Wooden belt → Stamp crusher → Wooden belt → Field crate**. Place the five buildings side by side. Point both belts to the right. Hold **Alt** to see the arrows. Open a building and use **Rotate** to change its direction.
 
@@ -67,7 +67,7 @@ Point the **Steam bore** at a deposit. Feed steam from the side and place an out
 
 Upgraded bores can use electricity once you research it. They use steam first. Your level of technology still limits rock hardness. Widen a mine with parallel bores, then combine the lifts onto a shared line. Keep an eye on the last receiver. An overloaded trunk eventually stops the cutters.
 
-The large sandbox mine has sixteen bores, four steam plants and two wire lines. Its deposits and feeder crates are finite. To extend the example, move the bores to fresh ore and refill the coal, water and charcoal crates.
+In the Laboratory, **Daylight Mine** uses a creative matter loom to refill its ore while you experiment with the light switch. The large sandbox mine has sixteen bores, four steam plants and two wire lines. Its deposits and feeder crates are finite. To extend the example, move the bores to fresh ore and refill the coal, water and charcoal crates.
 
 ## Supply electricity
 

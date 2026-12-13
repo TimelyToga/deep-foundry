@@ -10,6 +10,7 @@ int test_outpost(void);
 int test_settlement(void);
 int test_jobs(void);
 int test_sim(void);
+int test_casting(void);
 int test_labs(void);
 int test_circuit(void);
 int test_annex(void);
@@ -39,7 +40,7 @@ int main(int argc,char **argv){
     if(argc>1&&!strcmp(argv[1],"--balance"))return report_balance();
     if(argc>1&&!strcmp(argv[1],"Journey"))return test_journey();
     struct {const char *name;int(*run)(void);} suites[]={
-        {"Terrain",test_terrain},{"Belt",test_belt_world},{"Crown",test_crown},{"Starport",test_starport},{"Armada",test_armada},{"Routes",test_routes},{"Matter",test_sim},{"Experiments",test_labs},
+        {"Terrain",test_terrain},{"Belt",test_belt_world},{"Crown",test_crown},{"Starport",test_starport},{"Armada",test_armada},{"Routes",test_routes},{"Matter",test_sim},{"Casting",test_casting},{"Experiments",test_labs},
         {"Circuits",test_circuit},{"Annex",test_annex},{"Workshop",test_workshop},{"Bridge",test_bridge},{"Supplies",test_procure},{"Sourcing",test_sourcing},{"Bench",test_bench_order},
         {"Manufacturing",test_jobs},{"Logistics",test_factory},{"Refuel",test_refuel},{"Outposts",test_outpost},
         {"Settlement",test_settlement},{"Dispatch",test_dispatch},

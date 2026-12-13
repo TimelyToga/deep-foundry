@@ -1,9 +1,11 @@
 #include "app.h"
 #include "fieldwork.h"
 #include "procure.h"
+#include <errno.h>
 
 // The same layout records serve the clipboard, disk library and undo history.
-// They contain settings only. Cargo, fuel, work and stored power never travel.
+// Keep Site and Grain compatible with existing TTSCH01 files. Creative
+// copies can add a sparse list of occupied slots after the normal payload.
 enum {
     HISTORY = 64,
     MEMORY = 96 * 1024 * 1024,
@@ -27,11 +29,19 @@ typedef struct {
     Cell v;
 } Grain;
 typedef struct {
+    uint16_t site, slot; // slot STOCK is the moving packet on a belt or pipe
+    Id id;
+    uint16_t n;
+} Load;
+_Static_assert(MAX_BUILDINGS - 1 <= UINT16_MAX && BATCH <= UINT16_MAX, "Plan load fields too small");
+typedef struct {
     char name[NAME];
     int w, h, n, m;
     Site *site;
     Grain *grain;
     int sites, grains; // allocated counts
+    Load *load;
+    uint32_t loads, capacity;
 } Layout;
 typedef struct {
     Pos x, y;
@@ -45,7 +55,7 @@ typedef struct {
 typedef struct Editor {
     Stroke undo[HISTORY], current;
     int count, index;
-    bool overflow, used_brush, listed;
+    bool overflow, used_brush, listed, copy_contents;
     uint32_t brush_tick;
     Tool tool;
     int shape;
@@ -62,19 +72,33 @@ static Editor *editor(App *a) {
 static void drop(Layout *l) {
     free(l->site);
     free(l->grain);
+    free(l->load);
     *l = (Layout){0};
 }
+void editor_clear_history(App *a) {
+    a->dragging = a->erasing = false;
+    if (a->panel == SCHEMATICS) {
+        a->modal = 0;
+        a->editing = false;
+        a->search[0] = 0;
+    }
+    Editor *e = a->editor;
+    if (!e) return;
+    drop(&e->current.l);
+    for (int i = 0; i < e->count; i++)
+        drop(&e->undo[i].l);
+    e->current = (Stroke){0};
+    e->index = e->count = 0;
+    e->overflow = e->used_brush = false;
+}
 void editor_destroy(App *a) {
+    editor_clear_history(a);
     Editor *e = a->editor;
     if (!e) return;
     drop(&e->clip);
     drop(&e->shown);
-    drop(&e->current.l);
-    for (int i = 0; i < e->count; i++)
-        drop(&e->undo[i].l);
     free(e);
     a->editor = NULL;
-    a->dragging = false;
 }
 static Site settings(Game *g, Building *b, int x, int y) {
     return (Site){x, y, b->recipe, b->filter, b->kind, b->dir, target_level(g, b), b->disabled};
@@ -108,8 +132,50 @@ static bool append_grain(Layout *l, Grain v, int limit) {
     l->grain[l->m++] = v;
     return true;
 }
+static bool valid_load(int kind, Load v) {
+    bool lane = kind == B_BELT || kind == B_LIFT || kind == B_SPLITTER || kind == B_SORTER || kind == B_PIPE;
+    return v.id > M_FRAME && v.id < ITEM_COUNT && v.n && v.n <= BATCH &&
+           (lane ? (v.slot == STOCK || v.slot == 0) : v.slot < STOCK);
+}
+static bool append_load(Layout *l, Load v) {
+    if (l->loads == l->capacity) {
+        int n = max_i(8, 2 * l->capacity);
+        Load *p = realloc(l->load, n * sizeof(*p));
+        if (!p) return false;
+        l->load = p;
+        l->capacity = n;
+    }
+    l->load[l->loads++] = v;
+    return true;
+}
+static bool capture_contents(Layout *l, const Building *b) {
+    for (int j = 0; j <= STOCK; j++) {
+        Stack s = j == STOCK ? b->cargo : b->slots[j];
+        if (!s.n) continue;
+        Load v = {l->n - 1, j, s.id, s.n};
+        if (s.n < 0 || s.n > BATCH || !valid_load(b->kind, v) || !append_load(l, v)) return false;
+    }
+    return true;
+}
+// Only creative placement and its redo may create stock. Keep the original
+// slot numbers so dispatch bins, drill steam and queued packets stay distinct.
+static void restore_contents(App *a, const Layout *l, int site, uint32_t *next, Building *b, bool keep) {
+    if (!a->g->s.p.sandbox) return;
+    while (*next < l->loads && l->load[*next].site == site) {
+        Load v = l->load[(*next)++];
+        if (!b || b->ghost) continue;
+        Stack *s = v.slot == STOCK ? &b->cargo : &b->slots[v.slot];
+        *s = (Stack){v.id, v.n};
+        Editor *e = a->editor;
+        if (keep && !e->overflow) {
+            Layout *history = &e->current.l;
+            v.site = history->n - 1; // earlier blocked sites were skipped
+            if (!append_load(history, v)) e->overflow = true;
+        }
+    }
+}
 static size_t memory(Layout *l) {
-    return l->sites * sizeof(Site) + l->grains * sizeof(Grain);
+    return l->sites * sizeof(Site) + l->grains * sizeof(Grain) + l->capacity * sizeof(Load);
 }
 static void finish(App *a) {
     Editor *e = a->editor;
@@ -262,6 +328,12 @@ static bool dismantle(App *a, Stroke *s) {
         sites[i] = building_at(g, s->x + q.x, s->y + q.y);
     }
     bool ok = may_remove(g, sites, s->l.n);
+    // Undo should not send the creative copy's initial stock to the pack.
+    if (ok && g->s.p.sandbox)
+        for (uint32_t i = 0; i < s->l.loads; i++) {
+            Load v = s->l.load[i];
+            stock_take(sites[v.site], v.id, v.n);
+        }
     for (int i = s->l.n - 1; ok && i >= 0; i--)
         ok = remove_building(g, sites[i]);
     free(sites);
@@ -326,11 +398,14 @@ void edit_undo(App *a, bool redo) {
                 q->v = old;
             }
         }
-    if (!removing)
+    if (!removing) {
+        uint32_t next = 0;
         for (int i = 0; i < l->n; i++) {
             Site q = l->site[i];
-            install(a, s->x + q.x, s->y + q.y, q, false, &budget);
+            Building *b = install(a, s->x + q.x, s->y + q.y, q, false, &budget);
+            restore_contents(a, l, i, &next, b, false);
         }
+    }
     e->index += redo ? 1 : -1;
     notice(g, CYAN, "%s   /   %d machines   %d cells", redo ? "Redone" : "Undone", l->n, l->m);
     report_budget(g, budget);
@@ -348,7 +423,10 @@ static uint32_t hash_bytes(uint32_t h, const void *buf, size_t size) {
 static uint32_t checksum(const Header *h, Layout *l) {
     uint32_t sum = hash_bytes(2166136261u, h, offsetof(Header, checksum));
     sum = hash_bytes(sum, l->site, l->n * sizeof(Site));
-    return hash_bytes(sum, l->grain, l->m * sizeof(Grain));
+    sum = hash_bytes(sum, l->grain, l->m * sizeof(Grain));
+    if (!l->loads) return sum;
+    sum = hash_bytes(sum, &l->loads, sizeof l->loads);
+    return hash_bytes(sum, l->load, l->loads * sizeof(Load));
 }
 static void path_for(App *a, int slot, char path[2100]) {
     snprintf(path, 2100, "%s/plan-%02d.dat", a->folder, slot + 1);
@@ -356,6 +434,7 @@ static void path_for(App *a, int slot, char path[2100]) {
 static bool store_plan(App *a, Layout *l, int slot, const char *name) {
     if (!a->folder[0] || (!l->n && !l->m) || slot < 0 || slot >= CUSTOM) return false;
     Header h = {"TTSCH01", "", l->w, l->h, l->n, l->m, ITEM_COUNT, B_COUNT, recipe_count};
+    if (l->loads) memcpy(h.magic, "TTSCH02", sizeof h.magic);
     snprintf(h.name, NAME, "%.*s", NAME - 1, name[0] ? name : l->name);
     h.checksum = checksum(&h, l);
     char path[2100], tmp[2120];
@@ -365,7 +444,9 @@ static bool store_plan(App *a, Layout *l, int slot, const char *name) {
     if (!f) return false;
     bool ok = fwrite(&h, sizeof h, 1, f) == 1 &&
               (!l->n || fwrite(l->site, sizeof(Site), l->n, f) == (size_t)l->n) &&
-              (!l->m || fwrite(l->grain, sizeof(Grain), l->m, f) == (size_t)l->m);
+              (!l->m || fwrite(l->grain, sizeof(Grain), l->m, f) == (size_t)l->m) &&
+              (!l->loads || (fwrite(&l->loads, sizeof l->loads, 1, f) == 1 &&
+                             fwrite(l->load, sizeof(Load), l->loads, f) == l->loads));
     if (fclose(f) || !ok || rename(tmp, path)) {
         remove(tmp);
         return false;
@@ -378,13 +459,15 @@ static bool read_plan(App *a, int slot, Layout *out) {
     char path[2100];
     path_for(a, slot, path);
     FILE *f = fopen(path, "rb");
+    // Only a missing file means a free slot. Preserve unreadable designs.
+    if (!out && (f || errno != ENOENT)) snprintf(a->editor->saved[slot].name, NAME, "Unreadable design");
     if (!f) return false;
-    // A failed read must not turn an older or damaged plan into a free slot.
-    if (!out) snprintf(a->editor->saved[slot].name, NAME, "Unreadable design");
     Header h;
     Layout l = {0};
     bool ok = false;
-    if (fread(&h, sizeof h, 1, f) != 1 || memcmp(h.magic, "TTSCH01", 8) || !h.name[0] || h.name[NAME - 1] ||
+    if (fread(&h, sizeof h, 1, f) != 1) goto done;
+    bool loaded = !memcmp(h.magic, "TTSCH02", 8);
+    if ((!loaded && memcmp(h.magic, "TTSCH01", 8)) || (loaded && !h.n) || !h.name[0] || h.name[NAME - 1] ||
         !h.w || !h.h || h.w > SPAN || h.h > SPAN || (!h.n && !h.m) || h.n > MAX_BUILDINGS || h.m > CELLS ||
         h.items != ITEM_COUNT || h.machines != B_COUNT || h.recipes != (unsigned)recipe_count ||
         (h.n && (h.w % TILE || h.h % TILE)) || h.m > h.w * h.h || h.n > (h.w / TILE) * (h.h / TILE))
@@ -407,6 +490,12 @@ static bool read_plan(App *a, int slot, Layout *out) {
         l.grain = malloc(l.m * sizeof(Grain));
         if (!l.grain || fread(l.grain, sizeof(Grain), l.m, f) != (size_t)l.m) goto done;
     }
+    if (loaded) {
+        if (fread(&l.loads, sizeof l.loads, 1, f) != 1 || !l.loads || l.loads > h.n * (STOCK + 1)) goto done;
+        l.capacity = l.loads;
+        l.load = malloc(l.loads * sizeof(Load));
+        if (!l.load || fread(l.load, sizeof(Load), l.loads, f) != l.loads) goto done;
+    }
     if (fgetc(f) != EOF || ferror(f) || checksum(&h, &l) != h.checksum) goto done;
     for (int i = 0; i < l.n; i++) {
         Site q = l.site[i];
@@ -420,6 +509,14 @@ static bool read_plan(App *a, int slot, Layout *out) {
         if (q.x < 0 || q.y < 0 || q.x >= l.w || q.y >= l.h || !q.v.id || q.v.id >= MAT_COUNT ||
             q.v.id == M_FRAME || q.v.t < -273 || q.v.t > 9000)
             goto done;
+    }
+    for (uint32_t i = 0; i < l.loads; i++) {
+        Load v = l.load[i];
+        if (v.site >= l.n || !valid_load(l.site[v.site].kind, v)) goto done;
+        if (i) {
+            Load prev = l.load[i - 1];
+            if (prev.site > v.site || (prev.site == v.site && prev.slot >= v.slot)) goto done;
+        }
     }
     *out = l;
     ok = true;
@@ -589,6 +686,9 @@ static bool example(Layout *l, int id) {
         }
     return true;
 }
+static bool copying_contents(App *a) {
+    return a->g->s.p.sandbox && (a->editor->copy_contents || a->in.alt);
+}
 static void capture(App *a) {
     Game *g = a->g;
     Editor *e = a->editor;
@@ -601,6 +701,11 @@ static void capture(App *a) {
         Building *b = &g->s.buildings[i];
         if (b->kind && b->x >= snap(x) && b->x <= x1 && b->y >= snap(y) && b->y <= y1) {
             if (!append_site(&l, settings(g, b, (int)(b->x - snap(x)), (int)(b->y - snap(y))))) goto too_big;
+            if (copying_contents(a) && !b->ghost && !capture_contents(&l, b)) {
+                drop(&l);
+                notice(g, GOLD, "Could not copy the contents. Previous selection kept.");
+                return;
+            }
         }
     }
     Pos ox = l.n ? snap(x) : x, oy = l.n ? snap(y) : y;
@@ -623,7 +728,8 @@ static void capture(App *a) {
     drop(&e->clip);
     e->clip = l;
     e->choice = e->offset = e->parts_offset = 0;
-    notice(g, CYAN, "Copied %d machines and %d cells   /   R rotates   /   Click to place", l.n, l.m);
+    notice(g, CYAN, "Copied %d machines%s and %d cells   /   R rotates   /   Click to place",
+           l.n, l.loads ? " with contents" : "", l.m);
     select_tool(a, PASTE, 0);
     chime(g, SND_SCAN);
     return;
@@ -741,12 +847,14 @@ static void stamp(App *a) {
             }
             write_cell(a, at.x, at.y, q.v);
         }
+    uint32_t next = 0;
     for (int j = 0; j < l->n; j++) {
         Site q = l->site[j];
         Point at = rotate(l, a->dir, p, q.x, q.y, TILE);
         q.dir = (q.dir + a->dir) & 3;
         if (dig) q.flags |= SITE_DIG;
         Building *b = install(a, at.x, at.y, q, true, &budget);
+        restore_contents(a, l, j, &next, b, true);
         if (b) {
             if (excavating(b)) digging++;
             if (b->ghost)
@@ -1042,6 +1150,10 @@ static void caption(App *a, int x, int y, const char *s, Color ink, const char *
     int w = max_i(width(BOLD, 16, s), detail ? width(BOLD, 16, detail) : 0);
     w = min_i(w + 18, c->w - 8);
     int h = detail ? 49 : 27, top = detail ? 146 : 4, bottom = c->h - h - (detail ? 235 : 4);
+    if (a->g->s.p.sandbox && (a->tool == SELECT || a->tool == PASTE)) {
+        top = 146;
+        bottom = c->h - h - 112;
+    }
     int u = bound(x, 4, c->w - w - 4), v = bound(y, top, bottom);
     if (inside((Rect){u - 3, v - 3, w + 6, h + 7}, a->in.mx, a->in.my)) {
         v = a->in.my - h - 9;
@@ -1201,6 +1313,9 @@ static void preview_stamp(App *a) {
                  n - plans - blocked, plans, blocked);
     else
         snprintf(buf, sizeof buf, "%d cells   /   R rotate", m);
+    if (l->loads)
+        snprintf(buf + strlen(buf), sizeof buf - strlen(buf), "  /  %s",
+                 g->s.p.sandbox ? "With contents" : "Starts empty");
     if (budget.pending || budget.queued)
         snprintf(buf + strlen(buf), sizeof buf - strlen(buf), "  /  Upgrades  %d queued, %d manual",
                  budget.queued, budget.pending);
@@ -1260,6 +1375,9 @@ void preview_tool(App *a) {
         else
             snprintf(buf, sizeof buf, "Drag to copy%s",
                      g->s.p.sandbox ? "   /   Shift for machines only" : " machines");
+        if (g->s.p.sandbox)
+            snprintf(buf + strlen(buf), sizeof buf - strlen(buf), "   /   %s",
+                     copying_contents(a) ? "With contents" : "Alt / Option for contents");
         badge(a, left + 6, top + 10, buf, CYAN);
         return;
     }
@@ -1413,12 +1531,15 @@ static bool copy_to_clipboard(App *a, Layout *l) {
     copy.sites = l->n;
     copy.grain = l->m ? malloc(sizeof(Grain) * l->m) : NULL;
     copy.grains = l->m;
-    if ((l->n && !copy.site) || (l->m && !copy.grain)) {
+    copy.load = l->loads ? malloc(sizeof(Load) * l->loads) : NULL;
+    copy.capacity = l->loads;
+    if ((l->n && !copy.site) || (l->m && !copy.grain) || (l->loads && !copy.load)) {
         drop(&copy);
         return false;
     }
     if (l->n) memcpy(copy.site, l->site, sizeof(Site) * l->n);
     if (l->m) memcpy(copy.grain, l->grain, sizeof(Grain) * l->m);
+    if (l->loads) memcpy(copy.load, l->load, sizeof(Load) * l->loads);
     drop(&e->clip);
     e->clip = copy;
     return true;
@@ -1455,9 +1576,11 @@ static void library_list(App *a, Rect r) {
         else
             tool_icon(c, id ? PASTE : SELECT, x, y + 10, 31, ink);
         const char *name = id == 0 ? "Clipboard" : builtin ? examples[id - 1].name : e->saved[slot].name;
+        bool loaded = id == 0 ? e->clip.loads != 0 : !builtin && !memcmp(e->saved[slot].magic, "TTSCH02", 8);
         fit(c, x + 42, y + 4, row.w - 62, BOLD, 19, active ? ink : WHITE, name);
         fit(c, x + 42, y + 27, row.w - 62, REG, 16, active ? WHITE : MUTED,
-             id == 0   ? "Latest selection"
+             loaded    ? (a->g->s.p.sandbox ? "With contents" : "Starts empty")
+             : id == 0 ? "Latest selection"
              : builtin ? techs[machines[examples[id - 1].icon].tech].name
                        : "Saved design");
         if (click(a, row)) choose_plan(a, id);
@@ -1511,26 +1634,32 @@ static void miniature(App *a, Layout *l, Rect r) {
 static void bill(App *a, Layout *l, Rect r) {
     Canvas *c = &a->screen;
     Editor *e = a->editor;
-    const char *tabs[] = {"Machines", "Parts"};
-    int t = tab_buttons(a, (Rect){r.x, r.y, r.w, 33}, tabs, 2, e->parts_tab);
+    const char *tabs[] = {"Machines", "Parts", "Stock"};
+    int tabs_n = l->loads && a->g->s.p.sandbox ? 3 : 2;
+    int t = tab_buttons(a, (Rect){r.x, r.y, r.w, 33}, tabs, tabs_n, e->parts_tab < tabs_n ? e->parts_tab : 0);
     if (t != e->parts_tab) {
         e->parts_tab = t;
         e->parts_offset = 0;
     }
     int counts[ITEM_COUNT] = {0}, ids[ITEM_COUNT], n = 0, plates = 0, tier = 0;
-    for (int i = 0; i < l->n; i++) {
-        int k = l->site[i].kind, level = l->site[i].level;
-        plates += level * (level + 1);
-        tier = max_i(tier, 2 * level - 1);
-        if (t)
-            for (int j = 0; j < 3; j++) {
-                Stack s = machines[k].cost[j];
-                counts[s.id] += s.n;
-            }
-        else
-            counts[k]++;
+    if (t == 2) {
+        for (uint32_t i = 0; i < l->loads; i++)
+            counts[l->load[i].id] += l->load[i].n;
+    } else {
+        for (int i = 0; i < l->n; i++) {
+            int k = l->site[i].kind, level = l->site[i].level;
+            plates += level * (level + 1);
+            tier = max_i(tier, 2 * level - 1);
+            if (t)
+                for (int j = 0; j < 3; j++) {
+                    Stack s = machines[k].cost[j];
+                    counts[s.id] += s.n;
+                }
+            else
+                counts[k]++;
+        }
+        if (t) counts[P_PLATE] += plates;
     }
-    if (t) counts[P_PLATE] += plates;
     for (int i = 1; i < (t ? ITEM_COUNT : B_COUNT); i++)
         if (counts[i]) ids[n++] = i;
     r.y += 41;
@@ -1563,7 +1692,9 @@ static void bill(App *a, Layout *l, Rect r) {
         fit(c, r.x + 33, y + 4, r.w - 50 - width(BOLD, 17, buf), REG, 17, ok ? WHITE : GOLD, name);
         right_text(c, r.x + r.w - 11, y + 4, BOLD, 17, ok ? CYAN : GOLD, buf);
         if (over(a, (Rect){r.x, y, r.w, 30})) {
-            if (t)
+            if (t == 2)
+                tip(a, name, "Each copy starts with %d", counts[i]);
+            else if (t)
                 tip(a, name, "Required %d    /    In pack %d", counts[i], inventory(a->g, i));
             else if (!ok)
                 tip(a, name, "Research %s", techs[machines[i].tech].name);
@@ -1677,8 +1808,16 @@ void schematic_panel(App *a, Rect area) {
     Canvas *c = &a->screen;
     int x = area.x, y = area.y, w = area.w, h = area.h, bottom = y + h;
     int list = bound(w / 4, 224, 270);
-    library_list(a, (Rect){x, y, list, h - 55});
     bool campaign = !a->g->s.p.sandbox;
+    library_list(a, (Rect){x, y, list, h - (campaign ? 55 : 98)});
+    if (!campaign) {
+        Rect toggle = {x, bottom - 84, list - 10, 36};
+        if (button(a, toggle, e->copy_contents ? "Copy contents     ON" : "Copy contents     OFF",
+                   CYAN, e->copy_contents))
+            e->copy_contents = !e->copy_contents;
+        if (over(a, toggle))
+            tip(a, "New copies", "Include machine stock and cargo. To do this once, hold Alt or Option while dragging.");
+    }
     if (campaign && button(a, (Rect){x + list / 2, bottom - 40, list / 2 - 10, 40}, "U  Supplies", GOLD, false)) {
         open_panel(a, SUPPLIES);a->tab=1;
         return;
@@ -1699,17 +1838,25 @@ void schematic_panel(App *a, Rect area) {
     int extra = campaign ? 24 : 0;
     miniature(a, l, (Rect){x, y + 42, w - parts - 14, h - 190 - extra});
     bill(a, l, (Rect){x + w - parts, y + 42, parts, h - 190 - extra});
-    const char *help = e->choice > 0 && e->choice <= EXAMPLES
-                           ? examples[e->choice - 1].help
-                           : a->g->s.p.sandbox
-                               ? "Drag to copy an area. Hold Shift for machines only. To edit a saved design, "
-                                 "place it, change it and copy the result."
-                               : "Click to build on clear ground. Plans wait for parts and upgrade when plates "
-                                 "are available. Undo cancels plans but cannot restore terrain or spent fuel.";
+    const char *help;
+    if (e->choice > 0 && e->choice <= EXAMPLES)
+        help = examples[e->choice - 1].help;
+    else if (!campaign && l->loads)
+        help = "Each copy starts with the saved stock and cargo. The Copy contents switch affects new selections only.";
+    else if (!campaign)
+        help = "Turn on Copy contents before selecting machines to include their stock and cargo. "
+               "Hold Shift to leave out loose matter.";
+    else if (l->loads)
+        help = "Expedition builds machines only. Stock and cargo stay in the design for Sandbox and Laboratory. "
+               "Parts and upgrades still cost materials.";
+    else
+        help = "Click to build on clear ground. Plans wait for parts and upgrade when plates "
+               "are available. Undo cancels plans but cannot restore terrain or spent fuel.";
     wrap(c, x, bottom - 139 - extra, w, REG, 18, WHITE, help);
     char hint[144];
     if (a->g->s.p.sandbox)
-        snprintf(hint, sizeof hint, "R rotates. Right-click to finish. Machines start empty.");
+        snprintf(hint, sizeof hint, "R rotates. Right-click to finish. %s",
+                 l->loads ? "Stock shows what each copy contains." : l->n ? "Machines start empty." : "");
     else if (unlocked(a->g, T_ROBOTICS))
         snprintf(hint, sizeof hint, "Shift-click to dig, then build. One cell pack clears %d sites. Dismantle to cancel.",
                  excavation_batch(a->g));

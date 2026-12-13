@@ -93,6 +93,7 @@ typedef struct App {
     struct Painter *painter;
     struct Fleet *fleet;
     struct Industry *industry;
+    struct Experiment *experiment;
 } App;
 static inline bool key(App *a,int k){return k>0&&k<SDL_NUM_SCANCODES&&a->in.pressed[k];}
 static inline bool held(App *a,int k){return k>0&&k<SDL_NUM_SCANCODES&&a->in.down[k];}
@@ -145,6 +146,7 @@ void world_tools(App *a);
 bool descending(App *a);
 void preview_tool(App *a);
 void editor_destroy(App *a);
+void editor_clear_history(App *a);
 void edit_undo(App *a,bool redo);
 void schematic_panel(App *a,Rect area);
 void fleet_panel(App *a,Rect area);

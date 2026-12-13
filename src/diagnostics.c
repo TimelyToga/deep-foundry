@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "app.h"
+#include "experiment.h"
 #include "relay.h"
 #include "drones.h"
 #include "crown.h"
@@ -17,6 +18,7 @@ static void render(App *a,double dt){
 static void simulate(App *a,int ticks){
     for(int j=0;j<ticks;j++){
         tick_game(a->g,0,0,false);
+        experiment_tick(a);
         fleet_tick(a);
     }
     a->time=ticks/30.;
@@ -77,6 +79,20 @@ static bool scene(App *a,const char *name){
         if(!strcmp(name,"labs")||!strcmp(name,"annex")||!strcmp(name,"workshop")){
             push_page(a,EXPERIMENTS);a->lab_page=!strcmp(name,"workshop")?2:!strcmp(name,"annex");
         }
+    }else if(!strcmp(name,"scope")||!strcmp(name,"traces")||!strcmp(name,"casting")||!strcmp(name,"monitor")){
+        int index=!strcmp(name,"scope")?22:!strcmp(name,"traces")?23:!strcmp(name,"casting")?2:26;
+        new_game(a,2177,true,EMPTY,index);
+        scope_show(a,true);
+        if(!experiment_set(a))return false;
+        if(index==22)spray(a->g,-88,-37,2,M_WATER);
+        if(index==23){
+            simulate(a,275);
+            if(!experiment_reset(a,false))return false;
+            spray(a->g,3,23,0,M_CELL);
+        }
+        if(index==2)a->experiment->span=2;
+        simulate(a,index==2?900:index==22?212:224);
+        a->paused=false;
     }else if(!strncmp(name,"lab",3)&&name[3]>='0'&&name[3]<='9'){
         char *end=NULL;long lab_id=strtol(name+3,&end,10);
         if(*end||lab_id<0||lab_id>=LAB_COUNT)return false;
@@ -477,6 +493,8 @@ static int circuit_input(App *a){
 static void tap_at(App *a,int x,int y){
     pointer(a,x,y,true);pointer(a,x,y,false);
 }
+#include "../tests/creative_plans.h"
+#include "../tests/experiment_input.h"
 static int orbit_input(App *a){
     Game *g=a->g;
     int w=bound(a->screen.w-92,984,1184),h=bound(a->screen.h-80,616,812);
@@ -781,6 +799,8 @@ static int selftest(App *a){
     tap(a,SDL_SCANCODE_N);VERIFY(a->panel==FLEET);
     render(a,.04);
     VERIFY(!circuit_input(a));
+    VERIFY(!experiment_input(a));
+    VERIFY(!creative_plans_input(a));
     VERIFY(!orbit_input(a));
     VERIFY(!logistics_input(a));
     VERIFY(!supply_input(a));
@@ -798,7 +818,7 @@ int game_diagnostics(App *a,const char *capture,const char *image,const char *ga
         if(mkdir(gallery,0755)<0&&errno!=EEXIST)return 1;
         const char *scenes[]={"title","choose","labs","settings","game","guide","steam","trips","tech","pack","craft","build",
             "palette","controls","survey","mine","station","fleet","plans","night","beacon","deep","islands","projects","orders","restock",
-            "lab0","lab1","lab2","lab3","lab4","lab5","lab6","lab7","lab8","lab9","annex","belt0","belt2","belt4","belt7","port1","constellation","circuit","switches","sensor","keys","supplies","manifest","inputs","powerloss","crown","crownready","ring","shipyard",
+            "lab0","lab1","lab2","lab3","lab4","lab5","lab6","lab7","lab8","lab9","scope","traces","casting","monitor","annex","belt0","belt2","belt4","belt7","port1","constellation","circuit","switches","sensor","keys","supplies","manifest","inputs","powerloss","crown","crownready","ring","shipyard",
             "lab10","lab11","lab12","lab13","lab14","lab15","lab16","lab17","lab18","lab19",
             "workshop","lab20","lab21","lab22","lab23","lab24","lab25","lab26","lab27","lab28","lab29","district","pause","orbit","ending",
             "portship0","portship1ready","portship2","portship3launch","portship3fleet","outposts","ringdrop","redeploy","rain","covered","cells","workorder","fieldsite",

@@ -1,6 +1,7 @@
 #define _DARWIN_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "app.h"
+#include "experiment.h"
 #include "relay.h"
 #include <sys/stat.h>
 #include <errno.h>
@@ -35,6 +36,7 @@ void activate_shortcut(App *a,int slot){
     if(a->panel==CLOSED)a->hotkey=slot;
 }
 static void reset_view(App *a){
+    experiment_destroy(a);
     a->speed=1;a->paused=false;a->step=false;a->accum=0;a->overlay=NORMAL;
     a->ui_off=false;a->page=RUNNING;a->panel=CLOSED;a->bind=-1;a->selection=0;
     a->grid=a->prefs.grid;a->started=true;a->editing=false;a->dragging=false;a->erasing=false;
@@ -245,6 +247,7 @@ void leave_menu(App *a){
     a->in.consumed=true;a->editing=false;a->selection=0;a->bind=-1;
 }
 static void menu_world(App *a){
+    experiment_destroy(a);
     editor_destroy(a);fleet_destroy(a);
     game_free(a->g);game_init(a->g,2177,PLANET,false);
     a->g->silent=true;
@@ -309,6 +312,7 @@ void setup(App *a,const char *assets,const char *folder,int w,int h){
     read_slots(a);menu_world(a);
 }
 void teardown(App *a){
+    experiment_destroy(a);
     industry_destroy(a);fleet_destroy(a);editor_destroy(a);painter_destroy(a);dispose(&a->screen);
     dispose(&a->postcards);dispose(&a->prospect);
     game_free(a->g);free(a->g);fonts_close();

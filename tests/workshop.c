@@ -86,25 +86,38 @@ static bool exercise(Game *g,int i){
     }
     case 6:{
         Building *b=at_tile(g,2,-2);
+        Building *crate=at_tile(g,8,-2);
         CHECK(b->made);
-        CHECK(spray(g,-55,-24,2,brush));
-        run(g,90);
-        uint64_t made=b->made;
-        run(g,70);
-        CHECK(b->status==PAUSED&&b->made==made);
-        CHECK(dig(g,-55,-24,2));
-        run(g,95);
-        CHECK(b->made>made&&stock_count(at_tile(g,8,-2),M_CU_ORE)>0);
+        /* Try again after the original seam would have run dry. */
+        for(int pass=0;pass<2;pass++){
+            if(pass)run(g,900);
+            CHECK(b->status==WORKING);
+            CHECK(spray(g,-55,-24,2,brush));
+            run(g,90);
+            uint64_t made=b->made;
+            run(g,70);
+            CHECK(b->status==PAUSED&&b->made==made);
+            int stored=stock_count(crate,M_CU_ORE);
+            CHECK(dig(g,-55,-24,2));
+            run(g,95);
+            CHECK(b->made>made&&stock_count(crate,M_CU_ORE)>stored);
+        }
         break;
     }
     case 7:{
-        uint64_t start=at_tile(g,-1,-1)->made;
-        CHECK(spray(g,8,-49,2,brush));
-        run(g,500);
-        CHECK(at_tile(g,-1,-1)->made>start);
-        CHECK(count(w,M_FE_DUST,-159,16,-76,60)>0);
-        CHECK(count(w,M_SAND,76,32,159,60)>100);
-        CHECK(!count(w,M_SAND,-159,16,-76,60));
+        Building *magnet=at_tile(g,-1,-1);
+        int iron=80;
+        for(int pass=0;pass<2;pass++){
+            /* One default tap, then a full brush after the sand clears. */
+            CHECK(spray(g,8,-49,pass?8:2,brush));
+            iron+=pass?197:13;
+            run(g,500);
+            CHECK(magnet->made==(uint64_t)iron);
+            CHECK(count(w,M_FE_DUST,-159,16,-76,60)==iron);
+            CHECK(count(w,M_SAND,76,32,159,60)==360);
+            CHECK(!count(w,M_SAND,-159,16,-76,60));
+            CHECK(!count(w,M_FE_DUST,76,32,159,60));
+        }
         break;
     }
     case 8:

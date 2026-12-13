@@ -107,6 +107,13 @@ struct Chunk {
 };
 typedef struct { Pos x,y; int size; Color color; } Burst;
 enum Terrain { PLANET, FLAT, EMPTY };
+// Transient, read-only observations. A paused cell cannot emit a pulse even
+// if the world clock is at a multiple of its programmed period.
+enum { MAX_PROBES=4 };
+typedef struct {
+    Pos x[MAX_PROBES],y[MAX_PROBES];
+    unsigned enabled,high;
+} PulseSamples;
 typedef struct {
     uint32_t seed, tick, frame;
     int terrain, gravity;
@@ -121,6 +128,7 @@ typedef struct {
     uint64_t changed, transitions;
     int pollution;
     uint8_t observed[MAT_COUNT];
+    PulseSamples pulses;
 } World;
 enum Region {GARDEN, DUNES, FROST, FEN, CINDER, REEF, SPIRES, RUINS, BIOMES};
 enum {TIERS=8};

@@ -1,4 +1,5 @@
 #include "app.h"
+#include "experiment.h"
 #include "solar.h"
 #include "crown.h"
 #include "port.h"
@@ -248,8 +249,9 @@ static void clock_controls(App *a){
 }
 static void sandbox(App *a){
     Canvas *c=&a->screen;World *w=&a->g->w;
-    Rect r={14,14,clamp(c->w/3-20,328,430),a->lab>=0?117:77};
+    Rect r={14,14,scope_width(a),a->lab>=0?117:77};
     if(a->lab>=0)r.h=82+wrap(NULL,0,0,r.w-28,REG,16,WHITE,lab_note(a->lab));
+    r.h+=35;
     pane(a,r);
     const char *title=lab_title(a->lab);
     text(c,r.x+12,r.y+6,BOLD,21,WHITE,title);
@@ -258,7 +260,7 @@ static void sandbox(App *a){
         const char *s=lab_note(a->lab);
         wrap(c,r.x+12,r.y+33,r.w-28,REG,16,MUTED,s);
     }
-    int y=r.y+r.h-36;
+    int y=r.y+r.h-71;
     const char *gravity[]={"Gravity up","Zero G","Gravity down","Heavy G"};
     if(button(a,(Rect){r.x+9,y,112,28},gravity[bound(w->gravity+1,0,3)],CYAN,false)){
         w->gravity=w->gravity==2?-1:w->gravity+1;
@@ -266,6 +268,7 @@ static void sandbox(App *a){
     }
     if(button(a,(Rect){r.x+126,y,94,28},"Palette",GOLD,false))open_panel(a,PALETTE);
     if(button(a,(Rect){r.x+225,y,r.w-234,28},"Experiments",WHITE,false))push_page(a,EXPERIMENTS);
+    experiment_bar(a,(Rect){r.x+9,y+35,r.w-18,28});
     int b=34,xx=c->w-239;
     pane(a,(Rect){xx,14,224,84});
     int list[]={PAINT,DRILL,HEAT,CHILL,WIND,SCAN};
@@ -425,7 +428,7 @@ static void help(App *a,Rect r){
     }
     int y=r.y+405;
     wrap(c,r.x,y,r.w,REG,18,MUTED,a->g->s.p.sandbox?
-        "X opens the matter library. Z opens Circuits. R rotates a device and Shift + R changes its mode. Press Q to copy a working pixel. Pause with P and step through a circuit one tick at a time with period.":
+        "X opens Matter and Z opens Circuits. R rotates a device. Shift + R changes its mode. Q copies a pixel. F6 sets a start. F7 resets. Shift + F7 undoes a reset. F8 opens the scope to compare two runs.":
         "G guides Hub repairs. J manages orders and mining drones. U lists parts for placed plans. Z opens Circuits. With Charge storage, hold Shift while drilling to spend a cell pack for extra ore cuts. O opens the shipyard.");
     if(r.h>526&&button(a,(Rect){r.x,r.y+r.h-45,223,42},"Settings & key bindings",CYAN,false)){
         open_panel(a,CLOSED);push_page(a,SETTINGS);

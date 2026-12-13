@@ -12,7 +12,9 @@ On a Mac with the development libraries installed, run `make app` and open `buil
 
 - **New expedition** starts the campaign. Walk left to the red clay under the tree. Hold the left mouse button to dig. Press **G** to act on the next instruction. **Warm clay** is the first study. Aim at your feet to cut a shaft wide enough to enter. Hold **S** while drilling below you to keep the shaft centered.
 - **Sandbox** offers the generated planet, a flat platform or empty space. Press **X** for 437 paintable materials. Build a vessel, pour molten metal, add a cooling loop or wire a gate.
-- **Laboratory** has 30 editable scenes. Try **The Copper Twins** to compare cooling rates, **Solar mine** to inspect a 237-machine factory or **Daylight Mine** to wire a light-controlled bore. Press **Z** to configure [pixel circuits](docs/circuits.md).
+- **Laboratory** has 30 editable scenes. Try **The Copper Twins** to compare [casting and cooling rates](docs/casting.md), **Solar mine** to inspect a 237-machine factory or **Daylight Mine** to wire a light-controlled bore. Press **Z** to configure [pixel circuits](docs/circuits.md).
+
+- In **Rain on Demand**, open **Scope**, choose **Set start**, drop water into the funnel and press **P**. Choose **Reset** to [compare two runs](docs/experiments.md). In creative worlds **L → Copy contents** can [save a working experiment](docs/creative-plans.md) with its starting stock.
 
 ![The two copper casting experiments](docs/starfall/lab2.png)
 
@@ -22,7 +24,7 @@ The first age teaches firing, smelting and casting. Steam opens the first produc
 
 - **G** shows the next paid step. **Plan trips** estimates what you still need for the age. Pin a material to track a larger haul. **C** can queue an entire chain. The queue reserves inputs, uses available machines and returns unused materials on cancellation.
 - **T** opens research. **Tunnel lights** improves storage, reach and drilling. **Courier thrusters** makes deep shafts easier to climb. Both are available before the first delivery.
-- **L** opens ten layouts plus your saved designs. Upgrades cost plates. A blueprint transfers settings and starts with empty tanks. Ctrl-click to [send it to a powered depot](docs/fieldwork.md). Hold Shift too to pay for excavation.
+- **L** opens ten layouts plus your saved designs. Upgrades cost plates. Expedition blueprints transfer settings and start with empty tanks. Ctrl-click to [send it to a powered depot](docs/fieldwork.md). Hold Shift too to pay for excavation.
 - **U** opens [Supplies](docs/construction.md). Prepare one study, delivery or launch, or fill multiple building plans. With a research bench, **Craft set** combines several missing parts in one paid order. **Inputs** shows missing materials, station requirements and [mining orders](docs/sourcing.md).
 - **J** sets stock targets and tracks eight optional factory projects. Restocking needs a steam assembler, working stations, materials and shipping fuel. Select a stalled order to prepare steam or cell packs.
 - When drilling fills storage, **E** selects the blocking material. Move it into production, add a field crate or choose **Discard excess** for that material. If a solar array stops, inspect its four strips with **F**. A glass cover keeps shallow rain off the array.
@@ -62,6 +64,7 @@ The first age teaches firing, smelting and casting. Steam opens the first produc
 | P / period / − / + | Pause, step, slow down, speed up |
 | F1 / F2 / F3 / F11 | Help, hide UI, performance counters, fullscreen |
 | F5 / F9 / Esc | Save, load, close panel or pause |
+| F6 / F7 / Shift+F7 / F8 | Set start, reset, undo reset, scope in creative worlds |
 
 Command also works for the Ctrl shortcuts on macOS. Main controls can be rebound in Settings. Expedition, Sandbox and Laboratory have independent autosaves. Use **Esc → Save world** for one of four manual slots. Autosaves run every 90 seconds of simulation time and on normal exit. On macOS, saves and blueprints live in `~/Library/Application Support/TimTech/Starfall/`.
 
@@ -91,4 +94,4 @@ make screenshots
 
 `make verify` runs the engine tests, synthetic input checks and hidden SDL loops. `make bench` measures simulation and CPU rendering without display presentation or audio. The 20,000-site stress fixture uses real ore, steam, generation and transport with simplified machine footprints. The solar mine uses all building footprints.
 
-For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.4 loads saves from 1.0 through 1.3. It records the destination depot of each flight. Keep a copy before opening an old world if you plan to run the older app again.
+For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.5 loads saves from 1.0 through 1.4. It records the destination depot of each flight. Keep a copy before opening an old world if you plan to run the older app again.

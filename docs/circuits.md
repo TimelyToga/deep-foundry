@@ -8,6 +8,8 @@ does not conduct. Leave an empty pixel or an insulating wall between tracks.
 
 ![Logic gate inputs and output in the Circuits panel](starfall/circuit.png)
 
+Press **F8** in a creative world to [measure pulses](experiments.md). A wire reports the tick when it sends the pulse. Place a probe on each clock and on the lamp to check the timing below.
+
 ## Try a two-clock experiment
 
 Place a diode in AND mode facing east. Put a 16 tick voltaic cell directly

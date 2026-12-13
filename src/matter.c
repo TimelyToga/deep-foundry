@@ -36,7 +36,7 @@ static void metal(int id,const char *name,const char *dust,const char *melt,cons
     int k= (id==M_CU || id==M_AU || id==M_AG)?20:12;
     mat[id-1]=(Material){dust,tint,POWDER,density*7/10,0,k,20,ductile};
     mat[id]=(Material){name,tint,SOLID,density,0,k,20,ductile};
-    mat[id+1]=(Material){melt,tint,LIQUID,density*9/10,0,k+1,fusion+202,ductile|LIT|HOT|STICKY};
+    mat[id+1]=(Material){melt,tint,LIQUID,density*9/10,0,k+1,fusion+202,ductile|LIT|HOT};
     mat[id+2]=(Material){vapor,tint,GAS,6,0,4,boil+335,prop|LIT|HOT};
     for(int j=id-1;j<=id+2;j++) mat[j].base=id;
     phase(id,id+1,fusion);
@@ -183,7 +183,7 @@ void define_matter(void){
 const char *behavior(Id id){
     switch(id){
     case M_FRAME:return "Remove this building with the dismantle tool.";
-    case M_SAND:return "Piles on a slope. Wet grains stay together. Fire it into glass.";
+    case M_SAND:return "Forms sloped molds for metal. Wet grains stick. At 1510 °C it melts into glass.";
     case M_WATER:return "Flows into connected chambers. Pressure drives jets through pinholes.";
     case M_SEED:return "Water a seed or scatter it on mud to grow a new canopy.";
     case M_SAPLING:return "Climbs toward the sky, then fans out into leaves.";
@@ -246,8 +246,11 @@ const char *behavior(Id id){
         if(id==m.base-4)return "A mineral seam. Crush the ore, then wash and leach for higher yield.";
         if(id==m.base-3)return "Wash with water for concentrate. A hot charcoal bed also works.";
         if(id==m.base-2)return "Leach with acid to obtain fine metal dust.";
-        if(id==m.base-1)return "Loose metal. Flows into a mold, conducts and melts.";
-        if(id==m.base+1)return "Pour into molds. Quench with water or combine with a second melt.";
+        if(id==m.base-1)return "Loose grains conduct heat and current. Melt them to pour a cast.";
+        if(id==m.base+1){
+            if(m.temp>=mat[M_SAND].melt)return "May melt sand. Use firebrick for the mold. Quench once the surface levels.";
+            return "Pour into a sand mold. Quench with water once level, or mix two melts.";
+        }
         if(id==m.base+2)return "Rises and condenses into droplets on a cold ceiling.";
         return "Refined metal conducts heat and current. Remelt or use in fabrication.";
     }

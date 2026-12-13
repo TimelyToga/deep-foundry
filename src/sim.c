@@ -98,6 +98,7 @@ void tick_clock(World *w) {
     ++w->frame;
     if (!w->frame) w->frame = 1;
     w->burst_count = 0;
+    w->pulses.high = 0;
 }
 void sim_anchor(World *w, Pos x, Pos y) {
     Chunk *c = at(w, x, y);
@@ -129,6 +130,14 @@ void impulse(World *w, Pos x, Pos y, int radius, int force) {
             c.vy = bound((int)(dy * k), -12, 12);
             put(w, x + dx, y + dy, c);
         }
+}
+
+static inline void observe_pulse(Grid *g, int x, int y) {
+    PulseSamples *m = &g->w->pulses;
+    if (!m->enabled) return;
+    for (int i = 0; i < MAX_PROBES; i++)
+        if ((m->enabled & (1u << i)) && m->x[i] == g->x0 + x && m->y[i] == g->y0 + y)
+            m->high |= 1u << i;
 }
 
 static void field(Grid *g, int x, int y, Cell *p) {
@@ -189,6 +198,7 @@ static void field(Grid *g, int x, int y, Cell *p) {
         int k = circuit_turn(*p);
         int u = x + xstep[k], v = y + ystep[k];
         if ((time % 6 == 0 || circuit_setting(*p)) && !ref(g, u, v)->id) {
+            observe_pulse(g, x, y);
             Cell a = cell(M_BEAM);
             a.vx = xstep[k];
             a.vy = ystep[k];
@@ -268,6 +278,7 @@ static void receive(Grid *g, int x, int y, Cell *q, int k, bool light) {
 }
 
 static void energize(Grid *g, int x, int y, Id source, int output) {
+    observe_pulse(g, x, y);
     for (int k = 0; k < 4; k++) {
         if (output >= 0 && k != output) continue;
         int u = x + xstep[k], v = y + ystep[k];
@@ -407,13 +418,21 @@ static inline void conduct(Grid *g, int x, int y, Cell *p, int u, int v, Cell *q
     mark(g, x, y, false);
     mark(g, u, v, false);
 }
-static Cell product(Id id, int temp) {
+// Only a newly frozen metal drop is mobile. Once it reaches a support,
+// it stays cast even if the player removes the mold. Solid metals use
+// age for this flag so a drop can finish falling after a save or page swap.
+static Cell phase_cell(Id from, Id id, int temp) {
+    Cell out = heated(id, temp);
+    if (has(id, METAL) && rigid(id) && mat[id].hot == from) out.age = 1;
+    return out;
+}
+static Cell product(Id from, Id id, int temp) {
     if (!id) return cell(M_AIR);
     if (id == M_STEAM || has(id, HOT) || mat[id].state == ENERGY) temp = max_i(temp, mat[id].temp);
     if (id == M_OBSIDIAN || id == M_ICE || id == M_BASALT || id == M_STASIS || (has(id, METAL) && rigid(id)))
         temp = min_i(mat[id].temp + 2, temp);
     if (id == M_WATER) temp = bound(temp, 3, 95);
-    return heated(id, temp);
+    return phase_cell(from, id, temp);
 }
 static bool contact_pair(Grid *g, int x, int y, Cell *p, int u, int v, Cell *q, uint32_t rng) {
     Id a = p->id, b = q->id;
@@ -434,8 +453,8 @@ static bool contact_pair(Grid *g, int x, int y, Cell *p, int u, int v, Cell *q, 
                 if (key > 0) m1=M_SILT; else m2=M_SILT;
             }
             int t = cap_temp((p->t + q->t) / 2 + r->heat);
-            change(g, x, y, m1 == a ? *p : product(m1, t));
-            change(g, u, v, m2 == b ? *q : product(m2, t));
+            change(g, x, y, m1 == a ? *p : product(a, m1, t));
+            change(g, u, v, m2 == b ? *q : product(b, m2, t));
             return true;
         }
     }
@@ -657,7 +676,7 @@ static bool thermal(Grid *g, int x, int y, Cell *p, uint32_t r) {
         }
         if (!g->w->creative && has(id,VEIN) && m->base &&
             scramble(r) % ore_load(m->hardness) >= 2) next=M_SLAG_MELT;
-        Cell out = heated(next, p->t);
+        Cell out = phase_cell(id, next, p->t);
         if (next == M_STEAM) out.vy = -3;
         if (id == M_ICE || id == M_SNOW) out.t = max_i(4, out.t);
         change(g, x, y, out);
@@ -693,13 +712,37 @@ static inline bool can_sink(Id a, Id b, int relative) {
     if (a == b || rigid(b)) return false;
     // A dense liquid can lift a submerged light grain. Two powders do
     // not sort through one another after their pile has come to rest.
-    if (mat[b].state == POWDER) return mat[a].state == LIQUID && mat[a].density > mat[b].density;
+    if (mat[b].state == POWDER) {
+        // Metal flows over a sand mold until the grains themselves melt.
+        if ((b == M_SAND || b == M_WET_SAND) && has(a, METAL)) return false;
+        return mat[a].state == LIQUID && mat[a].density > mat[b].density;
+    }
     if (has(a, RISES)) return true;
     if (mat[a].state == GAS || mat[a].state == ENERGY) {
         if (mat[b].state == LIQUID) return relative < 0;
         return relative < 0 ? mat[a].density < mat[b].density : mat[a].density > mat[b].density;
     }
     return mat[a].density > mat[b].density;
+}
+// Freshly solidified droplets need support before they lock into a cast.
+static void settle_drop(Grid *g, int x, int y, Cell *p) {
+    int relative = has(p->id, RISES) ? -1 : 1;
+    int down = sign(g->w->gravity) * relative;
+    if (down) {
+        Cell b = *ref(g, x, y + down);
+        if (can_sink(p->id, b.id, relative)) {
+            if (busy(g, x, y + down)) schedule(g, x, y);
+            else exchange(g, x, y, x, y + down, *p);
+            return;
+        }
+        // A falling stack can straddle a page that has not had its turn.
+        if (b.age && has(b.id, METAL) && rigid(b.id) && has(b.id, RISES) == (relative < 0)) {
+            schedule(g, x, y);
+            return;
+        }
+    }
+    p->age = 0;
+    mark(g, x, y, false);
 }
 static inline bool passes(Id id, int s) {
     return (id == M_MEMBRANE && s == LIQUID) || (id == M_SIEVE && s == POWDER) ||
@@ -773,7 +816,14 @@ static void flow(Grid *g, int x, int y, Cell *p, uint32_t r) {
         return;
     }
     bool wait = sticky && r % 3 != 0 && abs(a.vy) < 2;
-    int speed = gas ? 2 : 6;
+    bool metal = s == LIQUID && has(id, METAL);
+    // A pouring column advances with the metal feeding it. Free drops,
+    // pumped jets and external impulses still follow their own momentum.
+    bool stream = metal && down && !a.vx && (a.vy == 0 || a.vy == down) && ref(g, x, y - down)->id == id;
+    int speed = stream ? 1 : gas ? 2 : 6;
+    // The last 100 degrees of cooling damp spray and pressure jets, but
+    // the surface can still level until the moment it freezes.
+    bool viscous = sticky || (metal && a.t < mat[id].freeze + 100);
     int v = bound(a.vy + grav, -speed, speed);
     int sx = a.vx ? sign(a.vx) : direction(r >> 4), sy = sign(v);
     int ax = min_i(12, abs(a.vx)), ay = abs(v), n = max_i(ax, ay);
@@ -822,7 +872,7 @@ static void flow(Grid *g, int x, int y, Cell *p, uint32_t r) {
         return;
     }
     // Convert some impact speed into horizontal spray. No new mass is added.
-    int impact = s == LIQUID && !sticky && a.vy * down >= 3 ? min_i(3, abs(a.vy) / 2) : 0;
+    int impact = s == LIQUID && !viscous && a.vy * down >= 3 ? min_i(3, abs(a.vy) / 2) : 0;
     if (a.vx || a.vy) {
         a.vx = a.vy = 0;
         *p = a;
@@ -856,7 +906,7 @@ static void flow(Grid *g, int x, int y, Cell *p, uint32_t r) {
             if (surface && rigid(side) && balance(g, x, y, a, d, down)) return;
             continue;
         }
-        int dest = x, span = gas ? 1 : sticky ? 2 : 5;
+        int dest = x, span = gas ? 1 : viscous ? 2 : 5;
         bool drop = false;
         for (int i = 1; i <= span; i++) {
             int tx = x + i * d;
@@ -882,7 +932,7 @@ static void flow(Grid *g, int x, int y, Cell *p, uint32_t r) {
             schedule(g, x, y);
             return;
         }
-        if (head && !gas && !sticky) {
+        if (head && !gas && !viscous) {
             int depth = 1;
             while (depth < 18 && ref(g, x, y - down * (depth + 1))->id == id) depth++;
             a.vx = d * (1 + depth / 4);
@@ -938,6 +988,7 @@ static void update(Grid *g, int x, int y) {
         }
     }
     if (!rigid(a)) flow(g, x, y, p, r);
+    else if (p->age && has(a, METAL)) settle_drop(g, x, y, p);
 }
 static int order(const void *a, const void *b) {
     const Chunk *c = *(Chunk *const *)a, *d = *(Chunk *const *)b;

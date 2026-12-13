@@ -243,6 +243,20 @@ static inline Color shade_cell(const Cell *p,int pitch,int x,int y,Color bg,Ligh
             if(p[pitch].id!=id&&!top)value-=37;
             if(above==id&&p[-pitch*2].id==id)value-=16;
         }
+    }else if(m->state==LIQUID&&(flags&METAL)){
+        // Shade relative to each metal's freezing point. Streaks follow the
+        // stream while the rim stays bright even when the bath is at rest.
+        int heat=bound(p->t-m->freeze,0,540);
+        Color glow=mix(0xc4391b,0xffb63c,heat/2);
+        c=mix(c,glow,bound((p->t-300)/3,0,230));
+        value/=3;
+        if(p->vy){
+            unsigned phase=(unsigned)y-tick*(unsigned)p->vy+scramble((unsigned)x);
+            value+=(phase&31)<7?49:-8;
+        }
+        if(top)value+=107;
+        else if(p[-1].id!=id)value+=76;
+        else if(p[1].id!=id||p[pitch].id!=id)value-=36;
     }else if(m->state==LIQUID){
         unsigned wave=scramble((unsigned)(x+(int)(tick/5))*17u+(unsigned)y*311u);
         value=value/3+(int)((wave>>6)&7)-4;
@@ -283,7 +297,13 @@ static inline Color shade_cell(const Cell *p,int pitch,int x,int y,Color bg,Ligh
         if(p[-1].id!=id)value+=13;
     }
     if(top&&id==M_GRASS)value+=54;
-    if(p->t>(rigid(id)&&!(flags&HOT)?red_hot:460))c=mix(c,0xff642b,bound((p->t-460)/4,0,214));
+    if(p->t>(rigid(id)&&!(flags&HOT)?red_hot:460)){
+        if((flags&METAL)&&rigid(id)){
+            c=mix(c,0xa22a27,bound((p->t-460)/2,0,229));
+            if(above==m->hot)value+=43;
+        }else if(!(flags&METAL)||m->state!=LIQUID)
+            c=mix(c,0xff642b,bound((p->t-460)/4,0,214));
+    }
     if((flags&WIRE)&&p->aux)c=mix(c,id==M_LAMP?0xffef87:0x77f3ff,220);
     c=tint(c,value);
     int shadow=dark;
