@@ -109,7 +109,7 @@ static void shortcut(App *a){
         if(save_slot(a,a->slot))chime(a->g,SND_SAVE);
         return;
     }
-    if(key(a,SDL_SCANCODE_F))a->editing=a->panel==PACK||a->panel==PALETTE||a->panel==CONSTRUCT||a->panel==STATION||a->panel==FABRICATE||a->panel==FLEET||(a->panel==DISPATCHER&&!a->tab&&a->sub);
+    if(key(a,SDL_SCANCODE_F))a->editing=a->panel==PACK||a->panel==PALETTE||a->panel==CONSTRUCT||a->panel==STATION||a->panel==FABRICATE||a->panel==FLEET||(a->panel==DISPATCHER&&(a->tab==0||a->tab==3)&&a->sub);
 }
 void controls(App *a){
     Input *in=&a->in;

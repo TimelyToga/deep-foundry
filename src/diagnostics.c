@@ -1,5 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "app.h"
+#include "relay.h"
+#include "drones.h"
 #include <sys/stat.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -32,6 +34,33 @@ static void district(App *a,int rows){
     focus_camera(a,132,96);
     a->cam.zoom=3;
 }
+static void drone_scene(App *a,const char *name){
+    new_game(a,2177,false,PLANET,-1);
+    Game *g=a->g;Progress *p=&g->s.p;
+    if(!strcmp(name,"drones")){open_panel(a,DISPATCHER);a->tab=3;a->detail=-1;return;}
+    p->tier=5;p->elapsed=660;
+    memset(p->tech,1,T_TELEPORT+1);
+    int kinds[]={B_DEPOT,B_SOLAR,B_SOLAR,B_SOLAR,B_BATTERY};
+    for(int i=0;i<COUNT(kinds);i++){
+        int kind=kinds[i];Pos x=48+i*TILE;
+        for(int j=0;j<3;j++){Stack part=machines[kind].cost[j];if(part.id)gain(g,part.id,part.n);}
+        rect_cells(&g->w,x,-16,TILE,TILE,M_AIR);
+        place(g,kind,x,-16,0,false);
+    }
+    gain(g,P_BATTERY,12);gain(g,P_DRONE,64);
+    Id ore[]={M_CU_ORE,M_FE_ORE,M_AU_ORE,M_TI_ORE,M_LI_ORE};
+    const char *sites[]={"Western banks","Iron galleries","Orchid fault","Titan pit","High salt"};
+    for(int i=0;i<COUNT(sites);i++){
+        Point q;terrain_source(ore[i],&q);g->s.marks[i]=(Mark){q.x,q.y,true};
+        p->mark_radius[i]=64<<min_i(2,i);
+        snprintf(p->mark_name[i],24,"%s",sites[i]);
+        if(strcmp(name,"wings")&&i!=4)wing_assign(g,i,ore[i],i==0?20:i==2?4:8,i?1024:400);
+    }
+    if(strcmp(name,"wings")){p->wings[2].hold=1;simulate(a,!strcmp(name,"working")?113:112);}
+    else simulate(a,2);
+    if(!strcmp(name,"dronefield")){a->cam.zoom=4;a->cam.x=12;a->cam.y=6;return;}
+    choose_wing(a,0,M_CU_ORE);
+}
 static bool scene(App *a,const char *name){
     uint32_t seed=a->seed;
     a->time=3.2;a->in.mx=a->screen.w-14;a->in.my=a->screen.h/2;
@@ -45,6 +74,24 @@ static bool scene(App *a,const char *name){
     }else if(!strncmp(name,"lab",3)&&name[3]>='0'&&name[3]<='9'){
         int lab_id=name[3]-'0';
         new_game(a,seed,true,lab_id>=8?FLAT:EMPTY,lab_id);simulate(a,lab_id>=8?287:76);
+    }else if(!strcmp(name,"drones")||!strcmp(name,"wings")||!strcmp(name,"working")||!strcmp(name,"dronefield")){
+        drone_scene(a,name);
+    }else if(!strncmp(name,"relay",5)&&name[5]>='0'&&name[5]<='7'){
+        int k=name[5]-'0';new_game(a,seed,false,PLANET,-1);
+        Point q=relay_site(a->g->w.seed,k,0);
+        Game *g=a->g;g->s.p.tier=k;g->s.p.elapsed=900;
+        for(int i=0;i<=k*8+7;i++)g->s.p.tech[i]=true;
+        g->s.bot.x=q.x;g->s.bot.y=q.y;
+        track_relay(g,k);
+        a->cam.x=q.x;a->cam.y=q.y-21;a->cam.zoom=bound(a->screen.w/208,3,9);
+        a->in.mx=a->screen.w-9;a->in.my=32;
+        simulate(a,15);
+        if(strstr(name,"online")){
+            for(int i=0;i<2;i++)gain(g,relays[k].cost[i].id,relays[k].cost[i].n);
+            g->s.p.tuned_mask=1<<k;link_relay(g,k);
+            warp(g,38,0);a->cam.x=24;a->cam.y=-13;
+            open_panel(a,DISPATCHER);a->tab=2;a->detail=k;
+        }
     }else if(!strcmp(name,"district")){
         district(a,1000);simulate(a,134);
     }else if(!strcmp(name,"mine")||!strcmp(name,"fleet")||!strcmp(name,"station")||!strcmp(name,"plans")){
@@ -63,6 +110,7 @@ static bool scene(App *a,const char *name){
         else if(!strcmp(name,"islands")){focus_camera(a,-336,-366);a->cam.zoom=2;}
         else if(!strcmp(name,"guide"))open_panel(a,GUIDE);
         else if(!strcmp(name,"projects"))open_panel(a,DISPATCHER);
+        else if(!strcmp(name,"signals")){open_panel(a,DISPATCHER);a->tab=2;a->detail=0;}
         else if(!strcmp(name,"orders")||!strcmp(name,"restock")){
             new_game(a,seed,true,FLAT,9);simulate(a,280);
             for(int i=0;i<recipe_count;i++)if(recipes[i].machine==B_WIREMILL&&recipes[i].out.id==P_WIRE){
@@ -93,7 +141,7 @@ static bool scene(App *a,const char *name){
         if(!free_view){a->in.mx=sx(a,-107);a->in.my=sy(a,12);}
     }
     render(a,0);
-    if(a->panel==CLOSED&&a->page==RUNNING&&!a->g->s.p.sandbox){
+    if(a->panel==CLOSED&&a->page==RUNNING&&!a->g->s.p.sandbox&&strncmp(name,"relay",5)){
         a->in.mx=sx(a,-107);a->in.my=sy(a,12);
     }else {a->in.mx=a->screen.w-9;a->in.my=a->screen.h/2;}
     render(a,0);
@@ -215,7 +263,8 @@ int game_diagnostics(App *a,const char *capture,const char *image,const char *ga
         if(mkdir(gallery,0755)<0&&errno!=EEXIST)return 1;
         const char *scenes[]={"title","choose","labs","settings","game","guide","tech","pack","craft","build",
             "palette","controls","survey","mine","station","fleet","plans","night","beacon","deep","islands","projects","orders","restock",
-            "lab0","lab1","lab2","lab3","lab4","lab5","lab6","lab7","lab8","district","pause","orbit","ending"};
+            "lab0","lab1","lab2","lab3","lab4","lab5","lab6","lab7","lab8","district","pause","orbit","ending",
+            "relay0","relay2","relay7","signals","relay2online","drones","wings","working","dronefield"};
         for(int j=0;j<COUNT(scenes);j++){
             char path[4096];snprintf(path,sizeof(path),"%s/%s.png",gallery,scenes[j]);
             if(capture_scene(a,scenes[j],path))return 1;

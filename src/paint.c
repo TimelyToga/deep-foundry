@@ -1,4 +1,8 @@
 #include "app.h"
+#include "drones.h"
+#if defined(__APPLE__) && !defined(TIMTECH_SERIAL_PAINT)
+#include <dispatch/dispatch.h>
+#endif
 
 typedef struct {uint8_t r,g,b,loss;} Light;
 typedef struct Painter {
@@ -8,6 +12,29 @@ typedef struct Painter {
     Color *robot;
     int rw,rh;
 } Painter;
+
+// Workers see only the copied cells, render buffers and frame constants.
+// dispatch_apply_f waits for every band, so the next pass sees complete rows.
+enum { BAND_ROWS=8 };
+_Static_assert(BAND_ROWS%4==0,"Adjacent bands must not write the same 4x4 light block");
+typedef struct {
+    Painter *p;
+    Canvas view;
+    Pos left,top;
+    unsigned tick;
+    int terrain,overlay;
+    float night;
+} PaintPass;
+static void paint_bands(PaintPass *pass,void (*work)(void *,size_t)){
+    int count=(pass->view.h+BAND_ROWS-1)/BAND_ROWS;
+#if defined(__APPLE__) && !defined(TIMTECH_SERIAL_PAINT)
+    if((size_t)pass->view.w*pass->view.h>=96*1024){
+        dispatch_apply_f(count,dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT,0),pass,work);
+        return;
+    }
+#endif
+    for(int i=0;i<count;i++)work(pass,i);
+}
 static Painter *prepare_paint(App *a){
     Painter *p=a->painter;
     if(!p){
@@ -48,18 +75,21 @@ static inline void spread(Light *to,Light from,int d){
     to->g=max_i(to->g,from.g-d);
     to->b=max_i(to->b,from.b-d);
 }
+static inline int channels(Light light){return light.r|light.g|light.b;}
 static void radiance(Painter *p,int x,int y,Color color,int power){
     if(x<0||y<0||x/4+1>=p->lw||y/4+1>=p->lh)return;
     light_at(&p->lights[(y/4+1)*p->lw+1+x/4],color,power);
 }
-static void lighting(App *a,Painter *p){
-    Canvas *c=&a->view;int pitch=p->pitch,lw=p->lw;
-    memset(p->lights,0,(size_t)p->lw*p->lh*sizeof(Light));
-    for(int j=0;j<c->h;j++){
-        Cell *row=p->cells+(j+2)*pitch+2;
+static void light_sources(void *context,size_t band){
+    const PaintPass *pass=context;
+    const Painter *p=pass->p;
+    int pitch=p->pitch,lw=p->lw;
+    int first=band*BAND_ROWS,end=min_i(first+BAND_ROWS,pass->view.h);
+    for(int j=first;j<end;j++){
+        const Cell *row=p->cells+(j+2)*pitch+2;
         Light *l=p->lights+(j/4+1)*lw+1;
-        int red_hot=max_i(460,ambient(a->cam.top+j)+35);
-        for(int i=0;i<c->w;i++){
+        int red_hot=max_i(460,ambient(pass->top+j)+35);
+        for(int i=0;i<pass->view.w;i++){
             Cell v=row[i];
             if(v.id==M_AIR)continue;
             Light *f=&l[i/4];
@@ -74,6 +104,12 @@ static void lighting(App *a,Painter *p){
             else if(v.t>(rigid(v.id)?red_hot:460))light_at(f,0xff5522,min_i(250,(v.t-430)/4));
         }
     }
+}
+static void lighting(App *a,PaintPass *frame){
+    Painter *p=frame->p;
+    Canvas *c=&a->view;int lw=p->lw;
+    memset(p->lights,0,(size_t)lw*p->lh*sizeof(Light));
+    paint_bands(frame,light_sources);
     Game *g=a->g;
     if(!g->s.p.sandbox&&fabs(g->s.bot.x-a->cam.x)<c->w &&fabs(g->s.bot.y-a->cam.y)<c->h)
         radiance(p,(int)(g->s.bot.x-a->cam.left),(int)(g->s.bot.y-a->cam.top)-11,0xffebc7,245);
@@ -93,9 +129,11 @@ static void lighting(App *a,Painter *p){
             Light *l=p->lights+j*lw;
             for(int i=pass?lw-2:1;i>0&&i<lw-1;i+=s){
                 Light *f=l+i;
+                Light side=f[-s],prev=f[-s*lw],left=f[-s*lw-1],right=f[-s*lw+1];
+                if(!(channels(side)|channels(prev)|channels(left)|channels(right)))continue;
                 int d=13+f->loss;
-                spread(f,f[-s],d);spread(f,f[-s*lw],d);
-                spread(f,f[-s*lw-1],d*7/5);spread(f,f[-s*lw+1],d*7/5);
+                spread(f,side,d);spread(f,prev,d);
+                spread(f,left,d*7/5);spread(f,right,d*7/5);
             }
         }
     }
@@ -130,9 +168,9 @@ static void read_pixels(App *a,Painter *p){
         j+=h;
     }
 }
-static inline Color shade_cell(Cell *p,int pitch,int x,int y,Color bg,Light light,int dark,unsigned tick,int overlay,int red_hot){
+static inline Color shade_cell(const Cell *p,int pitch,int x,int y,Color bg,Light light,int dark,unsigned tick,int overlay,int red_hot){
     Id id=p->id;
-    if(!id)return (light.r|light.g|light.b)?lit_color(bg,light,90):bg;
+    if(!id)return channels(light)?lit_color(bg,light,90):bg;
     if(id==M_FRAME)return 0x172034;
     Material *m=&mat[id];int flags=m->flags;
     uint32_t hash=scramble((unsigned)x*35317u+(unsigned)y*67727u);
@@ -212,7 +250,25 @@ static inline Color shade_cell(Cell *p,int pitch,int x,int y,Color bg,Light ligh
     if(flags&LIT)shadow/=5;
     else if(flags&VEIN)shadow=shadow*2/3;
     c=factor(c,256-shadow);
-    return lit_color(c,light,flags&LIT?46:24);
+    return channels(light)?lit_color(c,light,flags&LIT?46:24):c;
+}
+static void shade_band(void *context,size_t band){
+    const PaintPass *pass=context;
+    const Painter *p=pass->p;
+    int w=pass->view.w,s=p->pitch;
+    Pos left=pass->left,top=pass->top;
+    int first=band*BAND_ROWS,end=min_i(first+BAND_ROWS,pass->view.h);
+    for(int j=first;j<end;j++){
+        const Cell *row=p->cells+(j+2)*s+2;
+        Color *dest=pass->view.pixels+j*w;
+        const Light *l=p->lights+(1+j/4)*p->lw+1;
+        int depth=(int)clamp(top+j-(pass->terrain==FLAT?64:0),0,160);
+        int dark=pass->terrain==EMPTY?0:bound((int)(pass->night*46)+depth*3/4,0,129);
+        int red_hot=max_i(460,ambient(top+j)+35);
+        for(int i=0;i<w;i++){
+            dest[i]=shade_cell(row+i,s,(int)((left+i)&0x7fffff),(int)((top+j)&0x7fffff),dest[i],l[i/4],dark,pass->tick,pass->overlay,red_hot);
+        }
+    }
 }
 static void sprite(Canvas *c,Painter *p,int x,int y,int row,int frame,bool flip,bool flash){
     const Color *src=p->robot+frame*16+row*20*p->rw;
@@ -297,6 +353,45 @@ static void site_art(App *a){
         if(b->target>0&&b->progress>0)box(c,u+1,v+15,bound((int)(14.*b->progress/b->target),1,14),1,CYAN);
     }
 }
+// Display representative craft from the actual sortie. Cargo colour and
+// progress come from the simulation. No world cells are read by this pass.
+static void drones(App *a){
+    Game *g=a->g;Canvas *c=&a->view;
+    if(!g->s.p.tech[T_DRONES]||g->s.p.sandbox)return;
+    for(int i=0;i<MAX_MARKS;i++){
+        Wing *w=&g->s.p.wings[i];int dock=g->wing_dock[i];
+        if(!w->drones||dock<0||dock>=g->s.used)continue;
+        Building *base=&g->s.buildings[dock];
+        if(base->kind!=B_DEPOT||base->ghost)continue;
+        bool laden=w->cargo>0;
+        if(!laden&&(w->hold||!w->recovered))continue;
+        if(!laden&&g->wing_status[i]!=W_READY)continue;
+        int n=min_i(5,1+w->drones/8);
+        double u=(double)((g->s.p.elapsed+MAX_MARKS-i)%MAX_MARKS)/MAX_MARKS;
+        if(!base->fraction)u=0;
+        double t=laden?(w->travel-u)/max_i(1,w->flight):u;
+        if(a->prefs.reduced)t=laden?.05:0;
+        double ax=base->x+8-a->cam.left,ay=base->y-3-a->cam.top;
+        double dx=w->source.x-base->x-8,dy=w->source.y-base->y+3;
+        int side=(dx<0)^laden?-1:1;
+        for(int j=0;j<n;j++){
+            double f=clamp(t+(j*.033)*(laden?1:-1),0,1);
+            double v=f*f*(3-2*f);
+            double x=ax+dx*v+(j%2?1:-1)*5*j;
+            double y=ay+dy*v-(64+4*j)*f*(1-f)-j*4+sin(g->w.tick*.3+j);
+            if(x< -16||x>c->w+16||y< -16||y>c->h+16)continue;
+            int l=(int)round(x),h=(int)round(y);
+            Color co=laden?tint_of(mined(w->raw)):0x67eefe;
+            glow(c,l,h,7,co,65);
+            for(int k=0;k<6;k++)dot(c,l-side*(4+k),h,0x7bf7ff,240-36*k);
+            box(c,l-4,h-1,9,3,0x132338);box(c,l-2,h-2,5,5,0x172244);
+            box(c,l-3,h-1,7,1,0xe9edf3);box(c,l-2,h,5,1,0x5e7899);
+            box(c,l+(side>0?1:-3),h,3,1,0x60fff0);
+            box(c,l-1,h-2,2,1,0xffad59);
+            if(laden){box(c,l-2,h+2,5,3,0x101c31);box(c,l-1,h+2,3,2,co);}
+        }
+    }
+}
 static void particles(App *a){
     Canvas *c=&a->view;Game *g=a->g;
     for(int i=0;i<MAX_FX;i++){
@@ -324,19 +419,30 @@ static void particles(App *a){
         }
     }
 }
+static inline void expand_row(Color *restrict dest,const Color *src,int width,int z){
+    int n=width/z;
+    for(int i=0;i<n;i++)for(int k=0;k<z;k++)dest[i*z+k]=src[i];
+    for(int i=n*z;i<width;i++)dest[i]=src[n];
+}
 static void magnify(Canvas *c,Canvas *source,int z){
+    if(z==1){
+        memcpy(c->pixels,source->pixels,(size_t)c->w*c->h*sizeof(Color));
+        return;
+    }
     for(int j=0;j<c->h;j+=z){
         Color *row=c->pixels+c->w*j,*src=source->pixels+(j/z)*source->w;
-        for(int i=0,x=0;i<c->w;i+=z,x++){
-            Color h=src[x];for(int k=i;k<min_i(i+z,c->w);k++)row[k]=h;
-        }
+        // Constant repeat counts let the compiler vectorize the common zoom levels.
+        if(z==2)expand_row(row,src,c->w,2);
+        else if(z==3)expand_row(row,src,c->w,3);
+        else if(z==4)expand_row(row,src,c->w,4);
+        else expand_row(row,src,c->w,z);
         for(int dy=1;dy<z&&j+dy<c->h;dy++)memcpy(row+dy*c->w,row,c->w*sizeof(Color));
     }
 }
 void paint_world(App *a){
     Game *g=a->g;Painter *p=prepare_paint(a);
     Canvas *c=&a->view;
-    int w=c->w,h=c->h,s=p->pitch;
+    int w=c->w,h=c->h;
     World *world=&g->w;
     Pos left=a->cam.left,top=a->cam.top;
     float night=.14f+.84f*(1-sky_daylight(world->tick));
@@ -348,21 +454,14 @@ void paint_world(App *a){
         glow(c,w/2,h/3,w/3,0x463971,32);
     }else sky(c,left,top-(world->terrain==FLAT?64:0),world->seed,a->time,night,biome(world->seed,(Pos)a->cam.x));
     orbit_sky(a);
-    read_pixels(a,p);lighting(a,p);
-    for(int j=0;j<h;j++){
-        Cell *row=p->cells+(j+2)*s+2;
-        Color *dest=c->pixels+j*w;
-        Light *l=p->lights+(1+j/4)*p->lw+1;
-        int depth=(int)clamp(top+j-(world->terrain==FLAT?64:0),0,160);
-        int dark=lab?0:bound((int)(night*46)+depth*3/4,0,129);
-        int red_hot=max_i(460,ambient(top+j)+35);
-        for(int i=0;i<w;i++){
-            dest[i]=shade_cell(row+i,s,(int)((left+i)&0x7fffff),(int)((top+j)&0x7fffff),dest[i],l[i/4],dark,world->tick,a->overlay,red_hot);
-        }
-    }
+    PaintPass pass={p,*c,left,top,world->tick,world->terrain,a->overlay,night};
+    read_pixels(a,p);
+    lighting(a,&pass);
+    paint_bands(&pass,shade_band);
     if(world->terrain==PLANET&&llabs(left)<w+80&&llabs(top)<h+126)
         draw_hub(c,(int)-left,(int)-top,g->s.p.tier,a->time,g->s.p.won);
     site_art(a);
+    drones(a);
     robot(a,p);
     particles(a);
     magnify(&a->screen,c,a->cam.zoom);

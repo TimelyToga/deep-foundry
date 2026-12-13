@@ -1,7 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "world.h"
+#include <unistd.h>
 #include <zlib.h>
-#include <errno.h>
 
 static uint32_t chunk_hash(Pos x,Pos y){
     uint64_t a=(uint64_t)x*0x9e3779b185ebca87ull;
@@ -16,12 +16,12 @@ static bool valid_chunk(Pos x,Pos y){
 }
 static void resident_add(World *w,Chunk *c){
     c->prev=NULL;c->next=w->head;
-    if(w->head)w->head->prev=c;
+    if(w->head)w->head->prev=c;else w->tail=c;
     w->head=c;++w->resident;
 }
 static void resident_remove(World *w,Chunk *c){
     if(c->prev)c->prev->next=c->next;else w->head=c->next;
-    if(c->next)c->next->prev=c->prev;
+    if(c->next)c->next->prev=c->prev;else w->tail=c->prev;
     c->prev=c->next=NULL;--w->resident;
     if(w->last==c)w->last=NULL;
 }
@@ -39,46 +39,75 @@ static Chunk *find(World *w,Pos x,Pos y){
         if(c->x==x&&c->y==y)return c;
     return NULL;
 }
-static bool seek_cache(World *w,int64_t offset){
-    if(!w->cache||offset<0)return false;
-    return fseeko(w->cache,(off_t)offset,SEEK_SET)==0;
-}
-static bool cache_load(World *w,Chunk *c){
-    if(!c->packed||!c->length||c->length>compressBound(sizeof(Cell)*AREA)||
-       !seek_cache(w,c->offset)){w->io_error=true;return false;}
-    uLong bound=compressBound(sizeof(Cell)*AREA);
-    uint8_t *buf=malloc(bound);if(!buf){w->io_error=true;return false;}
-    bool ok=fread(buf,1,c->length,w->cache)==c->length;
-    uLongf n=sizeof(Cell)*AREA;
-    if(ok)ok=uncompress((Bytef*)c->c,&n,buf,c->length)==Z_OK&&n==sizeof(Cell)*AREA;
-    free(buf);if(!ok)w->io_error=true;
+// Check the compressed bytes even when saving without inflating them. A bad
+// cache read must fail the save before it acquires a fresh save-file checksum.
+static bool cache_read(World *w,const Chunk *c,uint8_t *buf){
+    bool ok=w->cache && buf && c->packed && c->length && c->length<=c->capacity &&
+            c->length<=compressBound(sizeof(Cell)*AREA) && c->offset>=0 &&
+            pread(fileno(w->cache),buf,c->length,c->offset)==(ssize_t)c->length &&
+            crc32(0,buf,c->length)==c->checksum;
+    if(!ok)w->io_error=true;
     return ok;
 }
+static bool cache_load(World *w,Chunk *c){
+    if(!cache_read(w,c,w->cache_buf))return false;
+    uLongf n=sizeof(Cell)*AREA;
+    bool ok=uncompress((Bytef*)c->c,&n,w->cache_buf,c->length)==Z_OK&&n==sizeof(Cell)*AREA;
+    if(!ok)w->io_error=true;
+    return ok;
+}
+static bool cache_write(World *w,Chunk *c,const uint8_t *data,uint32_t n){
+    // Reuse each page's slot. Grow geometrically when edits make it less
+    // compressible, bounding file growth by peak page sizes, not visit count.
+    int64_t offset=c->offset;
+    uint32_t capacity=c->capacity;
+    if(n>capacity){
+        offset=w->cache_end;
+        capacity=max_i((n+63)&~63u,2*capacity);
+    }
+    if(offset<0||pwrite(fileno(w->cache),data,n,offset)!=(ssize_t)n){
+        w->io_error=true;
+        return false; // Keep the edited page resident and its slot invalid.
+    }
+    if(!c->capacity)++w->stored;
+    if(n>c->capacity)w->cache_end+=capacity;
+    c->offset=offset;c->capacity=capacity;c->length=n;
+    c->checksum=(uint32_t)crc32(0,data,n);
+    c->packed=true;
+    return true;
+}
 static bool cache_store(World *w,Chunk *c){
+    // Activity masks live in the chunk header, even while cells are evicted.
+    if(c->packed)return true;
     if(!w->cache)w->cache=tmpfile();
-    if(!w->cache){w->io_error=true;return false;}
-    uLong bound=compressBound(sizeof(Cell)*AREA);
-    uint8_t *buf=malloc(bound);if(!buf){w->io_error=true;return false;}
-    uLongf n=bound;
-    int rc=compress2(buf,&n,(const Bytef*)c->c,sizeof(Cell)*AREA,Z_BEST_SPEED);
-    bool ok=rc==Z_OK && fseeko(w->cache,0,SEEK_END)==0;
-    off_t at=ok?ftello(w->cache):-1;
-    if(at<0)ok=false;
-    if(ok)ok=fwrite(buf,1,n,w->cache)==n && fflush(w->cache)==0;
-    if(ok){
-        if(!c->packed)++w->stored;
-        c->offset=(int64_t)at;c->length=(uint32_t)n;c->packed=true;
-    } else w->io_error=true;
-    free(buf);return ok;
+    if(!w->cache_buf)w->cache_buf=malloc(compressBound(sizeof(Cell)*AREA));
+    uint32_t n;
+    if(!w->cache||!world_pack(w,c,w->cache_buf,&n)){w->io_error=true;return false;}
+    return cache_write(w,c,w->cache_buf,n);
+}
+static void free_cells(Chunk *c){
+    free(c->c);c->c=NULL;
+    free(c->moved);c->moved=c->frozen=NULL;
+}
+static bool alloc_cells(Chunk *c){
+    // Keep the cells in a 32 KiB allocation. The allocator can round a
+    // combined 33 KiB allocation up to 64 KiB on macOS.
+    c->c=malloc(sizeof(Cell)*AREA);
+    c->moved=calloc(2*CH,sizeof(*c->moved));
+    if(!c->c||!c->moved){free_cells(c);return false;}
+    c->frozen=c->moved+CH;
+    c->epoch=0;
+    return true;
 }
 static Chunk *allocate(World *w,Pos x,Pos y){
     Chunk *c=calloc(1,sizeof(*c));if(!c)return NULL;
-    c->c=malloc(sizeof(Cell)*AREA);if(!c->c){free(c);return NULL;}
+    if(!alloc_cells(c)){free(c);return NULL;}
     c->x=x;c->y=y;c->seen=w->frame;
     table_add(w,c);resident_add(w,c);return c;
 }
 static void active_totals(const Chunk *c,int *blocks,int *cells){
     int nb=0,nc=0;
+    if(!c->awake){*blocks=*cells=0;return;}
     for(int by=0;by<8;by++)for(int bx=0;bx<8;bx++){
         uint64_t bit=1ull<<(by*8+bx);if(!(c->awake&bit))continue;
         ++nb;
@@ -97,18 +126,19 @@ void world_free(World *w){
     // The coordinate table owns all chunks, including evicted chunks.
     for(int i=0;i<HASH_SIZE;i++){
         Chunk *c=w->table[i];
-        while(c){Chunk *next=c->hash_next;free(c->c);free(c);c=next;}
+        while(c){Chunk *next=c->hash_next;free_cells(c);free(c);c=next;}
     }
     if(w->cache)fclose(w->cache);
+    free(w->cache_buf);
     memset(w,0,sizeof(*w));
 }
 Chunk *chunk_at(World *w,Pos x,Pos y){
     if(!w||!valid_chunk(x,y))return NULL;
     Chunk *c=find(w,x,y);
     if(c&&!c->c){
-        c->c=malloc(sizeof(Cell)*AREA);if(!c->c)return NULL;
+        if(!alloc_cells(c))return NULL;
         if(!cache_load(w,c)){
-            free(c->c);c->c=NULL;
+            free_cells(c);
             return NULL; // A damaged saved chunk must never become a fresh world.
         }
         resident_add(w,c);
@@ -117,6 +147,11 @@ Chunk *chunk_at(World *w,Pos x,Pos y){
     }else if(!c){
         c=allocate(w,x,y);if(!c)return NULL;
         generate(w,c);
+    }else if(c!=w->head && c->seen!=w->frame){
+        // Keep regularly visited mines ahead of unused terrain. Touch the
+        // resident list at most once per page per frame, even for long scans.
+        resident_remove(w,c);
+        resident_add(w,c);
     }
     c->seen=w->frame;w->last=c;
     return c;
@@ -131,27 +166,39 @@ void world_area(World *w,Pos left,Pos top,int width,int height){
     if(y0<-(LIMIT/CH))y0=-(LIMIT/CH);if(y1>=LIMIT/CH)y1=LIMIT/CH-1;
     for(Pos cy=y0;cy<=y1;cy++)for(Pos cx=x0;cx<=x1;cx++)if(!chunk_at(w,cx,cy))return;
 }
-void world_trim(World *w,int budget){
-    if(!w)return;if(budget<1)budget=1;
-    for(Chunk *c=w->head,*next;c&&w->resident>budget;c=next){
-        next=c->next;
-        if(c->seen==w->frame)continue;
+static void trim(World *w,int budget,uint32_t min_age){
+    for(Chunk *c=w->tail,*prev;c&&w->resident>budget;c=prev){
+        prev=c->prev;
+        if(w->frame-c->seen<min_age)continue;
         if((c->dirty||c->awake||c->pending)&&!cache_store(w,c))continue;
         int blocks,cells;active_totals(c,&blocks,&cells);
         w->active_blocks=max_i(0,w->active_blocks-blocks);
         w->active_cells=max_i(0,w->active_cells-cells);
-        resident_remove(w,c);free(c->c);c->c=NULL;
+        resident_remove(w,c);free_cells(c);
         if(!c->packed){table_remove(w,c);free(c);}
     }
 }
+void world_trim(World *w,int budget){
+    if(w)trim(w,max_i(1,budget),1);
+}
+void world_maintain(World *w){
+    // Remote drills and solar panels use terrain on different ticks. Keep
+    // two full 15-tick sampling cycles before retiring idle pages in batches.
+    enum { BASE=512, GRACE=30, BATCH=32, LIMIT_PAGES=4608 };
+    if(w->resident<=BASE)return;
+    trim(w,max_i(BASE,w->resident-BATCH),GRACE+1);
+    // Above ~149 MiB of cells and masks, release older pages even within
+    // the grace period. Never evict pages touched this frame or failed writes.
+    if(w->resident>LIMIT_PAGES)world_trim(w,LIMIT_PAGES);
+}
 bool world_pack(World *w,Chunk *c,void *out,uint32_t *len){
     if(!w||!c||!out||!len)return false;
-    uint8_t *raw=NULL;bool was_resident=c->c!=NULL;
-    if(!was_resident){raw=malloc(sizeof(Cell)*AREA);if(!raw)return false;c->c=(Cell*)raw;}
-    if(!was_resident&&!cache_load(w,c)){free(raw);c->c=NULL;return false;}
+    if(c->packed||!c->c){
+        if(!cache_read(w,c,out))return false;
+        *len=c->length;return true;
+    }
     uLongf n=compressBound(sizeof(Cell)*AREA);
     int rc=compress2((Bytef*)out,&n,(const Bytef*)c->c,sizeof(Cell)*AREA,Z_BEST_SPEED);
-    if(!was_resident){free(c->c);c->c=NULL;}
     if(rc!=Z_OK||n>UINT32_MAX)return false;
     *len=(uint32_t)n;return true;
 }
@@ -162,12 +209,15 @@ bool world_unpack(World *w,Pos x,Pos y,uint64_t awake,const void *data,uint32_t 
     uLongf n=sizeof(Cell)*AREA;
     int rc=uncompress((Bytef*)c->c,&n,data,length);
     if(rc!=Z_OK||n!=sizeof(Cell)*AREA){
-        resident_remove(w,c);table_remove(w,c);free(c->c);free(c);return false;
+        resident_remove(w,c);table_remove(w,c);free_cells(c);free(c);return false;
     }
     c->awake=awake;c->dirty=true;c->seen=w->frame;
     for(int i=0;i<AREA;i++)if(c->c[i].id>=MAT_COUNT||c->c[i].t < -273||c->c[i].t>9000){
-        resident_remove(w,c);table_remove(w,c);free(c->c);free(c);return false;
+        resident_remove(w,c);table_remove(w,c);free_cells(c);free(c);return false;
     }
+    // Once a large load starts paging, keep validated input bytes for the
+    // next eviction. A failed write leaves this page resident for retry.
+    if(w->cache&&w->cache_buf)cache_write(w,c,data,length);
     int blocks,cells;active_totals(c,&blocks,&cells);
     w->active_blocks+=blocks;w->active_cells+=cells;
     return true;
@@ -193,7 +243,7 @@ void put(World *w,Pos x,Pos y,Cell v){
     if(!w||x<=-LIMIT||x>=LIMIT||y<=-LIMIT||y>=LIMIT||v.id>=MAT_COUNT)return;
     Chunk *c=at(w,x,y);if(!c)return;
     Cell *p=&c->c[index_in(x,y)];if(memcmp(p,&v,sizeof(v))==0)return;
-    *p=v;c->dirty=true;++w->changed;wake(w,x,y);
+    *p=v;c->dirty=true;c->packed=false;++w->changed;wake(w,x,y);
     if(v.id)w->observed[v.id]=1;
 }
 void rect_cells(World *w,Pos x,Pos y,int dx,int dy,Id id){

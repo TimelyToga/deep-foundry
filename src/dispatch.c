@@ -128,8 +128,9 @@ static int issue(Game *g,Order o){
     Id item=r->out.id;
     int n=o.target-inventory(g,item);
     if(n<=0)return D_STOCKED;
-    if(order_pending(g,item)>=n)return D_RUNNING;
-    int available=free_space(g,item)/r->out.n;
+    int pending=order_pending(g,item);
+    if(pending>=n)return D_RUNNING;
+    int available=(free_space(g,item)-pending)/r->out.n;
     if(available<1)return D_FULL;
     if(g->s.job_count>=MAX_TASKS-4)return D_BUSY;
     if(!g->placed[B_ASSEMBLER]||!first_machine(g,B_ASSEMBLER))return D_ASSEMBLER;
@@ -151,7 +152,7 @@ static int issue(Game *g,Order o){
     if(refill)p->amount[fuel]--;
     // A single rule may use multiple machines, but only when each has
     // capacity. Keep four open queue slots for direct player requests.
-    n-=order_pending(g,item);
+    n-=pending;
     int batches=min_i(available,min_i((n+r->out.n-1)/r->out.n,chain?32:automatic?8:4));
     int direct=craftable(g,o.recipe);
     const char *failure="Missing inputs";

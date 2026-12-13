@@ -1,5 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "game.h"
+#include "relay.h"
+#include "drones.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -15,7 +17,7 @@
  * objects as fixed-size records. The layout signature rejects saves made by
  * an incompatible build before any record is used. */
 enum {
-  SAVE_VERSION = 1,
+  SAVE_VERSION = 2,
   SAVE_MAX_CHUNKS = 100000,
   SAVE_MAX_BYTES = 512 * 1024 * 1024
 };
@@ -90,7 +92,8 @@ static bool validate_game(Game *g) {
       g->network_count > MAX_BUILDINGS + 1)
     return false;
   const Progress *p = &g->s.p;
-  if (p->drill_charge < 0 || p->drill_charge > 128 ||
+  if (p->excavation_credit < 0 || p->excavation_credit >= 64 ||
+      p->drill_charge < 0 || p->drill_charge > 128 ||
       p->launch < 0 || p->launch > 4 || p->launch_left < 0 ||
       p->launch_left > 120*30 || (!!p->launch != !!p->launch_left) ||
       p->transport_cooldown < 0 || p->transport_cooldown > 900 ||
@@ -105,7 +108,24 @@ static bool validate_game(Game *g) {
       !bool_array_valid(g->s.p.seen, ITEM_COUNT) ||
       !bool_array_valid(g->s.p.tech, TECH_COUNT))
     return false;
-  if (!dispatch_valid(g)) return false;
+  if (!dispatch_valid(g) || !bool_array_valid(p->discard_excess,MAT_COUNT) ||
+      p->beacon_mask<0 || p->beacon_mask>255 || p->path_to<0 || p->path_to>TIERS ||
+      p->tuned_mask<0 || p->tuned_mask>255 || (p->beacon_mask & ~p->tuned_mask))
+    return false;
+  for(int i=0;i<MAX_MARKS;i++){
+    Pos r=p->mark_radius[i];
+    if ((r && (r<32 || r>2048 || (r&(r-1)))) ||
+        !memchr(p->mark_name[i],0,sizeof p->mark_name[i]))
+      return false;
+  }
+  for(int i=0;i<TIERS;i++){
+    Point q=p->relay[i];
+    if(q.x<=-LIMIT || q.x>=LIMIT || q.y<=-LIMIT || q.y>=LIMIT)return false;
+    if(calibrated(g,i)||p->path_to==i+1){
+      Point expected=relay_site(g->w.seed,i,div_floor(q.x+SECTOR/2,SECTOR));
+      if(q.x!=expected.x || q.y!=expected.y || llabs(q.x)>LIMIT-8192 || g->w.terrain!=PLANET)return false;
+    }
+  }
   for (int i = 0; i < ITEM_COUNT; i++)
     if (g->s.p.amount[i] < 0 || g->s.p.amount[i] > 100000000)
       return false;
@@ -121,9 +141,16 @@ static bool validate_game(Game *g) {
         b->signal > 1000000 || b->x <= -LIMIT || b->x >= LIMIT ||
         b->y <= -LIMIT || b->y >= LIMIT || b->x%TILE || b->y%TILE || !valid_stack(b->cargo))
       return false;
+    if (b->ghost && (b->target>1 || (b->target==1 && !p->tech[T_ROBOTICS]) ||
+        b->level || b->progress>=ITEM_COUNT || !b->kind || p->sandbox))return false;
     for (int j = 0; j < STOCK; j++)
       if (!valid_stack(b->slots[j]))
         return false;
+  }
+  for(int i=0;i<MAX_BUILDINGS;i++){
+    int desired=p->wanted[i>>2] >> (2*(i&3)) & 3;
+    if(!desired)continue;
+    if(i>=g->s.used || !g->s.buildings[i].kind || desired<=g->s.buildings[i].level)return false;
   }
   for (int i = 0; i < g->s.job_count; i++) {
     const Job *j = &g->s.jobs[i];
@@ -136,7 +163,7 @@ static bool validate_game(Game *g) {
          (g->s.marks[i].x <= -LIMIT || g->s.marks[i].x >= LIMIT ||
           g->s.marks[i].y <= -LIMIT || g->s.marks[i].y >= LIMIT)))
       return false;
-  return true;
+  return wings_valid(g);
 }
 
 static Chunk *lookup(World *w, Pos x, Pos y) {
@@ -300,11 +327,13 @@ bool load_game(Game *g, const char *path) {
   SaveHeader h = {0};
   transfer(&s, got_magic, sizeof(got_magic), false);
   record(&s, &h, sizeof(h), false);
+  bool initial = h.version == 1 && h.progress_size == offsetof(Progress,mark_radius);
+  bool current = h.version == SAVE_VERSION && h.progress_size == sizeof(Progress);
   if (!s.ok || memcmp(got_magic, magic, sizeof(magic)) ||
-      h.version != SAVE_VERSION || h.endian != 0x01020304 ||
+      (!initial && !current) || h.endian != 0x01020304 ||
       h.cell_size != sizeof(Cell) || h.bool_size != sizeof(bool) ||
       h.material_count != MAT_COUNT || h.item_count != ITEM_COUNT ||
-      h.tech_count != TECH_COUNT || h.progress_size != sizeof(Progress) ||
+      h.tech_count != TECH_COUNT ||
       h.robot_size != sizeof(Robot) || h.building_size != sizeof(Building) ||
       h.job_size != sizeof(Job) || h.mark_size != sizeof(Mark) ||
       h.used > MAX_BUILDINGS || h.job_count > MAX_TASKS || h.terrain > EMPTY ||
@@ -320,7 +349,7 @@ bool load_game(Game *g, const char *path) {
   tmp->w.pollution = (int32_t)h.pollution;
   tmp->w.changed = h.changed;
   tmp->w.transitions = h.transitions;
-  record(&s, &tmp->s.p, sizeof(tmp->s.p), false);
+  record(&s, &tmp->s.p, h.progress_size, false);
   record(&s, &tmp->s.bot, sizeof(tmp->s.bot), false);
   int used = 0, jobs = 0;
   record(&s, &used, sizeof(used), false);

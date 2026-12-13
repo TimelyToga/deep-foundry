@@ -1,4 +1,5 @@
 #include "world.h"
+#include "relay.h"
 
 const int depths[TIERS] = {0, 180, 420, 760, 1160, 1660, 2240, 2880};
 const char *strata[TIERS] = {"VERDANT REACH", "SILT CANYONS", "FROSTGLASS",  "THE FEN",
@@ -675,6 +676,341 @@ static void orbit(Patch *p) {
         }
     island(p, -57, -106, 28, 467, false);
 }
+// Each design is built above the same deck. The diamond at y-38 is where the
+// receiver projects its status light. Keep a clear path below it to the pad.
+static void lintel(Patch *p, Pos x, Pos y, int radius, Id m) {
+    for (int i = -radius; i <= radius; ++i)
+        set(p, x + i, y, m);
+}
+
+static void raincatcher(Patch *p, Pos x, Pos y) {
+    // Bridge the cut in the hillside, with steps the robot can climb.
+    int rise = surface(p->seed, x - 91) - y;
+    for (int i = 1; i <= 29; ++i) {
+        Pos u = x - 61 - i, v = y + rise * i / 30;
+        span(p, u, v - 40, v - 1, M_AIR);
+        span(p, u, v, v + 4, M_SKYROCK);
+        set(p, u, v, M_PLATING);
+        if (i % 6 == 1) set(p, u, v + 2, M_MOSS);
+    }
+    // A folded, upturned collector hung from the eastern mast. Its long
+    // tension cable leaves the western skyline and the approach open.
+    for (int i = -57; i <= 58; ++i) {
+        int h = 52 + (i - 14) * (i - 14) / 350;
+        int depth = min_i(8, min_i(58 - i, i + 57) / 3 + 1);
+        span(p, x + i, y - h, y - h + depth, M_SKYROCK);
+        set(p, x + i, y - h, M_MARBLE);
+        set(p, x + i, y - h + depth, M_STONE);
+        if (i % 8 == 0) set(p, x + i, y - h + depth - 1, M_MOSS);
+        if (i >= -42 && i <= 44) set(p, x + i, y - 60 - (i + 42) * (i + 42) / 820, M_RELIC);
+        if (i >= -14 && i <= 44) set(p, x + i, y - 54 - (i + 14) / 4, M_RELIC);
+    }
+    for (int i = -9; i <= 9; ++i) {
+        int h = 65 - abs(i) * 3;
+        span(p, x + 46 + i, y - h, y - 1, abs(i) > 6 ? M_STONE : M_SKYROCK);
+        if (abs(i) == 6 || i == 1) span(p, x + 46 + i, y - h, y - 1, M_PLATING);
+        if (i >= -4 && i <= -2) span(p, x + 46 + i, y - h + 5, y - 9, M_MOSS);
+        for (int j = 6; j <= 47; j += 10)
+            set(p, x + 46 + i, y - j, M_RELIC);
+    }
+    span(p, x + 44, y - 73, y - 59, M_PLATING);
+    set(p, x + 44, y - 74, M_PETAL);
+    for (int i = -54; i <= -20; i += 4) {
+        int h = 52 + (i - 14) * (i - 14) / 350 - 1;
+        int tip = 28 + abs(i + 42) * 2 / 3 + (i * i % 9);
+        int root = h - min_i(8, (i + 57) / 3 + 1);
+        span(p, x + i, y - root, y - tip, M_PINE);
+        for (int j = tip + 3; j < root - 2; j += 6) {
+            span(p, x + i - 1, y - j - 2, y - j, M_LEAF);
+            span(p, x + i + 1, y - j, y - j + 1, M_LEAF);
+        }
+        set(p, x + i, y - tip, M_MOSS);
+    }
+    for (int i = -10; i <= 10; ++i) {
+        int h = 11 - abs(i);
+        span(p, x + i, y - 38 - h, y - 38 + h, abs(i) > 8 ? M_PLATING : M_STONE);
+        set(p, x + i, y - 38 + h, M_MOSS);
+    }
+}
+
+static void tin_whistle(Patch *p, Pos x, Pos y) {
+    // Staggered stacks with flared lips feed a pressure gauge and boiler.
+    static const int pipe[] = {29, 43, 54, 48, 36};
+    for (int n = 0; n < COUNT(pipe); ++n) {
+        Pos u = x - 57 + n * 9, v = y - pipe[n];
+        for (int i = -3; i <= 3; ++i) {
+            span(p, u + i, v, y - 1, i == -2 ? M_LIME_ROCK : i < 1 ? M_RELIC : M_SHALE);
+            if (abs(i) < 2) span(p, u + i, v + 5, v + 9, M_PETAL);
+        }
+        for (int j = 0; j <= 12; j += 12) {
+            lintel(p, u, v + j, 4, M_PLATING);
+            lintel(p, u, v + j + 1, 4, M_RELIC);
+        }
+    }
+    for (int s = -1; s <= 1; s += 2)
+        for (int i = 9; i <= 48; ++i) {
+            int h = 38 - max_i(0, i - 25) / 2;
+            span(p, x + s * i, y - h, y - h + 4, M_SHALE);
+            set(p, x + s * i, y - h, i % 7 ? M_RELIC : M_LIME_ROCK);
+            set(p, x + s * i, y - h + 4, M_RELIC);
+        }
+    for (int i = -12; i <= 12; ++i) {
+        int h = 24 + (int)sqrt(144 - i * i);
+        span(p, x + 48 + i, y - h, y - 1, i < -8 ? M_RELIC : M_SHALE);
+        set(p, x + 48 + i, y - h, M_LIME_ROCK);
+        for (int j = 4; j <= 24; j += 10)
+            set(p, x + 48 + i, y - j, i % 5 ? M_RELIC : M_PLATING);
+        if (abs(i) < 8) span(p, x + 48 + i, y - 20, y - 18, i % 3 ? M_PETAL : M_SHALE);
+        for (int j = -12; j <= 12; ++j) {
+            int d = i * i + j * j;
+            if (d <= 144) set(p, x + i, y - 38 + j, d > 121 ? M_LIME_ROCK : d > 91 ? M_RELIC : M_SHALE);
+        }
+    }
+    for (int i = -8; i <= 8; ++i)
+        set(p, x + i, y - 38 - (int)sqrt(81 - i * i), i % 3 ? M_PETAL : M_MARBLE);
+}
+
+static void long_wave(Patch *p, Pos x, Pos y) {
+    // Two opposed reflectors, each with a focal horn and three wave fronts.
+    for (int s = -1; s <= 1; s += 2) {
+        for (int i = -8; i <= 8; ++i) {
+            int h = 38 - abs(i) * 3;
+            span(p, x + s * (51 + i), y - h, y - 1, abs(i) == 6 ? M_PLATING : M_STONE);
+            if (!i) span(p, x + s * 51, y - 30, y - 6, M_SAPPHIRE);
+            for (int j = 4; j < 18; j += 6)
+                set(p, x + s * (51 + i), y - j, M_PLATING);
+        }
+        for (int j = -20; j <= 20; ++j) {
+            int a = 51 - j * j / 25;
+            for (int i = -1; i <= 4; ++i)
+                set(p, x + s * (a + i), y - 38 + j,
+                    i < 0    ? M_SAPPHIRE
+                    : i == 0 ? M_MARBLE
+                    : i == 4 ? M_PLATING
+                             : M_STONE);
+            if (abs(j) < 15) set(p, x + s * (30 + abs(j)), y - 38 + j, M_RELIC);
+            for (int n = 0; n < 3; ++n)
+                if (abs(j) <= 5 + 4 * n) set(p, x + s * (25 - 6 * n + j * j / (16 + 6 * n)), y - 38 + j, M_SAPPHIRE);
+        }
+        brush(p, x + s * 30, y - 38, 2, M_PLATING);
+        span(p, x + s * 28, y - 40, y - 36, M_MARBLE);
+    }
+}
+
+static void salt_cathedral(Patch *p, Pos x, Pos y) {
+    // Lancet windows flank a rose of eight inset rubies.
+    for (int s = -1; s <= 1; s += 2) {
+        for (int n = 0; n < 3; ++n) {
+            Pos u = x + s * (31 + n * 13);
+            int h = 60 - n * 10;
+            for (int i = -6; i <= 6; ++i) {
+                int top = h - abs(i) * 2;
+                int bottom = abs(i) >= 5 ? (n ? 1 : 23) : top - 5;
+                span(p, u + i, y - top, y - bottom, abs(i) == 6 ? M_RELIC : M_OBSIDIAN);
+                span(p, u + i, y - top, y - top + 1, M_MARBLE);
+                if (abs(i) < 4) span(p, u + i, y - top + 6, y - h + 20, i ? M_RUBY : M_RELIC);
+            }
+            span(p, u, y - h - 4, y - h, M_RELIC);
+            set(p, u, y - h - 4, M_RUBY);
+        }
+        for (int i = 0; i <= 25; ++i) {
+            int h = 64 - i - i * i / 42;
+            span(p, x + s * i, y - h, y - h + 4, M_OBSIDIAN);
+            set(p, x + s * i, y - h, M_RELIC);
+            span(p, x + s * i, y - h + 3, y - h + 4, M_RUBY);
+        }
+    }
+    for (int i = -14; i <= 14; ++i)
+        for (int j = -14; j <= 14; ++j) {
+            int d = i * i + j * j;
+            if (d > 196 || d < 56) continue;
+            int a = min_i(abs(i), abs(j)), b = max_i(abs(i), abs(j));
+            set(p, x + i, y - 38 + j, d >= 169 ? M_RELIC : d < 144 && min_i(a, b - a) <= 1 ? M_RUBY : M_OBSIDIAN);
+        }
+}
+
+static void lumen_choir(Patch *p, Pos x, Pos y) {
+    // A fan of split crystal faces. Each pair points at a different pitch.
+    for (int s = -1; s <= 1; s += 2) {
+        static const int height[] = {41, 58, 31};
+        for (int n = 0; n < 3; ++n)
+            for (int j = 1; j <= height[n]; ++j) {
+                int offset = max_i(0, j - 15);
+                Pos u = x + s * (40 + 6 * n + (n - 1) * offset / 2);
+                int w = min_i(6, (height[n] - j) / 2);
+                for (int i = -w; i <= w; ++i)
+                    set(p, u + i, y - j, abs(i) == w ? M_AMETHYST : i < 0 ? M_GLIMMER : M_OBSIDIAN);
+                if (j >= height[n] - 12) {
+                    set(p, u, y - j, M_MARBLE);
+                    if (n != 1) set(p, u + s * (n - 1) * ((height[n] - j + 1) / 2), y - j, M_AMETHYST);
+                }
+            }
+    }
+    for (int i = -12; i <= 12; ++i) {
+        int h = 18 - abs(i) * 3 / 2;
+        span(p, x + i, y - 38 - h, y - 38 + h, i < 0 ? M_GLIMMER : M_OBSIDIAN);
+        for (int s = -1; s <= 1; s += 2) {
+            set(p, x + i, y - 38 + s * h, M_AMETHYST);
+            if (h > 1) set(p, x + i, y - 38 + s * (h - 1), M_AMETHYST);
+            set(p, x + i, y - 38 + s * h / 3, M_AMETHYST);
+        }
+    }
+}
+
+static void winter_engine(Patch *p, Pos x, Pos y) {
+    // A turbine carried on a finned heat exchanger.
+    for (int i = -67; i <= 67; ++i) {
+        Pos u = x + i;
+        int a = abs(i);
+        if (a > 58) {
+            span(p, u, y - min_i(40, 67 - (a - 44) * 3 / 2), y - 31, M_STONE);
+            set(p, u, y - 33, M_PLATING);
+            continue;
+        }
+        span(p, u, y - 42, y - 34, M_GLIMMER);
+        set(p, u, y - 42, M_PLATING);
+        set(p, u, y - 34, M_PLATING);
+        if (a > 20) {
+            int h = 11 + (60 - a) / 6;
+            if (a % 6 < 4) span(p, u, y - 38 - h, y - 38 + h, a % 6 == 0 ? M_MARBLE : M_STONE);
+            if (a % 6 == 2) span(p, u, y - 38 - h, y - 38 + h, M_SAPPHIRE);
+        }
+    }
+    for (int i = -21; i <= 21; ++i)
+        for (int j = -21; j <= 21; ++j) {
+            int d = i * i + j * j;
+            int a = min_i(abs(i), abs(j)), b = max_i(abs(i), abs(j));
+            if (d > 324 && (d > 399 || min_i(a, b - a) > 3)) continue;
+            Id m = d > 289 ? M_PLATING : d > 225 ? M_GLIMMER : d > 196 ? M_SAPPHIRE : M_DEEPSTONE;
+            if (d < 196 && (a == 0 || a == b || (b == 9 && a < 4) || (a == 5 && b <= 8))) m = M_MARBLE;
+            set(p, x + i, y - 38 + j, m);
+        }
+}
+
+static void reverse_falls(Patch *p, Pos x, Pos y) {
+    // Descending towers hang from a stepped ceiling. The flecks of light
+    // between their spires climb towards the upper chevrons.
+    for (int s = -1; s <= 1; s += 2) {
+        for (int n = 0; n < 4; ++n) {
+            int a = 19 + 11 * n, tip = 39 - 9 * n;
+            for (int i = -5; i <= 5; ++i) {
+                int h = 67 - max_i(0, a + i - 44) * 3 / 2;
+                Pos u = x + s * (a + i);
+                span(p, u, y - h, y - tip - 2 * abs(i), i < 0 ? M_CORESTONE : M_BASALT);
+                if (abs(i) == 5) span(p, u, y - h, y - tip - 10, M_RELIC);
+                if (abs(i) == 2) span(p, u, y - tip - 16, y - tip - 6, M_RUBY);
+                if (i == 0) span(p, u, y - tip - 6, y - tip, M_MARBLE);
+            }
+            for (int i = 0; i < 3; ++i)
+                set(p, x + s * a, y - tip + 3 + i * 4, M_AMETHYST);
+        }
+        for (int i = 0; i < 14; ++i)
+            for (int j = 0; j < 2; ++j) {
+                int h = 60 - 6 * j - i * 2 / 3;
+                span(p, x + s * i, y - h, y - h + 2, j ? M_RELIC : M_AMETHYST);
+            }
+    }
+}
+
+static void afterimage(Patch *p, Pos x, Pos y) {
+    // An eclipsed sun, its edge repeated in a pair of horizontal ellipses.
+    for (int i = -59; i <= 59; ++i) {
+        int a = abs(i);
+        if (a <= 20) {
+            int h = (int)round(sqrt(400 - i * i));
+            span(p, x + i, y - 40 - h, y - 40 + h, M_RIFTSTONE);
+            set(p, x + i, y - 40 - h, M_AMETHYST);
+            set(p, x + i, y - 40 + h, M_RUBY);
+            if (a < 17) set(p, x + i, y - 43 - h, M_RELIC);
+            if (a == 20) {
+                span(p, x + i, y - 44, y - 40, M_AMETHYST);
+                span(p, x + i, y - 39, y - 36, M_RUBY);
+            }
+        }
+        for (int r = 42; r <= 59; r += 17) {
+            if (a > r) continue;
+            int h = (int)sqrt(r * r - i * i) / 5;
+            if (a > 18) set(p, x + i, y - 38 - h, r == 42 ? M_AMETHYST : M_RELIC);
+            set(p, x + i, y - 38 + h, r == 42 ? M_RUBY : M_AMETHYST);
+            if (r == 59 && a > 25 && a % 9 <= 2) set(p, x + i, y - 35 + h, M_RELIC);
+        }
+    }
+}
+
+static void signal_vault(Patch *p, Point q, int k) {
+    Pos x = q.x, y = q.y;
+    if (!touches(p, x, y - 29, k ? 72 : 91, k ? 49 : 144)) return;
+    static const Id beacon[TIERS] = {M_MOSS, M_PETAL, M_SAPPHIRE, M_RUBY, M_AMETHYST, M_SAPPHIRE, M_RUBY, M_AMETHYST};
+    static const Id body[TIERS] = {M_SKYROCK, M_SHALE,   M_STONE,     M_OBSIDIAN,
+                                   M_GLIMMER, M_GLIMMER, M_CORESTONE, M_RIFTSTONE};
+    Id dark = body[k], light = beacon[k];
+    for (int i = -70; i <= 70; i++) {
+        int a = abs(i);
+        // Bevel the cavity, seal the ceiling against falling powder, and
+        // leave a wide entrance on the west side of the surface relay.
+        int h = 67 - (a > 44 ? (a - 44) * 3 / 2 : 0);
+        span(p, x + i, y - h, y + 3, M_AIR);
+        if (k) {
+            span(p, x + i, y - h - 2, y - h, dark);
+            if (a >= 68) span(p, x + i, y - h, y + 4, dark);
+            if (a < 68 && (a % 12) < 8) set(p, x + i, y - h + 1, M_PLATING);
+        }
+        if (a <= 61) {
+            int keel = 5 + (61 - a) / 8;
+            span(p, x + i, y, y + keel, dark);
+            set(p, x + i, y, a < 7 ? M_CERAMIC : M_PLATING);
+            set(p, x + i, y + 1, a < 9 ? light : M_RELIC);
+            if (a % 16 < 3) span(p, x + i, y + 2, y + keel + 2, M_PLATING);
+            if (a % 16 == 2) set(p, x + i, y + 4, light);
+        }
+    }
+    switch (k) {
+    case 0: raincatcher(p, x, y); break;
+    case 1: tin_whistle(p, x, y); break;
+    case 2: long_wave(p, x, y); break;
+    case 3: salt_cathedral(p, x, y); break;
+    case 4: lumen_choir(p, x, y); break;
+    case 5: winter_engine(p, x, y); break;
+    case 6: reverse_falls(p, x, y); break;
+    case 7: afterimage(p, x, y); break;
+    }
+    for (int i = -7; i <= 7; ++i)
+        for (int j = -7; j <= 7; ++j) {
+            int d = abs(i) + abs(j);
+            if (d == 7) set(p, x + i, y - 38 + j, M_RELIC);
+            if (d < 4) set(p, x + i, y - 38 + j, d < 2 ? M_CERAMIC : light);
+        }
+    for (int i = -12; i <= 12; i++) {
+        int h = abs(i) - 8;
+        if (h > 0) span(p, x + i, y - h, y - 1, h == 4 ? M_RELIC : M_PLATING);
+        if (h == 3) set(p, x + i, y - h - 1, light);
+    }
+    // The tank has a non-conductive lining. It stays electrically isolated
+    // from both the floor and the decorative lights, even at chunk seams.
+    for (int i = -2; i <= PORT_W + 1; i++)
+        for (int j = -2; j <= PORT_H + 1; j++) {
+            bool outer = i == -2 || i == PORT_W + 1 || j == -2 || j == PORT_H + 1;
+            Id m = outer ? M_CERAMIC : M_GLASS;
+            if (i >= 0 && i < PORT_W && j >= 0 && j < PORT_H) {
+                m = M_AIR;
+                if ((k == 3 || k == 5) && j >= PORT_H - 3) m = M_WATER;
+                if (k == 4 && j >= PORT_H - 3) m = M_BRINE;
+                if (k == 7 && (j == PORT_H - 1 || (j == 7 && (i < 5 || i > 10)))) m = M_QUARTZ;
+            }
+            if (k == 2 && j == 7 && (i == -1 || i == PORT_W)) m = i < 0 ? M_CELL : M_LAMP;
+            set(p, x + PORT_X + i, y + PORT_Y + j, m);
+        }
+}
+static void signals(Patch *p){
+    if(p->y+CH < -146 || p->y > depths[TIERS-1]+205)return;
+    Pos sector=div_floor(p->x+SECTOR/2,SECTOR);
+    if(llabs(p->x-sector*SECTOR)<680)return;
+    for(int k=0;k<TIERS;k++){
+        if(k && (p->y+CH<depths[k]+8 || p->y>depths[k]+190))continue;
+        if(!k && p->y>128)continue;
+        signal_vault(p,relay_site(p->seed,k,sector),k);
+    }
+}
 // Buried rock starts in thermal equilibrium with the surrounding strata.
 // Otherwise waking a single block lets the different paint temperatures
 // drive conduction through every adjacent seam. Keep vents, ice, pools and
@@ -704,6 +1040,7 @@ void generate(World *w, Chunk *c) {
     }
     if (touches(&p, 149, 0, 30, 27)) pond(&p);
     if (p.y <= -64) orbit(&p);
+    signals(&p);
     for (int y = 0; y < CH; y++) {
         bool buried = p.y + y >= depths[1];
         int t = ambient(p.y + y);

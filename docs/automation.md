@@ -101,3 +101,36 @@ Keep the cavity between 4 and 1,024 cells. Place every wall within 32 cells of t
 A **thermal sensor** reads the building or material at its front face. With a filter it detects only that item. Without a filter it detects any stored cargo, liquid, gas or material at 85 °C or hotter. Place a **signal switch** next to the sensor and point the switch at the machine to control. Any adjacent sensor can turn the switch on. A manual pause takes priority.
 
 Use a pulse heater or cryo plate on the three rows of cells ahead of it. A duct fan pushes loose matter forward. A field magnet collects magnetic grains for an arm or belt to remove. A photon emitter fires forward into the particle world. Try a mirror or prism in front of it.
+
+## Clear a blueprint site
+
+After **Servo control**, hold Shift while placing a blueprint to ask the construction crew to clear diggable ground. The preview shows the additional pack cost for the selected footprint and the total for all queued work. A normal placement skips obstructed sites. A solid layer above your drill grade still blocks the job.
+
+The crew checks the entire tile before it spends a cell pack. It needs the machine's parts, room for the material it will collect and enough power to clear the site. One pack buys two clearances initially, four with Remote construction, twelve with Quantum memory, twenty-four with Shaped gravity and forty-eight with The short road. Storage modules add one site each. Unused clearances carry over.
+
+If a mine fills the pack, open **E** and select the common rock. **Discard excess** lets the hand drill and construction crew destroy only the surplus of that material. The default is **Keep excess**. A depot or a bore with a full output waits.
+
+Planned sites keep their requested upgrade level. The crew pays for the machine first and spends spare plates on upgrades once you reach the right age. Undo returns the machinery and paid upgrade plates if there is room. Fuel already used and the original terrain do not return.
+
+## Coordinate distant mines
+
+1. On **M**, click a deposit and choose an empty waypoint. Click the name and type a label. Increase the width to turn that waypoint into a square region.
+2. Open **N → Regions** to inspect just those sites. The drill view can filter an entire selection, show a maximum shaft outline, pause machines and buy upgrades. A drill is classified as exhausted only after a complete observed pass without a cut.
+3. After **Remote construction**, build a construction depot on a powered grid. Fabricate survey drones and cell packs. In the selected region click **Drones**, or open **J → Drones**.
+4. Select a material and assign a crew. Set a reserve to stop at a specific number of units in your pack. Choose **Fill** to use all available capacity. Drones fly the ore to the nearest enabled depot in range. If its grid fails, cargo waits in flight.
+5. Use **Pause** to let loaded drones finish. Use **Recall** to recover the fleet. To revisit an exhausted site after moving liquid or placing fresh material, use **Rescan**.
+
+| Technology | Drones per region | Max region width | Depot reach | Cuts per cell pack |
+| --- | ---: | ---: | ---: | ---: |
+| Remote construction | 8 | 256 | 768 | 96 |
+| A paired fold | 32 | 1,024 | 4,096 | 384 |
+| A patient horizon | 96 | 2,048 | 8,192 | 768 |
+| The short road | 256 | 4,096 | 32,768 | 1,536 |
+
+Each orbital drilling module adds sixteen drone slots per region after The short road. Twelve regions can operate at once. A working crew adds 4 W plus 2 W per drone to the depot's grid. All cuts remove actual cells. Close depots mean faster trips. Large crews can outrun the depot's unloaded capacity, so upgrade the depot or split the load.
+
+## Open a return route
+
+**J → Signals** tracks eight optional field stations. Click **Track signal** to pin a compass below the hull display. A station outline marks the test tank. Select the material button in Signals to equip a brush or look up its source. Fill the tank, connect an electrical circuit or produce the requested reaction on site. The reading stays latched, even if a short pulse supplied it.
+
+Bring the listed parts and connect the station. Every connection adds eight cells of range to each bore. From the Hub or another connected pad, use **Pay fare and travel**. Keep the landing area clear. An obstructed or dangerous pad costs no fuel. The drive recharges in three seconds, or 1.5 seconds with all eight stations online. Home recalls the robot with a longer recharge. Travel to arbitrary waypoints requires A paired fold.

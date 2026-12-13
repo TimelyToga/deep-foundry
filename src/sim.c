@@ -12,15 +12,16 @@ static const int xstep[4] = {1, 0, -1, 0}, ystep[4] = {0, 1, 0, -1};
 static inline void prepare(Chunk *c, uint32_t epoch) {
     if (c->epoch != epoch) {
         c->epoch = epoch;
-        memset(c->moved, 0, sizeof(c->moved));
-        memset(c->frozen, 0, sizeof(c->frozen));
+        memset(c->moved, 0, CH * sizeof(*c->moved));
+        memset(c->frozen, 0, CH * sizeof(*c->frozen));
     }
 }
 // If a neighbouring page cannot be restored, keep particles in their
 // current pages. The world retains the original data and reports the error.
 static Chunk *blocked_page(World *w) {
     static Cell wall[AREA];
-    static Chunk unavailable = {.c = wall};
+    static uint64_t moved[CH], frozen[CH];
+    static Chunk unavailable = {.c = wall, .moved = moved, .frozen = frozen};
     if (!wall[0].id)
         for (int i = 0; i < AREA; i++) wall[i] = cell(M_FRAME);
     w->io_error = true;
@@ -54,6 +55,7 @@ static inline void schedule(Grid *g, int x, int y) {
 static inline void mark(Grid *g, int x, int y, bool moved) {
     Chunk *c = page(g, x, y);
     c->dirty = true;
+    c->packed = false;
     if (moved) c->moved[y & 63] |= 1ull << (x & 63);
     c->pending |= block_bit(x, y);
     int i = x & 7, j = y & 7;
@@ -571,9 +573,17 @@ static bool thermal(Grid *g, int x, int y, Cell *p, uint32_t r) {
     else if (m->cold && p->t <= m->freeze)
         next = m->cold;
     if (next) {
-        if ((id == M_BRINE || id == M_DIRTY || id == M_WET_SAND) && !ref(g, x, y - 1)->id && p->t > 90) {
-            change(g, x, y - 1, heated(M_STEAM, 123));
-            next = id == M_BRINE ? M_SALT : id == M_DIRTY ? M_SILT : M_SAND;
+        if ((id == M_BRINE || id == M_DIRTY || id == M_WET_SAND) && p->t > 90) {
+            Id residue = id == M_BRINE ? M_SALT : id == M_DIRTY ? M_SILT : M_SAND;
+            if (!g->w->creative) {
+                // A dissolved grain and a water cell make two cells of mixture.
+                // Evaporating a vat must not produce two full vats of products.
+                int fraction = id == M_WET_SAND ? 2 : 4;
+                next = scramble(r) % fraction == 0 ? residue : M_STEAM;
+            } else if (!ref(g, x, y - 1)->id) {
+                change(g, x, y - 1, heated(M_STEAM, 123));
+                next = residue;
+            }
         }
         if (!g->w->creative && has(id,VEIN) && m->base &&
             scramble(r) % ore_load(m->hardness) >= 2) next=M_SLAG_MELT;

@@ -29,6 +29,14 @@ typedef struct {
 } Project;
 extern const Project projects[PROJECTS];
 typedef struct {
+    Id raw; // Physical cell to extract. mined(raw) goes in the depot.
+    int drones,hold,goal; // 0 goal means fill available pack space.
+    int charge,cargo,travel,flight; // charge in cuts, travel in work cycles
+    int cursor,scanned; // total cells in the last search without a hit
+    Point source; // last launch location
+    uint64_t recovered;
+} Wing;
+typedef struct {
     int amount[ITEM_COUNT];
     bool seen[ITEM_COUNT],tech[TECH_COUNT];
     uint64_t harvested[ITEM_COUNT],made[ITEM_COUNT];
@@ -48,6 +56,18 @@ typedef struct {
     int64_t cam_x,cam_y;
     int cam_zoom;
     int hot_type[10],hot_id[10];
+    // V2 appends to the first release so old checkpoints still load.
+    Pos mark_radius[MAX_MARKS];
+    char mark_name[MAX_MARKS][24];
+    bool discard_excess[MAT_COUNT];
+    int beacon_mask, path_to, tuned_mask;
+    Point relay[TIERS];
+    uint64_t rides;
+    uint8_t wanted[MAX_BUILDINGS/4]; // 2 bits per site, cleared after the last paid upgrade
+    int excavation_credit;
+    uint64_t cleared_sites;
+    Wing wings[MAX_MARKS];
+    uint64_t drone_ore;
 } Progress;
 typedef struct {
     double x,y,vx,vy; // Feet center
@@ -90,6 +110,7 @@ typedef struct {
     struct Factory *factory;
     int site_head[SITE_BUCKETS],site_next[MAX_BUILDINGS],placed[B_COUNT],free_hint;
     int full_warning, logistics_tick;
+    int plans,excavations,upgrades,next_plan,upgrade_cursor;
     Pos view_x,view_y;
     bool remote_view,auto_cell;
     bool power_dirty;
@@ -100,6 +121,7 @@ typedef struct {
     int victory, new_tier, last_sound;
     int focus_rx,focus_ry;
     int order_status[MAX_TARGETS];
+    int wing_status[MAX_MARKS],wing_dock[MAX_MARKS],wing_power[MAX_MARKS];
 } Game;
 extern const int dx[4],dy[4];
 enum {D_IDLE,D_HOLD,D_STOCKED,D_RUNNING,D_BUSY,D_STATION,D_MISSING,D_FUEL,D_ASSEMBLER,D_FULL,D_OFF};
@@ -119,7 +141,7 @@ static inline int inventory(Game *g,Id id){return g->s.p.amount[id];}
 static inline bool unlocked(Game *g,int t){return !t||g->s.p.tech[t]||g->s.p.sandbox;}
 static inline int rank_of(Game *g){return g->s.p.sandbox?TIERS-1:g->s.p.tier;}
 static inline Pos snap(Pos p){return div_floor(p,TILE)*TILE;}
-static inline Id mined(Id i){return i==M_COAL_SEAM?M_COAL:i;}
+static inline Id mined(Id i){return i==M_COAL_SEAM?M_COAL:i==M_SAPLING?M_SEED:i;}
 void notice(Game *g,Color color,const char *fmt,...) __attribute__((format(printf,3,4)));
 void effect(Game *g,double x,double y,float vx,float vy,int ticks,Color color,int kind);
 void chime(Game *g,int event);
@@ -139,6 +161,13 @@ float sky_daylight(uint32_t tick);
 Building *first_machine(Game *g,int kind);
 const char *can_build(Game *g,int kind,Pos x,Pos y); // NULL = valid
 Building *place(Game *g,int kind,Pos x,Pos y,int dir,bool allow_ghost);
+const char *can_excavate(Game *g,int kind,Pos x,Pos y);
+Building *plan_excavation(Game *g,int kind,Pos x,Pos y,int dir,int level);
+uint32_t excavation_cost(Game *g,int sites);
+int excavation_batch(const Game *g);
+bool excavating(const Building *b);
+bool want_level(Game *g,Building *b,int level);
+int target_level(const Game *g,const Building *b);
 bool may_remove(Game *g,Building **sites,int count);
 bool remove_building(Game *g,Building *b);
 bool upgrade_machine(Game *g,Building *b);
@@ -166,6 +195,7 @@ int stock_count(const Building *b,Id id);
 int stock_add(Building *b,Id id,int n); // quantity actually stored
 int stock_take(Building *b,Id id,int n); // quantity removed
 int watts_used(const Building *b);
+int drill_depth(Game *g,Building *b);
 int recipe_ticks(Game *g,Building *b,int recipe);
 int room_check(Game *g,Building *b,int *temp);
 void fire_room(Game *g,Building *b);

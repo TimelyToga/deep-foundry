@@ -262,7 +262,7 @@ static void runner(App *a){
 }
 void hud(App *a){
     Canvas *c=&a->screen;
-    if(a->g->s.p.sandbox)sandbox(a);else{health(a);guide(a);}
+    if(a->g->s.p.sandbox)sandbox(a);else{relay_hud(a);health(a);guide(a);}
     clock_controls(a);
     tools(a);
     runner(a);

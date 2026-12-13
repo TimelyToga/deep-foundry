@@ -1,12 +1,22 @@
 #include "app.h"
+#include "drones.h"
 #include <inttypes.h>
 
 // Telemetry is disposable. The simulation owns every counter and every item.
 // Each second we sample cumulative production. Summing belt traffic instead
 // would count a product again at every transfer.
 enum { RATE_SECS=10, HISTORY=61, GRID=64 };
-enum { SITES, MINES, GRIDS, MATERIALS };
-enum { ALL, STOPPED, STARVED, JAMMED, UNPOWERED, HALTED, PLANS };
+enum { SITES, MINES, GRIDS, MATERIALS, REGIONS };
+enum { ALL, STOPPED, STARVED, JAMMED, UNPOWERED, HALTED, PLANS, DRY };
+typedef struct {
+    Point at;
+    uint64_t made;
+    int depth,cursor,scanned,dir;
+    Id filter;
+} Shaft;
+typedef struct {
+    int sites,drills,working,dry,stops;
+} RegionStats;
 typedef struct {
     uint64_t dug[ITEM_COUNT],made[ITEM_COUNT];
     int stalls,drills;
@@ -21,11 +31,13 @@ typedef struct Fleet {
     uint64_t last_sample;
     int rows[MAX_BUILDINGS+1],anchor[MAX_BUILDINGS+1],members[MAX_BUILDINGS+1];
     int64_t field[ITEM_COUNT];
-    int grid; // 0 = whole fleet, -1 = map selection, positive = grid at selection time
+    int grid; // 0 whole fleet, positive grid, -1 map snapshot, -2-i saved region i
     bool member[MAX_BUILDINGS];
+    Shaft shaft[MAX_BUILDINGS];
+    RegionStats stats[MAX_MARKS];
     Point center,target,drag;
     int mx,my,zoom,mark;
-    bool dragging,sampled;
+    bool dragging,sampled,hide_shafts;
     Id highlight,stock_item;
     int drill_filter;
     char drill_search[96];
@@ -44,13 +56,48 @@ void fleet_destroy(App *a){
 static bool stalled(const Building *b){
     return !b->disabled&&!b->ghost&&b->status>=NO_INPUT&&b->status!=PAUSED;
 }
+static Point site(const Building *b){return (Point){b->x+TILE/2,b->y+TILE/2};}
+static int depth_limit(Game *g,Building *b){
+    return drill_depth(g,b);
+}
+static bool needs_steam(Game *g,Building *b){
+    Stack tank=b->slots[STOCK-1];
+    return !b->fuel&&!(tank.id==M_STEAM&&tank.n)&&(!b->level||!unlocked(g,T_ELECTRIC));
+}
+static bool same_shaft(Game *g,Building *b,Shaft *s){
+    return s->at.x==b->x&&s->at.y==b->y&&s->dir==b->dir&&s->filter==b->filter&&
+           s->depth==depth_limit(g,b)&&s->made==b->made;
+}
+// A bore can search for many ticks between cuts. Count rows actually scanned
+// without output, even under partial power. At most half a shaft moves in
+// eight ticks, so sampling each site once per eight ticks detects wraps.
+static void track_drills(Game *g,Fleet *f){
+    for(int i=g->s.p.elapsed%8;i<g->s.used;i+=8){
+        Shaft *s=&f->shaft[i];
+        Building *b=&g->s.buildings[i];
+        if(b->kind!=B_DRILL||!stalled(b)||b->status!=NO_INPUT||needs_steam(g,b)){
+            if(s->depth)s->depth=0;
+        }else if(!same_shaft(g,b,s)){
+            *s=(Shaft){{b->x,b->y},b->made,depth_limit(g,b),b->counter,0,b->dir,b->filter};
+        }else{
+            s->scanned=min_i(s->depth,s->scanned+mod(b->counter-s->cursor,s->depth));
+            s->cursor=b->counter;
+        }
+    }
+}
+static bool depleted(App *a,Building *b){
+    if(b->kind!=B_DRILL||!stalled(b)||b->status!=NO_INPUT)return false;
+    Shaft *s=&a->fleet->shaft[b-a->g->s.buildings];
+    return s->depth&&s->scanned==s->depth&&same_shaft(a->g,b,s)&&!needs_steam(a->g,b);
+}
 static Sample *ago(Fleet *f,int seconds){
     return &f->samples[(f->newest+HISTORY-min_i(f->age,seconds))%HISTORY];
 }
 void fleet_tick(App *a){
     Game *g=a->g;
-    if(a->fleet&&a->fleet->sampled&&g->s.p.elapsed-a->fleet->last_sample<30)return;
     Fleet *f=monitor(a);if(!f)return;
+    if(g->placed[B_DRILL])track_drills(g,f);
+    if(f->sampled&&g->s.p.elapsed-f->last_sample<30)return;
     if(f->sampled){
         f->newest=(f->newest+1)%HISTORY;
         f->age=min_i(f->age+1,HISTORY-1);
@@ -112,7 +159,6 @@ static void dashboard(App *a,Rect area){
 static bool in_reach(App *a,Point p){
     return unlocked(a->g,T_DRONES)||check_range(a,p.x,p.y);
 }
-static Point site(Building *b){return (Point){b->x+8,b->y+8};}
 static void view_site(App *a,Point p){
     open_panel(a,CLOSED);focus_camera(a,p.x,p.y);
 }
@@ -121,20 +167,27 @@ static void view_button(App *a,Rect r,Point p){
     if(action(a,r,"View",BLUE,ok))view_site(a,p);
     if(!ok&&over(a,r))tip(a,"Out of range","Research Echo mapping for remote viewing.");
 }
-static const char *condition(Game *g,Building *b){
+static const char *condition(App *a,Building *b){
+    if(excavating(b)){
+        if(b->progress==MAT_COUNT)return "Hard layer";
+        if(b->progress==P_BATTERY)return "Need cell pack";
+        if(b->progress)return "Need storage";
+        return "Site clearance";
+    }
     if(b->ghost)return "Awaiting parts";
     if(b->disabled)return "Paused";
     if(b->status==PAUSED)return "Switch off";
     if(b->kind==B_DRILL){
         if(b->status==WRONG_MATERIAL)return "Hard layer / frame";
         if(b->status==NO_INPUT){
-            if(!b->fuel&&!stock_count(b,M_STEAM)&&(!b->level||!unlocked(g,T_ELECTRIC)))return "Needs steam";
+            if(needs_steam(a->g,b))return "Needs steam";
+            if(depleted(a,b))return b->filter?"Target exhausted":"Shaft empty";
             return b->filter?"Seeking target":"Seeking material";
         }
     }
     return status_name[b->status];
 }
-static bool passes(Building *b,int filter){
+static bool passes(App *a,Building *b,int filter){
     switch(filter){
     case STOPPED:return stalled(b);
     case STARVED:return stalled(b)&&b->status==NO_INPUT;
@@ -142,6 +195,7 @@ static bool passes(Building *b,int filter){
     case UNPOWERED:return stalled(b)&&b->status==NO_POWER;
     case HALTED:return b->disabled||b->status==PAUSED;
     case PLANS:return b->ghost;
+    case DRY:return depleted(a,b);
     default:return true;
     }
 }
@@ -154,8 +208,41 @@ static bool site_matches(Building *b,const char *search,Id stock_item){
     for(int j=0;j<STOCK;j++)if(b->slots[j].id&&matches(name_of(b->slots[j].id),search))return true;
     return false;
 }
+static bool within(Game *g,int i,Point p){
+    Mark m=g->s.marks[i];Pos r=g->s.p.mark_radius[i];
+    return m.active&&r>0&&p.x>=m.x-r&&p.x<m.x+r&&p.y>=m.y-r&&p.y<m.y+r;
+}
+static void region_name(Game *g,int i,char *buf,size_t size){
+    const char *name=g->s.p.mark_name[i];
+    snprintf(buf,size,"%d  %s",i+1,*name?name:g->s.p.mark_radius[i]?"Mine":"Waypoint");
+}
+static int regions(App *a){
+    Game *g=a->g;Fleet *f=a->fleet;int n=0;
+    memset(f->stats,0,sizeof f->stats);
+    for(int i=0;i<MAX_MARKS;i++){
+        if(!g->s.marks[i].active)continue;
+        char name[48];region_name(g,i,name,sizeof name);
+        if(!matches(name,a->search))continue;
+        RegionStats *s=&f->stats[i];
+        if(g->s.p.mark_radius[i])for(int j=0;j<g->s.used;j++){
+            Building *b=&g->s.buildings[j];
+            if(!b->kind||!within(g,i,site(b)))continue;
+            s->sites++;
+            if(stalled(b))s->stops++;
+            if(b->kind!=B_DRILL)continue;
+            s->drills++;
+            if(!b->disabled&&!b->ghost&&b->status==WORKING)s->working++;
+            if(depleted(a,b))s->dry++;
+        }
+        if((a->filter==1&&!s->drills)||(a->filter==2&&!s->stops)||(a->filter==3&&!s->dry))continue;
+        f->rows[n++]=i;
+    }
+    return n;
+}
 static int collect(App *a,int grid){
     Game *g=a->g;Fleet *f=a->fleet;int n=0;
+    if(a->tab==REGIONS)return regions(a);
+    int counts[4]={0};
     if(a->tab==GRIDS)memset(f->members,0,(g->network_count+1)*sizeof(int));
     if(a->tab==MATERIALS)memset(f->field,0,sizeof f->field);
     for(int i=0;i<g->s.used;i++){
@@ -165,8 +252,13 @@ static int collect(App *a,int grid){
         }else if(a->tab==MATERIALS){
             for(int j=0;j<STOCK;j++)f->field[b->slots[j].id]+=b->slots[j].n;
             f->field[b->cargo.id]+=b->cargo.n;
-        }else if((!grid||f->member[i])&&(a->tab!=MINES||b->kind==B_DRILL)
-                  &&passes(b,a->filter)&&site_matches(b,a->search,f->stock_item))f->rows[n++]=i;
+        }else if((grid<-1?within(g,-2-grid,site(b)):!grid||f->member[i])&&
+                 (a->tab!=MINES||b->kind==B_DRILL)&&passes(a,b,a->filter)&&site_matches(b,a->search,f->stock_item)){
+            // Stable order within each group, linear work even at the site cap.
+            int priority=depleted(a,b)?0:!stalled(b)?3:b->status==NO_POWER?1:b->kind==B_DRILL?2:3;
+            f->members[n]=priority;counts[priority]++;
+            f->anchor[n++]=i;
+        }
     }
     if(a->tab==GRIDS){
         for(int j=1;j<=g->network_count;j++){
@@ -183,6 +275,10 @@ static int collect(App *a,int grid){
             if(a->filter==3&&ago(f,0)->dug[j]==ago(f,RATE_SECS)->dug[j]&&ago(f,0)->made[j]==ago(f,RATE_SECS)->made[j])continue;
             if(!*a->search||matches(name_of(j),a->search))f->rows[n++]=j;
         }
+    }else{
+        int start[4]={0};
+        for(int i=1;i<COUNT(start);i++)start[i]=start[i-1]+counts[i-1];
+        for(int i=0;i<n;i++)f->rows[start[f->members[i]]++]=f->anchor[i];
     }
     return n;
 }
@@ -194,7 +290,7 @@ static void row_site(App *a,Rect r,int i){
     const char *label=a->tab==MINES?(b->filter?name_of(b->filter):"Any material"):machines[b->kind].name;
     fit(c,x+54,y+7,169,BOLD,19,WHITE,label);
     Color status=b->ghost?BLUE:b->disabled?DIM:stalled(b)?RED:b->status==WORKING?CYAN:MUTED;
-    fit(c,x+230,y+8,146,REG,18,status,condition(g,b));
+    fit(c,x+230,y+8,146,REG,18,status,condition(a,b));
     textf(c,x+387,y+8,BOLD,18,MUTED,"%dx",1<<b->level);
     if(b->network)textf(c,x+444,y+8,REG,18,MUTED,"%d",b->network);
     else text(c,x+444,y+8,REG,18,DIM,"-");
@@ -202,7 +298,8 @@ static void row_site(App *a,Rect r,int i){
     fit(c,x+520,y+8,r.w-708,REG,18,MUTED,buf);
     if(over(a,(Rect){x,y,r.w-181,36})){
         Id id=b->filter?b->filter:b->recipe>=0&&b->recipe<recipe_count?recipes[b->recipe].out.id:b->cargo.id;
-        tip(a,machines[b->kind].name,"%s  /  Total %" PRIu64 "  /  %s",buf,b->made,id?name_of(id):condition(g,b));
+        tip(a,machines[b->kind].name,"%s  /  Total %" PRIu64 "  /  %s",buf,b->made,id?name_of(id):condition(a,b));
+        if(depleted(a,b))tip(a,"No yield in a full pass","Searched %d rows without a cut. Change the target, extend the shaft or move the drill.",depth_limit(g,b));
     }
     if(action(a,(Rect){x+r.w-180,y,90,36},"Inspect",CYAN,allowed)){
         open_panel(a,STATION);a->selected=i;return;
@@ -227,9 +324,36 @@ static void row_grid(App *a,Rect r,int j){
         // so Resume still addresses the same stations after a grid rebuild.
         f->grid=j;
         for(int k=0;k<g->s.used;k++)f->member[k]=g->s.buildings[k].network==j;
-        a->tab=SITES;a->scroll=a->filter=0;a->search[0]=0;
+        a->tab=SITES;a->scroll=a->filter=0;a->search[0]=0;f->stock_item=0;
     }
     view_button(a,(Rect){x+r.w-84,y,76,36},site(&g->s.buildings[i]));
+}
+static void show_mark(App *a,int i);
+static void manage_region(App *a,int i,bool drills){
+    open_panel(a,FLEET);a->detail=1;a->tab=drills?MINES:SITES;
+    a->fleet->grid=-2-i;a->fleet->stock_item=0;
+}
+static void row_region(App *a,Rect r,int i){
+    Canvas *c=&a->screen;Game *g=a->g;Mark m=g->s.marks[i];
+    RegionStats stats=a->fleet->stats[i];int radius=(int)g->s.p.mark_radius[i];
+    int x=r.x,y=r.y+(r.h-36)/2,right=x+r.w;
+    char name[48];region_name(g,i,name,sizeof name);
+    fit(c,x+12,y+7,191,BOLD,19,GOLD,name);
+    if(radius){
+        textf(c,x+215,y+8,REG,18,MUTED,"%d",2*radius);
+        textf(c,x+290,y+8,REG,18,WHITE,"%d",stats.sites);
+        textf(c,x+360,y+8,BOLD,18,CYAN,"%d / %d",stats.working,stats.drills);
+        textf(c,x+493,y+8,BOLD,18,stats.dry?GOLD:DIM,"%d",stats.dry);
+        textf(c,x+565,y+8,BOLD,18,stats.stops?RED:DIM,"%d",stats.stops);
+    }else text(c,x+215,y+8,REG,18,MUTED,"Waypoint only. Set a width on the map.");
+    if(over(a,(Rect){x,r.y,r.w-293,r.h}))
+        tip(a,name,"%" PRId64 ", %" PRId64 "  /  %s",m.x,m.y,radius?"Includes all machine centres in the square, even outside the map view.":"Select Map and increase the width to save a mine region.");
+    if(button(a,(Rect){right-292,y,65,36},"Map",GOLD,false)){
+        open_panel(a,SURVEY);a->detail=1;show_mark(a,i);return;
+    }
+    if(action(a,(Rect){right-222,y,65,36},"Sites",CYAN,stats.sites>0))manage_region(a,i,false);
+    if(action(a,(Rect){right-152,y,65,36},"Drills",CYAN,stats.drills>0))manage_region(a,i,true);
+    view_button(a,(Rect){right-82,y,74,36},(Point){m.x,m.y});
 }
 static void row_material(App *a,Rect r,int j){
     Fleet *f=a->fleet;Canvas *c=&a->screen;Game *g=a->g;
@@ -238,14 +362,30 @@ static void row_material(App *a,Rect r,int j){
     icon(c,j,x+12,y+1,34);fit(c,x+54,y+7,184,BOLD,19,WHITE,name_of(j));
     int mined=rate(delta(s->dug[j],o->dug[j]),span),made=rate(delta(s->made[j],o->made[j]),span);
     textf(c,x+250,y+7,BOLD,18,mined?GOLD:DIM,"%d",mined);
-    textf(c,x+377,y+7,BOLD,18,made?CYAN:DIM,"%d",made);
+    textf(c,x+360,y+7,BOLD,18,made?CYAN:DIM,"%d",made);
     char field[32];snprintf(field,sizeof field,"%" PRId64,f->field[j]);
-    fit(c,x+500,y+7,105,REG,18,MUTED,field);
+    fit(c,x+465,y+7,88,REG,18,MUTED,field);
     int n=inventory(g,j),cap=storage_capacity(g,j);
     Color color=n>=cap*.9?RED:BLUE;
     char buf[64];snprintf(buf,sizeof buf,"%d / %d",n,cap);
-    fit(c,x+615,y+4,r.w-733,REG,18,color,buf);
-    bar(c,(Rect){x+615,y+29,r.w-733,4},(float)n/cap,color);
+    fit(c,x+565,y+4,r.w-758,REG,18,color,buf);
+    bar(c,(Rect){x+565,y+29,r.w-758,4},(float)n/cap,color);
+    int recipe=-1,qty=0;
+    for(int i=0;i<g->s.p.order_count;i++){
+        Order order=g->s.p.orders[i];
+        if(recipes[order.recipe].out.id==j){recipe=order.recipe;qty=order.target;break;}
+    }
+    if(recipe<0&&order_limit(g))for(int i=0;i<recipe_count;i++){
+        Recipe *q=&recipes[i];
+        if(q->out.id==j&&q->machine&&unlocked(g,q->tech)&&unlocked(g,machines[q->machine].tech)){
+            recipe=i;break;
+        }
+    }
+    Rect order={x+r.w-185,y,80,36};
+    if(recipe>=0&&button(a,order,qty?"Target":"Order",GOLD,qty>0)){
+        pick_order(a,recipe,qty?qty:recipes[recipe].out.n);return;
+    }
+    if(recipe>=0&&over(a,order))tip(a,"Dispatch","Review a stock target for %s. Confirm in Dispatch to start production.",name_of(j));
     if(action(a,(Rect){x+r.w-99,y,90,36},"Locate",CYAN,f->field[j]>0)){
         f->stock_item=j;
         snprintf(a->search,sizeof a->search,"%s",name_of(j));
@@ -265,15 +405,22 @@ static void bulk(App *a,Rect r,int total){
         unlocked(g,T_DRONES)?"Remote control":"Research Remote construction for distant sites");
     if(a->tab==MINES){
         snprintf(buf,sizeof buf,"%d drills   /   %d in reach",total,on+off);
-        fit(&a->screen,r.x+4,r.y+9,r.w-635,REG,18,MUTED,buf);
         Rect assign={r.x+r.w-626,r.y,186,36},reset={r.x+r.w-434,r.y,134,36};
         Id target=mined(f->highlight);
+        fit(&a->screen,r.x+4,r.y+9,r.w-(target?734:635),REG,18,MUTED,buf);
         snprintf(buf,sizeof buf,"Target %s",name_of(target));
         bool set=button(a,assign,target?buf:"Choose deposit",GOLD,false);
-        if(set&&!target){
+        if((set&&!target)||(target&&button(a,(Rect){assign.x-99,r.y,93,36},"Change",BLUE,false))){
             f->drill_filter=a->filter;
             snprintf(f->drill_search,sizeof f->drill_search,"%s",a->search);
-            open_panel(a,SURVEY);a->sub=1;return;
+            f->highlight=0;
+            open_panel(a,SURVEY);a->sub=1;
+            if(f->grid<-1){a->detail=1;show_mark(a,-2-f->grid);}
+            else if(total&&unlocked(g,T_SONAR)){
+                f->target=f->center=site(&g->s.buildings[f->rows[0]]);
+                f->zoom=1;f->dragging=false;f->mark=-1;a->detail=1;
+            }
+            return;
         }
         if(over(a,assign))tip(a,"Set drill filters","Select a deposit in Survey to change the target. Apply it here to all matching drills in reach.");
         bool clear=button(a,reset,"Any material",BLUE,false);
@@ -281,7 +428,10 @@ static void bulk(App *a,Rect r,int total){
         if(set||clear){
             for(int j=0;j<total;j++){
                 Building *b=&g->s.buildings[f->rows[j]];
-                if(!b->ghost&&in_reach(a,site(b)))b->filter=clear?0:target;
+                if(!b->ghost&&in_reach(a,site(b))){
+                    b->filter=clear?0:target;
+                    f->shaft[f->rows[j]].depth=0;
+                }
             }
             notice(g,CYAN,"%d drills  /  %s",on+off,clear?"All materials":name_of(target));
         }
@@ -307,31 +457,43 @@ void fleet_panel(App *a,Rect area){
     if(!a->detail){a->detail=1;f->grid=0;f->stock_item=0;}
     dashboard(a,area);
     int x=area.x,y=area.y+79,w=area.w;
-    const char *tabs[]={"Machines","Drills","Grids","Materials"};
-    const char *sites[]={"All","Stalled","Input","Blocked","Power","Paused","Plans"};
+    const char *tabs[]={"Machines","Drills","Grids","Materials","Regions"};
+    const char *sites[]={"All","Stalled","Input","Blocked","Power","Paused","Plans","Depleted"};
+    const char *areas[]={"All waypoints","With drills","Stalled","Depleted"};
     const char *grids[]={"All grids","Shortfall","With banks"};
     const char *items[]={"All","Pack 90%+","On site","Producing"};
     int t=tab_buttons(a,(Rect){x,y,w-290,36},tabs,COUNT(tabs),a->tab);
     if(t!=a->tab){a->tab=t;a->filter=a->scroll=0;if(t>=GRIDS)f->grid=0;a->search[0]=0;}
-    search_field(a,(Rect){x+w-280,y,280,36},a->tab==GRIDS?"Grid number":a->tab==MATERIALS?"Find item":"Machine or item");
+    search_field(a,(Rect){x+w-280,y,280,36},a->tab==GRIDS?"Grid number":a->tab==MATERIALS?"Find item":a->tab==REGIONS?"Name or number":"Machine or item");
     if(f->stock_item&&strcmp(a->search,name_of(f->stock_item)))f->stock_item=0;
     y+=44;
-    int grid=f->grid;
+    int grid=f->grid,extra=grid?155:0;
     if(grid){
-        char s[40]="Map area   x";
+        char s[64]="Map area   x";
         if(grid>0)snprintf(s,sizeof s,"Grid %d   x",grid);
+        if(grid<-1){
+            char name[48];region_name(a->g,-2-grid,name,sizeof name);
+            snprintf(s,sizeof s,"%s   x",name);
+            if(over(a,(Rect){x+w-145,y,145,34}))tip(a,name,"Clear this region to show all sites.");
+        }
         if(button(a,(Rect){x+w-145,y,145,34},s,GOLD,true)){f->grid=0;grid=0;a->scroll=0;}
+    }else if(a->tab==REGIONS){
+        extra=155;
+        if(button(a,(Rect){x+w-145,y,145,34},"+ Map region",GOLD,false)){
+            open_panel(a,SURVEY);return;
+        }
     }
-    int filter=tab_buttons(a,(Rect){x,y,grid?w-155:w,34},
-        a->tab==GRIDS?grids:a->tab==MATERIALS?items:sites,
-        a->tab==GRIDS?COUNT(grids):a->tab==MATERIALS?COUNT(items):COUNT(sites),a->filter);
+    int filter=tab_buttons(a,(Rect){x,y,w-extra,34},
+        a->tab==GRIDS?grids:a->tab==MATERIALS?items:a->tab==REGIONS?areas:sites,
+        a->tab==GRIDS?COUNT(grids):a->tab==MATERIALS?COUNT(items):a->tab==REGIONS?COUNT(areas):COUNT(sites),a->filter);
     if(filter!=a->filter){a->filter=filter;a->scroll=0;}
     y+=41;
     static const char *heading[][6]={
         {"MACHINE","STATUS","SPEED","GRID","LOCATION",NULL},
         {"GRID","SITES","SUPPLIED","OUTPUT W","LOAD W","STORED / CAPACITY"},
-        {"MATERIAL","MINED / MIN","MADE / MIN","ON SITE","PACK / CAPACITY",NULL}};
-    static const int xpos[][6]={{13,230,387,444,520,0},{14,100,183,325,454,570},{13,250,377,500,615,0}};
+        {"MATERIAL","MINED / MIN","MADE / MIN","ON SITE","PACK / CAPACITY",NULL},
+        {"WAYPOINT","WIDTH","SITES","CUTTING / ALL","EMPTY","STALLED"}};
+    static const int xpos[][6]={{13,230,387,444,520,0},{14,100,183,325,454,570},{13,250,360,465,565,0},{12,215,290,360,493,565}};
     int kind=max_i(0,a->tab-1);
     for(int i=0;i<6&&heading[kind][i];i++)text(c,x+xpos[kind][i],y,BOLD,15,MUTED,a->tab==MINES&&!i?"DRILL FILTER":heading[kind][i]);
     y+=24;
@@ -343,21 +505,24 @@ void fleet_panel(App *a,Rect area){
             *a->search||a->filter?"Try another filter or clear the search.":
             a->tab==GRIDS?"Place power producers, banks or machines to see local grids.":
             a->tab==MATERIALS?"Mine or craft an item to start tracking it.":
+            a->tab==REGIONS?"Open the map, choose a blank waypoint and increase its width to include machines.":
             a->tab==MINES?"Place a bore to track its status here.":"Build a machine or place a plan to start.");
     }
     int tab=a->tab;
     for(int k=0;k<visible&&k+a->scroll<n;k++){
         Rect r={x,y+k*step,w-16,step-2};int id=f->rows[a->scroll+k];
         box(c,x,r.y,r.w,r.h,over(a,r)?UI_HOVER:k%2?UI_BG:UI_DARK);
-        if(tab==MATERIALS)row_material(a,r,id);
+        if(tab==REGIONS)row_region(a,r,id);
+        else if(tab==MATERIALS)row_material(a,r,id);
         else if(tab==GRIDS)row_grid(a,r,id);
         else row_site(a,r,id);
         if(a->panel!=FLEET||a->tab!=tab)return;
     }
     Rect footer={x,area.y+area.h-38,w,36};
     if(tab<=MINES)bulk(a,footer,n);
-    else textf(c,x+5,footer.y+8,REG,18,MUTED,"%d matches   /   %s",n,tab==GRIDS?
+    else textf(c,x+5,footer.y+8,REG,18,MUTED,"%d %s   /   %s",n,n==1?"match":"matches",tab==GRIDS?
         "Select Sites to manage this grid. Stored energy is held in buffer banks.":
+        tab==REGIONS?"Map edits a region. Sites and Drills select every machine of that type inside its square.":
         "Rates use the last 10 s. On site includes cargo and machine storage.");
 }
 
@@ -377,6 +542,14 @@ static Point feet(Game *g){
 static Point bounded(Point p){
     return (Point){(Pos)clamp(p.x,8192-LIMIT,LIMIT-8192),(Pos)clamp(p.y,8192-LIMIT,LIMIT-8192)};
 }
+static void show_mark(App *a,int i){
+    Fleet *f=a->fleet;Mark m=a->g->s.marks[i];
+    f->center=f->target=bounded((Point){m.x,m.y});
+    f->mark=i;f->dragging=false;
+    int radius=(int)a->g->s.p.mark_radius[i];
+    f->zoom=1;
+    while(radius>80&&f->zoom<4){radius/=2;f->zoom++;}
+}
 static Point at_pixel(Survey *s,int x,int y){
     return bounded((Point){s->start.x+div_floor((x-s->r.x)*s->step,s->pixels),
                            s->start.y+div_floor((y-s->r.y)*s->step,s->pixels)});
@@ -384,7 +557,7 @@ static Point at_pixel(Survey *s,int x,int y){
 static bool project(Survey *s,Point p,int *x,int *y){
     Pos i=div_floor((p.x-s->start.x)*s->pixels,s->step);
     Pos j=div_floor((p.y-s->start.y)*s->pixels,s->step);
-    if(i < -72||j < -72||i>s->r.w+72||j>s->r.h+72)return false;
+    if(i < -CH*s->pixels||j < -CH*s->pixels||i>s->r.w+72||j>s->r.h+72)return false;
     *x=s->r.x+(int)i;*y=s->r.y+(int)j;
     return true;
 }
@@ -486,6 +659,39 @@ static void map_tile(App *a,Survey *s,Pos x,Pos y,const Color *color,const bool 
         }
     }
 }
+// Project the entire footprint before clipping. Both the origin of a long
+// shaft and the centre of a saved region can lie well outside the map.
+static bool footprint(Survey *s,Pos x,Pos y,int w,int h,Rect *r){
+    Pos left=div_floor((x-s->start.x)*s->pixels,s->step);
+    Pos top=div_floor((y-s->start.y)*s->pixels,s->step);
+    int width=max_i(1,w*s->pixels/s->step),height=max_i(1,h*s->pixels/s->step);
+    if(left+width<=0||top+height<=0||left>=s->r.w||top>=s->r.h)return false;
+    *r=(Rect){s->r.x+(int)left,s->r.y+(int)top,width,height};
+    return true;
+}
+static void plot_shaft(App *a,Survey *s,Building *b){
+    Fleet *f=a->fleet;Canvas *c=&a->screen;
+    int d=b->dir,len=depth_limit(a->g,b),width=2<<b->level;
+    // Same centre strip and outside edge as the cutter in factory.c.
+    int pad=(TILE-width)/2;
+    Pos x=b->x+(d==0?TILE:d==2?-len:pad),y=b->y+(d==1?TILE:d==3?-len:pad);
+    Rect r;
+    if(!footprint(s,x,y,dx[d]?len:width,dy[d]?len:width,&r))return;
+    bool match=!f->highlight||!b->filter||b->filter==mined(f->highlight)||b->filter==f->highlight;
+    Color col=b->ghost?LILAC:b->disabled||!match?DIM:depleted(a,b)?RED:f->highlight?GOLD:CYAN;
+    shade(c,r.x,r.y,r.w,r.h,col,match?51:18);
+    border(c,r.x,r.y,r.w,r.h,mix(UI_DARK,col,match?175:75));
+    int cx,cy;
+    if(project(s,site(b),&cx,&cy)){
+        int step=TILE*s->pixels/(2*s->step)+7;
+        cx+=dx[d]*step;cy+=dy[d]*step;
+        for(int k=-1;k<=1;k+=2)
+            line(c,cx,cy,cx-4*dx[d]+k*3*dy[d],cy-4*dy[d]+k*3*dx[d],col);
+    }
+    if(over(a,s->r)&&over(a,r))
+        tip(a,b->filter?name_of(b->filter):"Any material","%d wide / %d deep. %s. %s",width,len,condition(a,b),
+            match?"Maximum reach. Hard layers and machines can block the cut.":"Change this filter to reach the highlighted material.");
+}
 static void plot_map(App *a,Survey *s){
     Game *g=a->g;Fleet *f=a->fleet;Canvas *c=&a->screen;Rect r=s->r,old=c->clip;
     clip(c,r);box(c,r.x,r.y,r.w,r.h,0x09111d);
@@ -515,17 +721,37 @@ static void plot_map(App *a,Survey *s){
         shade(c,r.x+x,r.y,1,r.h,BLUE,26);
     for(int y=mod(-s->start.y,spacing)*s->pixels/s->step;y<r.h;y+=64*s->pixels)
         shade(c,r.x,r.y+y,r.w,1,BLUE,26);
+    bool region=f->mark>=0&&g->s.p.mark_radius[f->mark];
+    if(region){
+        Mark m=g->s.marks[f->mark];int radius=(int)g->s.p.mark_radius[f->mark];
+        Rect area;
+        if(footprint(s,m.x-radius,m.y-radius,2*radius,2*radius,&area)){
+            shade(c,area.x,area.y,area.w,area.h,GOLD,21);
+            border(c,area.x,area.y,area.w,area.h,GOLD);
+        }
+    }
+    if(!f->hide_shafts)for(int i=0;i<g->s.used;i++){
+        Building *b=&g->s.buildings[i];
+        if(b->kind==B_DRILL)plot_shaft(a,s,b);
+    }
     int x,y;
     for(int i=0;i<g->s.used;i++){
         Building *b=&g->s.buildings[i];
         if(!a->sub)f->member[i]=false;
-        if(!b->kind||!project(s,site(b),&x,&y))continue;
-        if(inside(r,x,y)){if(!a->sub)f->member[i]=true;s->sites++;if(b->kind==B_DRILL)s->drills++;}
+        if(!b->kind)continue;
+        bool shown=project(s,site(b),&x,&y);
+        if(region?within(g,f->mark,site(b)):shown&&inside(r,x,y)){
+            if(!a->sub)f->member[i]=true;
+            s->sites++;if(b->kind==B_DRILL)s->drills++;
+        }
+        if(!shown)continue;
         int size=TILE*s->pixels/s->step;
         Color ink=b->ghost?LILAC:b->disabled?DIM:stalled(b)?RED:b->kind==B_DRILL?GOLD:CYAN;
         box(c,x-size/2,y-size/2,size,size,UI_DARK);
         if(size>=16)machine_art(c,b->kind,x-size/2,y-size/2,size,b->dir,b->level,a->time,false,0);
         border(c,x-size/2,y-size/2,size,size,ink);
+        if(b->kind==B_DRILL&&over(a,r)&&over(a,(Rect){x-size/2,y-size/2,size,size}))
+            tip(a,b->filter?name_of(b->filter):"Any material","%s  /  %d wide  /  %d deep  /  %" PRIu64 " mined",condition(a,b),2<<b->level,depth_limit(g,b),b->made);
     }
     if(project(s,(Point){0,-16},&x,&y)&&g->w.terrain==PLANET){
         panel_box(c,(Rect){x-20,y-11,40,22},UI_DARK,GOLD);
@@ -548,7 +774,10 @@ static void plot_map(App *a,Survey *s){
         }
     }
     char line1[120];
-    if(g->w.terrain==PLANET)
+    if(region){
+        char name[48];region_name(g,f->mark,name,sizeof name);
+        snprintf(line1,sizeof line1,"%s  /  %d drills  /  %d sites",name,s->drills,s->sites);
+    }else if(g->w.terrain==PLANET)
         snprintf(line1,sizeof line1,"%s   /   %s",biomes[biome(g->w.seed,f->center.x)],
                  f->center.y<0?"SKY":strata[layer(f->center.y)]);
     else snprintf(line1,sizeof line1,"%s",g->w.terrain==FLAT?"FLAT WORLD":"EMPTY WORLD");
@@ -605,6 +834,39 @@ static void jump(App *a,Point p){
     a->cam.detached=a->g->s.p.sandbox;
     a->g->remote_view=false;
 }
+static void mark_settings(App *a,Rect r){
+    Fleet *f=a->fleet;int i=f->mark;
+    if(i<0){
+        center(&a->screen,r,REG,17,MUTED,"Choose a slot to name a region");
+        return;
+    }
+    Progress *p=&a->g->s.p;
+    Rect name={r.x,r.y,157,r.h},size={r.x+163,r.y,137,r.h};
+    if(click(a,name)){
+        snprintf(a->search,sizeof a->search,"%s",p->mark_name[i]);
+        a->editing=true;
+    }
+    panel_box(&a->screen,name,UI_DARK,a->editing?CYAN:UI_EDGE);
+    char buf[48];
+    snprintf(buf,sizeof buf,"%s%s",p->mark_name[i],a->editing?"|":"");
+    const char *str=buf;
+    while(a->editing&&*str&&width(REG,17,str)>name.w-12)str++;
+    fit(&a->screen,name.x+7,name.y+7,name.w-12,REG,17,*str?WHITE:DIM,*str?str:"Name waypoint");
+    if(over(a,name))tip(a,"Name waypoint","Click to edit. Use up to 23 characters. Press Enter to finish.");
+    int radius=(int)p->mark_radius[i];
+    if(action(a,(Rect){size.x,size.y,31,r.h},"-",MUTED,radius>0))radius=radius==32?0:radius/2;
+    if(action(a,(Rect){size.x+106,size.y,31,r.h},"+",GOLD,radius<2048))radius=radius?radius*2:32;
+    if(!radius&&p->wings[i].drones){
+        radius=(int)p->mark_radius[i];
+        notice(a->g,GOLD,"Recall drones in Dispatch before removing a region.");
+    }
+    if(radius!=p->mark_radius[i]){
+        p->mark_radius[i]=radius;wing_rescan(a->g,i);show_mark(a,i);
+    }
+    snprintf(buf,sizeof buf,"%d cells",2*radius);
+    center(&a->screen,(Rect){size.x+31,size.y,75,r.h},BOLD,16,GOLD,radius?buf:"Point");
+    if(over(a,size))tip(a,"Region width","Use + to include machines in a square around this point. Open Fleet > Regions to manage them.");
+}
 static void marks(App *a,Rect r){
     Game *g=a->g;Fleet *f=a->fleet;Canvas *c=&a->screen;
     int x=r.x,y=r.y,w=r.w;
@@ -620,18 +882,27 @@ static void marks(App *a,Rect r){
                 Point p=pin?f->target:feet(g);
                 *m=(Mark){p.x,p.y,true};
             }
-            f->center=f->target=bounded((Point){m->x,m->y});f->mark=i;
+            show_mark(a,i);
         }
         if(over(a,key)){
-            if(m->active)tip(a,"Show waypoint","%" PRId64 ", %" PRId64,m->x,m->y);
+            if(m->active){
+                char name[48];region_name(g,i,name,sizeof name);
+                tip(a,name,"%" PRId64 ", %" PRId64,m->x,m->y);
+            }
             else tip(a,"Save waypoint","%s",pin?"Save the white reticle position.":"Save the current position of the robot.");
         }
     }
     Mark *m=f->mark>=0?&g->s.marks[f->mark]:NULL;
     bool selected=m&&m->active;
+    mark_settings(a,(Rect){x,y+112,w,34});y+=41;
     bool fold=unlocked(g,T_TELEPORT),ready=!g->s.p.transport_cooldown;
     bool pack=g->s.p.sandbox||g->s.p.fold_charge||inventory(g,P_BATTERY)>0;
     if(action(a,(Rect){x,y+112,85,36},"Clear",RED,selected)){
+        if(g->s.p.wings[f->mark].drones){
+            choose_wing(a,f->mark,0);
+            notice(g,GOLD,"Recall drones before removing this region.");return;
+        }
+        g->s.p.mark_name[f->mark][0]=0;g->s.p.mark_radius[f->mark]=0;
         *m=(Mark){0};f->mark=-1;selected=false;
     }
     Rect go={x+91,y+112,w-91,36};
@@ -644,10 +915,21 @@ static void marks(App *a,Rect r){
     snprintf(buf,sizeof buf,"Cell packs   %d",inventory(g,P_BATTERY));
     if(g->s.p.fold_charge)snprintf(buf,sizeof buf,"Jumps left   %d",g->s.p.fold_charge);
     if(!ready)snprintf(buf,sizeof buf,"Ready in %d s",(g->s.p.transport_cooldown+29)/30);
-    fit(c,x,y+169,119,BOLD,17,ready?MUTED:GOLD,buf);
+    if(selected&&g->s.p.mark_radius[f->mark]&&!g->s.p.sandbox){
+        Rect drones={x,y+158,117,38};
+        if(button(a,drones,"Drones",CYAN,g->s.p.wings[f->mark].drones>0)){
+            choose_wing(a,f->mark,f->highlight);return;
+        }
+        if(over(a,drones))tip(a,"Mining drones","Assign survey drones to this region. Each crew needs power, cell packs and a construction depot.");
+    }else fit(c,x,y+169,119,BOLD,17,ready?MUTED:GOLD,buf);
     bool origin=g->s.p.sandbox&&g->w.terrain!=PLANET;
     if(action(a,(Rect){x+123,y+158,w-123,38},origin?"Return to origin":"Return to Hub",GOLD,ready))
         jump(a,(Point){origin?0:38,0});
+}
+static void back_to_drills(App *a){
+    Fleet *f=a->fleet;
+    open_panel(a,FLEET);a->detail=1;a->tab=MINES;a->filter=f->drill_filter;
+    snprintf(a->search,sizeof a->search,"%s",f->drill_search);
 }
 void survey_panel(App *a,Rect area){
     Game *g=a->g;Fleet *f=monitor(a);if(!f)return;
@@ -656,6 +938,11 @@ void survey_panel(App *a,Rect area){
         f->center=f->target=sonar&&a->cam.detached?bounded((Point){(Pos)a->cam.x,(Pos)a->cam.y}):feet(g);
         f->zoom=1;f->mark=-1;f->dragging=false;a->detail=1;
     }
+    if(a->editing&&f->mark>=0){
+        a->search[sizeof g->s.p.mark_name[0]-1]=0;
+        snprintf(g->s.p.mark_name[f->mark],sizeof g->s.p.mark_name[0],"%s",a->search);
+    }
+    if(a->in.lc)a->editing=false;
     int x=area.x,y=area.y,w=area.w-318;
     Survey s={.r={x,y+45,w,area.h-108},.sonar=sonar};
     if(button(a,(Rect){x,y,88,36},"Robot",CYAN,false)){
@@ -665,7 +952,7 @@ void survey_panel(App *a,Rect area){
         view_site(a,f->target);return;
     }
     if(button(a,(Rect){x+198,y,80,36},"Local",MUTED,f->zoom<=1))f->zoom=1;
-    if(action(a,(Rect){x+284,y,92,36},"Region",BLUE,sonar))f->zoom=4;
+    if(action(a,(Rect){x+284,y,92,36},"Wide",BLUE,sonar))f->zoom=4;
     if(!sonar&&over(a,(Rect){x+284,y,92,36}))tip(a,"Local range","Research Echo mapping to scan regional terrain.");
     int zoom=0;
     if(button(a,(Rect){x+w-85,y,39,36},"-",WHITE,false))zoom++;
@@ -674,31 +961,38 @@ void survey_panel(App *a,Rect area){
     plot_map(a,&s);
     char buf[140];
     Rect manage={x+382,y,w-473,36};
-    if(a->sub)center(&a->screen,manage,BOLD,17,GOLD,"Pick drill target");
-    else if(s.sites){
-        snprintf(buf,sizeof buf,"Manage %d sites",s.sites);
+    if(a->sub){
+        if(button(a,manage,"Back to drills",GOLD,false)){
+            back_to_drills(a);return;
+        }
+    }else if(s.sites){
+        bool region=f->mark>=0&&g->s.p.mark_radius[f->mark];
+        snprintf(buf,sizeof buf,region?"Region / %d sites":"Manage %d sites",s.sites);
         if(button(a,manage,buf,CYAN,false)){
+            if(region){manage_region(a,f->mark,f->highlight&&s.drills);return;}
             open_panel(a,FLEET);a->detail=1;f->grid=-1;f->stock_item=0;
             if(f->highlight&&s.drills)a->tab=MINES;
             return;
         }
-        if(over(a,manage))tip(a,"Select an outpost","Manage machines with centres inside this map area. Zoom or pan to adjust the selection.");
+        if(over(a,manage))tip(a,"Select an outpost",region?"Manage all machine centres in the saved square, including those outside this view.":"Manage machines with centres inside this map area. Zoom or pan to adjust the selection.");
     }else center(&a->screen,manage,REG,16,MUTED,sonar?"Echo mapping":"Local scan");
     snprintf(buf,sizeof buf,"PIN    %" PRId64 " , %" PRId64,f->target.x,f->target.y);
     y=area.y+area.h-54;
-    fit(&a->screen,x+4,y,w-334,BOLD,19,WHITE,buf);
-    right_text(&a->screen,x+w-3,y+2,REG,17,MUTED,"Click to pin   /   Drag to pan   /   Wheel to zoom");
-    if(s.pending)snprintf(buf,sizeof buf,"Scanning   /   %d sectors left",s.pending);
+    fit(&a->screen,x+4,y,w-358,BOLD,19,WHITE,buf);
+    right_text(&a->screen,x+w-111,y+2,REG,17,MUTED,"Click to pin  /  Drag to pan  /  Wheel zoom");
+    Rect shafts={x+w-99,y-5,99,31};
+    if(button(a,shafts,"Shafts",CYAN,!f->hide_shafts))f->hide_shafts=!f->hide_shafts;
+    if(over(a,shafts))tip(a,"Drill coverage","Show maximum reach. Select a deposit to highlight compatible drills. Obstacles can shorten a shaft.");
+    if(a->sub)snprintf(buf,sizeof buf,"Select a deposit to set a drill target. Apply it in Fleet.");
+    else if(s.pending)snprintf(buf,sizeof buf,"Scanning   /   %d sectors left",s.pending);
     else if(f->highlight)snprintf(buf,sizeof buf,"%s   /   Set this target in Fleet > Drills.",name_of(mined(f->highlight)));
     else snprintf(buf,sizeof buf,"%s",!sonar?"Local scan   /   Research Echo mapping for distant deposits.":
         s.stored?"Dark sectors contain saved edits. Visit to refresh.":"Select a deposit to locate it. Gold marks show saved waypoints.");
     fit(&a->screen,x+4,y+28,w-8,REG,17,s.pending?CYAN:MUTED,buf);
-    ore_list(a,&s,(Rect){x+w+18,area.y,300,area.h-213});
+    ore_list(a,&s,(Rect){x+w+18,area.y,300,area.h-254});
     if(a->sub&&f->highlight){
         // Changing a target must not silently widen a map or grid selection.
-        open_panel(a,FLEET);a->detail=1;a->tab=MINES;a->filter=f->drill_filter;
-        snprintf(a->search,sizeof a->search,"%s",f->drill_search);
-        return;
+        back_to_drills(a);return;
     }
-    marks(a,(Rect){x+w+18,area.y+area.h-199,300,199});
+    marks(a,(Rect){x+w+18,area.y+area.h-240,300,240});
 }

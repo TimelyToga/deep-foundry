@@ -1,0 +1,130 @@
+#define _POSIX_C_SOURCE 200809L
+#include "game.h"
+#include <unistd.h>
+
+#define CHECK(expr)                                                                                          \
+    do {                                                                                                     \
+        if (!(expr)) {                                                                                       \
+            fprintf(stderr, "Expedition line %d: %s\n", __LINE__, #expr);                                     \
+            return false;                                                                                    \
+        }                                                                                                    \
+    } while (0)
+
+static bool evict(World *w, Pos x, Pos y) {
+    world_trim(w, 1);
+    const Chunk *page = world_probe(w, div_floor(x, CH), div_floor(y, CH));
+    return page && !page->c && !w->io_error;
+}
+
+static bool checkpoint(Game *g, const char *path) {
+    uint32_t tick = g->w.tick;
+    CHECK(save_game(g, path));
+    game_free(g);
+    game_init(g, 1, EMPTY, false);
+    g->silent = true;
+    CHECK(load_game(g, path));
+    CHECK(g->w.seed == 2177 && g->w.terrain == FLAT && g->w.tick == tick);
+    CHECK(g->s.p.sandbox && g->w.creative);
+    return true;
+}
+
+static bool expedition(Game *g, const char *path) {
+    // All three sites have identical low 32 bits, even in chunk coordinates.
+    const Pos distance = (Pos)1 << 41;
+    const Pos sky = 48 - distance, deep = 48 + distance;
+    World *w = &g->w;
+    game_init(g, 2177, FLAT, true);
+    g->silent = true;
+    CHECK(dig(g, 40, 64, 0) == 1);
+    CHECK(spray(g, 40, 64, 0, M_BRICK));
+
+    CHECK(travel(g, sky, sky));
+    g->s.marks[0] = (Mark){sky, sky, true};
+    CHECK(place(g, B_SOLAR, sky, sky, 0, false));
+    Building *bank = place(g, B_BATTERY, sky + TILE, sky, 0, false);
+    CHECK(bank);
+    tick_game(g, 0, 0, false);
+    int initial = bank->energy;
+    CHECK(initial > 0);
+    // Leave a grain one cell above the next page, before gravity moves it.
+    CHECK(spray(g, sky - 8, sky + 15, 0, M_SAND));
+
+    CHECK(travel(g, deep, deep));
+    g->s.marks[1] = (Mark){deep, deep, true};
+    CHECK(place(g, B_BATTERY, deep + TILE, deep, 0, false));
+    CHECK(dig(g, deep - 8, deep + 16, 1) == 5);
+    tick_game(g, 0, 0, false);
+    int saved = bank->energy;
+    CHECK(saved > initial);
+    CHECK(evict(w, sky - 8, sky + 15));
+    CHECK(checkpoint(g, path));
+    CHECK(g->s.bot.x == deep && g->s.bot.y == deep);
+    CHECK(matter(w, deep - 8, deep + 16) == M_AIR);
+    CHECK(spray(g, deep - 8, deep + 16, 0, M_GLASS));
+
+    bank = building_at(g, sky + TILE, sky);
+    Building *panel = building_at(g, sky, sky);
+    Building *isolated = building_at(g, deep + TILE, deep);
+    CHECK(bank && bank->kind == B_BATTERY && bank->energy == saved);
+    CHECK(panel && panel->kind == B_SOLAR && isolated && isolated->kind == B_BATTERY);
+    tick_game(g, 0, 0, false);
+    CHECK(bank->network && bank->network == panel->network && bank->energy > saved);
+    CHECK(isolated->network != bank->network && !isolated->energy);
+    CHECK(matter(w, sky - 8, sky + 15) == M_SAND);
+
+    // Let the returning player wake the grain without first reading its page.
+    tick_game(g, 0, 0, false);
+    CHECK(evict(w, sky - 8, sky + 15));
+    Mark m = g->s.marks[0];
+    CHECK(m.active && m.x == sky && m.y == sky && travel(g, m.x, m.y));
+    tick_game(g, 0, 0, false);
+    CHECK(matter(w, sky - 8, sky + 15) == M_AIR);
+    CHECK(matter(w, sky - 8, sky + 16) == M_SAND);
+    // Overwrite the same slot mid-fall. Both velocity and the deep edit must survive.
+    CHECK(evict(w, deep - 8, deep + 16));
+    CHECK(checkpoint(g, path));
+    CHECK(g->s.bot.x == sky && g->s.bot.y == sky);
+    tick_game(g, 0, 0, false);
+    CHECK(matter(w, sky - 8, sky + 18) == M_SAND);
+    m = g->s.marks[1];
+    CHECK(m.active && m.x == deep && m.y == deep && travel(g, m.x, m.y));
+    CHECK(matter(w, deep - 8, deep + 16) == M_GLASS);
+    CHECK(matter(w, deep - 8, deep + 15) == M_AIR);
+    CHECK(matter(w, deep - 8, deep + 14) == M_CONCRETE);
+    CHECK(travel(g, 38, 64));
+    CHECK(matter(w, 40, 64) == M_BRICK && !w->io_error);
+    return true;
+}
+
+// A first-release save made with a paid, unstarted hand order on seed 2177.
+// The bytes before mark_radius are the exact original Progress layout.
+static bool migrate(Game *g, const char *path) {
+    CHECK(offsetof(Progress, mark_radius) == 15224);
+    CHECK(load_game(g, "tests/fixtures/starfall-v1.timtech"));
+    CHECK(g->w.seed == 2177 && g->w.tick == 120 && g->w.terrain == PLANET);
+    CHECK(g->s.p.tech[T_POTTERY] && !g->s.p.sandbox && !g->s.p.beacon_mask);
+    CHECK(g->s.marks[1].active && g->s.marks[1].x == -100 && !g->s.p.mark_radius[1]);
+    CHECK(g->s.job_count == 1 && g->s.jobs[0].remaining == 2);
+    for (int i = 0; i < 300 && g->s.job_count; i++) tick_game(g, 0, 0, false);
+    CHECK(!g->s.job_count && inventory(g, M_BRICK) == 8);
+    g->s.p.mark_radius[1] = 512;
+    snprintf(g->s.p.mark_name[1], 24, "Red bank");
+    g->s.p.discard_excess[M_SAND] = true;
+    CHECK(save_game(g, path) && load_game(g, path));
+    CHECK(g->s.p.mark_radius[1] == 512 && !strcmp(g->s.p.mark_name[1], "Red bank"));
+    CHECK(g->s.p.discard_excess[M_SAND] && inventory(g, M_BRICK) == 8);
+    return true;
+}
+
+int test_expedition(void) {
+    char path[] = "/tmp/timtech-expedition-XXXXXX";
+    int fd = mkstemp(path);
+    if (fd < 0) return 1;
+    close(fd);
+    Game *g = calloc(1, sizeof *g);
+    bool ok = g && expedition(g, path) && migrate(g, path);
+    if (g) game_free(g);
+    free(g);
+    unlink(path);
+    return !ok;
+}

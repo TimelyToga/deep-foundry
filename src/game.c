@@ -1,5 +1,7 @@
 #include "game.h"
 #include "sound.h"
+#include "relay.h"
+#include "drones.h"
 #include <stdarg.h>
 
 void notice(Game *g,Color color,const char *fmt,...){
@@ -82,6 +84,33 @@ bool travel(Game *g,Pos x,Pos y){
     if(!p->sandbox)g->s.bot.jet=0;
     return true;
 }
+bool ride(Game *g,int k){
+    Progress *p=&g->s.p;
+    if(k<0||k>=TIERS||!linked(g,k)||g->w.terrain!=PLANET||p->sandbox)return false;
+    Point q=p->relay[k];
+    if(!at_terminal(g)||at_relay(g,q)||p->transport_cooldown>0)return false;
+    const Stack *fare=&relays[k].fare;
+    if(!afford(g,fare,1,1)||llabs(q.x)>LIMIT-8192||llabs(q.y)>LIMIT-8192)return false;
+    // A visit never clears a player construction. Require a clear, cool pad and
+    // a floor before consuming fuel, even if the player dismantled the station.
+    int support=0;
+    for(int i=-3;i<=3;i++){
+        if(rigid(matter(&g->w,q.x+i,q.y)))support++;
+        for(int j=1;j<=15;j++){
+            Cell v=read_cell(&g->w,q.x+i,q.y-j);
+            if(v.id && (mat[v.id].state!=GAS || has(v.id,TOXIC|HOT) || v.t>170 || v.t< -65)){
+                notice(g,0xff9167,"Clear the landing pad at %s",relays[k].name);return false;
+            }
+        }
+    }
+    if(support<3){notice(g,0xff9167,"Repair the landing pad at %s",relays[k].name);return false;}
+    pay(g,fare,1,1);p->rides++;
+    p->transport_cooldown=link_count(g)==TIERS?45:90;
+    warp(g,q.x,q.y);
+    g->s.bot.jet=0;g->remote_view=false;
+    if(p->path_to==k+1)p->path_to=0;
+    return true;
+}
 void warp(Game *g,Pos x,Pos y){
     if(llabs(x)>LIMIT-8192||llabs(y)>LIMIT-8192)return;
     Robot *b=&g->s.bot;
@@ -110,14 +139,35 @@ static void unindex(Game *g,Building *b){
     g->free_hint=min_i(g->free_hint,index);
     if(!b->ghost)g->placed[b->kind]--;
 }
+static int requested(const Game *g,int i){
+    return g->s.p.wanted[i>>2] >> (2*(i&3)) & 3;
+}
+static void set_requested(Game *g,int i,int level){
+    g->upgrades+=!!level-!!requested(g,i);
+    int shift=2*(i&3);
+    g->s.p.wanted[i>>2]=(g->s.p.wanted[i>>2]&~(3<<shift))|(level<<shift);
+}
+int target_level(const Game *g,const Building *b){
+    return max_i(b->level,requested(g,(int)(b-g->s.buildings)));
+}
+bool want_level(Game *g,Building *b,int level){
+    if(!b||!b->kind||!b->ghost||level<0||level>3)return false;
+    set_requested(g,(int)(b-g->s.buildings),level);
+    return true;
+}
+bool excavating(const Building *b){return b&&b->ghost&&b->target==1;}
 void rebuild_sites(Game *g){
     memset(g->site_head,0,sizeof(g->site_head));
     memset(g->placed,0,sizeof(g->placed));
     g->free_hint=g->s.used;
+    g->plans=g->excavations=g->upgrades=g->next_plan=g->upgrade_cursor=0;
     for(int i=0;i<g->s.used;i++){
         Building *b=&g->s.buildings[i];
         if(!b->kind){g->free_hint=min_i(g->free_hint,i);continue;}
         index_site(g,i);if(!b->ghost)g->placed[b->kind]++;
+        g->plans+=b->ghost;
+        g->excavations+=excavating(b);
+        g->upgrades+=requested(g,i)>0;
     }
     g->power_dirty=true;
 }
@@ -136,16 +186,24 @@ Building *first_machine(Game *g,int kind){
     }
     return NULL;
 }
-static const char *footprint(Game *g,int kind,Pos x,Pos y){
+static const char *permitted(Game *g,int kind,Pos x,Pos y){
     if(kind<=B_NONE||kind>=B_COUNT)return "Select a machine";
     if(llabs(x)>LIMIT-8192||llabs(y)>LIMIT-8192)return "Beyond survey range";
     if(!unlocked(g,machines[kind].tech))return "Research required";
     if(g->w.terrain==PLANET&&x>=-32&&x<32&&y>=-48&&y<0)return "Hub clearance";
+    return NULL;
+}
+static bool needs_cut(Id id){
+    return (rigid(id)&&!has(id,PLANT))||id==M_WOOD||id==M_RESIN_WOOD||loose(id);
+}
+static const char *footprint(Game *g,int kind,Pos x,Pos y){
+    const char *why=permitted(g,kind,x,y);
+    if(why)return why;
     if(!g->s.p.sandbox){
         for(int j=0;j<TILE;j++)for(int i=0;i<TILE;i++){
             Id id=matter(&g->w,x+i,y+j);
             if(id && !diggable(id,rank_of(g)))return "A harder drill is needed";
-            if((rigid(id)&&!has(id,PLANT))||id==M_WOOD||id==M_RESIN_WOOD||loose(id))return "Dig a clear 16 x 16 site first";
+            if(needs_cut(id))return "Dig a clear 16 x 16 site first";
         }
     }
     return NULL;
@@ -163,7 +221,8 @@ static bool mine_cell(Game *g,Id raw){
     if(!raw||raw==M_FRAME)return false;
     Id item=mined(raw);
     if(!free_space(g,item)){
-        if(!g->full_warning){notice(g,0xffc575,"%s storage full. Build a crate or clear space in Pack.",name_of(item));g->full_warning=180;}
+        if(g->s.p.discard_excess[item])return true;
+        if(!g->full_warning){notice(g,0xffc575,"%s full. Build a crate or manage excess in Pack.",name_of(item));g->full_warning=180;}
         return false;
     }
     gain(g,item,1);
@@ -173,6 +232,8 @@ static bool mine_cell(Game *g,Id raw){
 static void materialize(Game *g,Building *b){
     int k=b->kind;
     if(!g->s.p.sandbox)pay(g,machines[k].cost,3,1);
+    if(b->ghost){g->plans--;g->excavations-=excavating(b);}
+    b->target=b->progress=0;
     b->ghost=false;g->power_dirty=true;g->placed[k]++;
     for(int j=0;j<TILE;j++)for(int i=0;i<TILE;i++){
         Pos x=b->x+i,y=b->y+j;
@@ -180,30 +241,147 @@ static void materialize(Game *g,Building *b){
     }
     for(int i=0;i<TILE;i+=2)effect(g,b->x+i,b->y,-.25f+.03f*i,-.9f,12,0xffcf79,1);
 }
-Building *place(Game *g,int kind,Pos x,Pos y,int dir,bool allow_ghost){
-    x=snap(x);y=snap(y);
-    if(building_at(g,x,y)||footprint(g,kind,x,y))return NULL;
-    bool ghost=!g->s.p.sandbox&&!afford(g,machines[kind].cost,3,1);
-    if(ghost&&!allow_ghost)return NULL;
+static Building *reserve_site(Game *g,int kind,Pos x,Pos y,int dir,bool ghost){
     int i=g->free_hint;while(i<g->s.used&&g->s.buildings[i].kind)++i;
     if(i>=MAX_BUILDINGS){notice(g,0xff9373,"Machine limit reached");return NULL;}
     if(i==g->s.used)++g->s.used;
     Building *b=&g->s.buildings[i];
     *b=(Building){.x=x,.y=y,.kind=kind,.dir=dir&3,.recipe=-1,.fraction=machines[kind].watts?0:100,.ghost=ghost};
     index_site(g,i);g->free_hint=i+1;
-    if(!ghost)materialize(g,b);
+    if(ghost)g->plans++;
+    else materialize(g,b);
     return b;
 }
-static void advance_ghosts(Game *g){
-    int budget=unlocked(g,T_DRONES)?8:unlocked(g,T_LOGISTICS)?3:1;
-    for(int i=0;i<g->s.used;i++){
-        Building *b=&g->s.buildings[i];
-        if(!b->kind||!b->ghost)continue;
-        if(!unlocked(g,T_DRONES) && (fabs(g->s.bot.x-b->x)>164||fabs(g->s.bot.y-b->y)>164))continue;
-        if(afford(g,machines[b->kind].cost,3,1)&&!footprint(g,b->kind,b->x,b->y)){
-            materialize(g,b);chime(g,SND_BUILD);
-            if(!--budget)return;
+Building *place(Game *g,int kind,Pos x,Pos y,int dir,bool allow_ghost){
+    x=snap(x);y=snap(y);
+    if(building_at(g,x,y)||footprint(g,kind,x,y))return NULL;
+    bool ghost=!g->s.p.sandbox&&!afford(g,machines[kind].cost,3,1);
+    if(ghost&&!allow_ghost)return NULL;
+    return reserve_site(g,kind,x,y,dir,ghost);
+}
+int excavation_batch(const Game *g){
+    const Progress *p=&g->s.p;
+    return (p->tech[T_FOLD]?48:p->tech[T_FIELD]?24:p->tech[T_QUANTUM]?12:p->tech[T_DRONES]?4:2)+p->orbital[2];
+}
+uint32_t excavation_cost(Game *g,int sites){
+    int pack=excavation_batch(g);
+    int old=g->excavations-g->s.p.excavation_credit;
+    int total=max_i(0,old+bound(sites,0,MAX_BUILDINGS));
+    return (total+pack-1)/pack - (max_i(0,old)+pack-1)/pack;
+}
+const char *can_excavate(Game *g,int kind,Pos x,Pos y){
+    x=snap(x);y=snap(y);
+    if(g->s.p.sandbox||!unlocked(g,T_ROBOTICS))return "Research robotics first";
+    const char *why=permitted(g,kind,x,y);
+    if(why)return why;
+    if(building_at(g,x,y))return "Occupied";
+    if(hypot(x+8-g->s.bot.x,y+8-g->s.bot.y+8)>reach(g))return "Out of reach";
+    bool blocked=false;
+    Chunk *ch=at(&g->w,x,y);
+    if(!ch)return "Beyond survey range";
+    Cell *site=ch->c+index_in(x,y);
+    for(int j=0;j<TILE;j++)for(int i=0;i<TILE;i++){
+        Id id=site[j*CH+i].id;
+        if(id&&!diggable(id,rank_of(g)))return "A harder drill is needed";
+        blocked|=needs_cut(id);
+    }
+    return blocked?NULL:"Already clear";
+}
+Building *plan_excavation(Game *g,int kind,Pos x,Pos y,int dir,int level){
+    if(can_excavate(g,kind,x,y)||level<0||level>3)return NULL;
+    Building *b=reserve_site(g,kind,snap(x),snap(y),dir,true);
+    if(b){
+        b->target=1;g->excavations++;
+        want_level(g,b,level);
+    }
+    return b;
+}
+// Preflight a full tile before digging. Any shortage leaves the terrain, pack,
+// and fuel unchanged. The paid machine casing replaces the excavated cells
+// immediately, so a river cannot refill the site between actions.
+static bool cut_site(Game *g,Building *b){
+    if(!unlocked(g,T_ROBOTICS))return false;
+    Chunk *ch=at(&g->w,b->x,b->y);if(!ch)return false;
+    Cell *site=ch->c+index_in(b->x,b->y);
+    int count[MAT_COUNT]={0};Id items[TILE*TILE];int n=0;
+    bool blocked=false;
+    b->progress=0;
+    for(int j=0;j<TILE;j++)for(int i=0;i<TILE;i++){
+        Id raw=site[j*CH+i].id;
+        if(!raw)continue;
+        if(!diggable(raw,rank_of(g))){b->progress=MAT_COUNT;return false;}
+        blocked|=needs_cut(raw);
+        Id id=mined(raw);
+        if(!count[id]++)items[n++]=id;
+    }
+    if(!blocked)return true;
+    Progress *p=&g->s.p;
+    if(!p->excavation_credit&&!inventory(g,P_BATTERY)){b->progress=P_BATTERY;return false;}
+    for(int i=0;i<n;i++){
+        Id id=items[i];
+        int space=free_space(g,id);
+        if(space<count[id]&&!p->discard_excess[id]){
+            b->progress=id;
+            if(!g->full_warning){
+                notice(g,0xffc575,"Plans waiting for %s space. Manage excess in Pack.",name_of(id));
+                g->full_warning=210;
+            }
+            return false;
         }
+        count[id]=min_i(count[id],space);
+    }
+    // The machine's bill may also contain a cell pack.
+    int packs=0;
+    for(int i=0;i<3;i++)if(machines[b->kind].cost[i].id==P_BATTERY)packs+=machines[b->kind].cost[i].n;
+    if(!p->excavation_credit){
+        if(inventory(g,P_BATTERY)<=packs){b->progress=P_BATTERY;return false;}
+        p->amount[P_BATTERY]--;p->excavation_credit=excavation_batch(g);
+    }
+    p->excavation_credit--;p->cleared_sites++;
+    for(int i=0;i<n;i++){
+        Id id=items[i];
+        if(count[id]){gain(g,id,count[id]);p->harvested[id]+=count[id];}
+    }
+    return true;
+}
+static void advance_ghosts(Game *g){
+    int n=g->s.used;
+    if(!n||(!g->plans&&!g->upgrades))return;
+    bool drones=unlocked(g,T_DRONES);
+    int budget=drones?8:unlocked(g,T_LOGISTICS)?3:1;
+    int probes=2*budget+12;
+    for(int i=0;i<n&&g->plans&&probes&&budget;i++){
+        if(g->next_plan>=n)g->next_plan=0;
+        Building *b=&g->s.buildings[g->next_plan++];
+        if(!b->kind||!b->ghost)continue;
+        if(!drones && hypot(g->s.bot.x-b->x-8,g->s.bot.y-b->y-16)>reach(g))continue;
+        if(!afford(g,machines[b->kind].cost,3,1))continue;
+        probes--;
+        if(excavating(b)){
+            if(!cut_site(g,b))continue;
+        }else if(footprint(g,b->kind,b->x,b->y))continue;
+        materialize(g,b);chime(g,SND_BUILD);
+        budget--;
+    }
+    // Upgrade only with surplus plates. Otherwise a large plan can starve
+    // its own unbuilt sites by spending their construction budget first.
+    if(!g->upgrades||inventory(g,P_PLATE)<2)return;
+    int spare=inventory(g,P_PLATE);
+    if(g->plans)for(int i=0;i<n;i++){
+        Building *b=&g->s.buildings[i];if(!b->ghost)continue;
+        const Stack *bill=machines[b->kind].cost;
+        for(int j=0;j<3;j++)if(bill[j].id==P_PLATE)spare-=bill[j].n;
+        if(spare<2)return;
+    }
+    for(int j=0;j<n&&spare>=2&&budget;j++){
+        if(g->upgrade_cursor>=n)g->upgrade_cursor=0;
+        int i=g->upgrade_cursor++,level=requested(g,i);
+        if(!level)continue;
+        Building *b=&g->s.buildings[i];
+        if(!b->kind||b->level>=level){set_requested(g,i,0);continue;}
+        if(b->ghost||(!drones&&hypot(g->s.bot.x-b->x-8,g->s.bot.y-b->y-16)>reach(g)))continue;
+        int price=2*(b->level+1);
+        if(spare>=price&&upgrade_machine(g,b)){spare-=price;budget--;}
     }
 }
 static void refund(Game *g,Stack a){if(a.id&&a.n)gain(g,a.id,a.n);}
@@ -251,6 +429,8 @@ bool remove_building(Game *g,Building *b){
         for(int j=0;j<TILE;j++)for(int i=0;i<TILE;i++)
             if(matter(&g->w,b->x+i,b->y+j)==M_FRAME)put(&g->w,b->x+i,b->y+j,cell(M_AIR));
     }
+    g->plans-=b->ghost;g->excavations-=excavating(b);
+    set_requested(g,(int)(b-g->s.buildings),0);
     unindex(g,b);*b=(Building){0};g->power_dirty=true;
     while(g->s.used&&!g->s.buildings[g->s.used-1].kind)--g->s.used;
     return true;
@@ -262,7 +442,10 @@ bool upgrade_machine(Game *g,Building *b){
         if(rank_of(g)<1+2*b->level || inventory(g,P_PLATE)<cost)return false;
         g->s.p.amount[P_PLATE]-=cost;
     }
-    ++b->level;g->power_dirty=true;chime(g,SND_BUILD);return true;
+    ++b->level;
+    int index=(int)(b-g->s.buildings);
+    if(b->level>=requested(g,index))set_requested(g,index,0);
+    g->power_dirty=true;chime(g,SND_BUILD);return true;
 }
 int cut_with_drill(Game *g,Pos x,Pos y,int radius,bool boost){
     int n=0;World *w=&g->w;
@@ -472,6 +655,7 @@ void tick_game(Game *g,int ax,int ay,bool thrust){
     if(w->tick%30==0&&w->pollution>0)w->pollution--;
     if(w->tick%(project_done(g,4)?3:12)==0)advance_ghosts(g);
     if(g->s.used)tick_factory(g);
+    tick_wings(g);
     tick_production(g);
     tick_dispatch(g);
     Progress *p=&g->s.p;
@@ -483,7 +667,8 @@ void tick_game(Game *g,int ax,int ay,bool thrust){
     Pos fx=g->remote_view?g->view_x:(Pos)g->s.bot.x, fy=g->remote_view?g->view_y:(Pos)g->s.bot.y;
     if(g->remote_view)sim_anchor(w,(Pos)g->s.bot.x,(Pos)g->s.bot.y);
     sim_tick(w,fx,fy,g->focus_rx,g->focus_ry);
-    if(w->resident>660 && w->tick%15==0)world_trim(w,512);
+    tick_relays(g);
+    world_maintain(w);
     animate(g);
 }
 

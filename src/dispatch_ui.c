@@ -1,4 +1,5 @@
 #include "app.h"
+#include "relay.h"
 
 static const char *status[]={"Checking","Paused","Stocked","On order","Station busy","Build station",
     "Need inputs","Refuel","Need assembler","Storage full","No power"};
@@ -228,22 +229,32 @@ static void target_detail(App *a,Rect r){
 
 void dispatch_panel(App *a,Rect area){
     Canvas *c=&a->screen;Game *g=a->g;
-    const char *names[]={"Stock orders","Factory projects"};
-    int tab=tab_buttons(a,(Rect){area.x,area.y,385,38},names,2,a->tab);
+    const char *names[]={"Stock orders","Projects","Signals","Drones"};
+    bool planet=g->w.terrain==PLANET&&!g->s.p.sandbox;
+    int tab=tab_buttons(a,(Rect){area.x,area.y,planet?540:385,38},names,planet?4:2,a->tab);
     if(tab!=a->tab){
         a->tab=tab;a->scroll=0;a->editing=false;
-        if(tab)a->detail=rank_of(g);
+        if(tab==3){a->sub=0;a->detail=-1;a->search[0]=0;}
+        else if(tab==2)a->detail=g->s.p.path_to?g->s.p.path_to-1:rank_of(g);
+        else if(tab)a->detail=rank_of(g);
         else{view_target(a,0);if(!g->s.p.order_count)a->sub=1;}
     }
     char sum[116];int done=0;
     for(int i=0;i<PROJECTS;i++)done+=project_done(g,i);
-    if(a->tab)snprintf(sum,sizeof sum,"%d / 8 commissioned    /    Only automatic lines count",done);
+    if(a->tab==3){
+        int crews=0;
+        for(int i=0;i<MAX_MARKS;i++)crews+=g->s.p.wings[i].drones;
+        snprintf(sum,sizeof sum,"%d deployed    /    %llu cells mined",crews,(unsigned long long)g->s.p.drone_ore);
+    }else if(a->tab==2)snprintf(sum,sizeof sum,"%d / 8 linked    /    +%d bore reach",link_count(g),link_count(g)*8);
+    else if(a->tab)snprintf(sum,sizeof sum,"%d / 8 commissioned    /    Only automatic lines count",done);
     else snprintf(sum,sizeof sum,"%llu shipments    /    %d orders in progress",
         (unsigned long long)g->s.p.shipments,g->s.job_count);
     right_text(c,area.x+area.w,area.y+11,BOLD,16,MUTED,sum);
     int w=(area.w-40)/2,y=area.y+57,h=area.h-57;
     Rect l={area.x,y,w,h},r={area.x+area.w-w,y,w,h};
     box(c,area.x+w+19,y,1,h,UI_EDGE);
-    if(a->tab)project_list(a,l,r);
+    if(a->tab==3)drone_panel(a,l,r);
+    else if(a->tab==2)relay_panel(a,l,r);
+    else if(a->tab)project_list(a,l,r);
     else {product_list(a,l);target_detail(a,r);}
 }

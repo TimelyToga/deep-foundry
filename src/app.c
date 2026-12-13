@@ -1,6 +1,7 @@
 #define _DARWIN_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "app.h"
+#include "relay.h"
 #include <sys/stat.h>
 #include <errno.h>
 
@@ -77,6 +78,12 @@ void open_panel(App *a,Panel panel){
     if(panel==DISPATCHER){
         a->tab=!a->g->s.p.sandbox&&!order_limit(a->g)?1:0;
         a->detail=a->tab?rank_of(a->g):0;
+        if(!a->g->s.p.sandbox&&a->g->w.terrain==PLANET){
+            int k=a->g->s.p.path_to?a->g->s.p.path_to-1:layer((Pos)a->g->s.bot.y);
+            if(a->g->s.p.path_to||at_relay(a->g,relay_target(a->g,k))){
+                a->tab=2;a->detail=k;
+            }
+        }
         if(!a->tab&&!a->g->s.p.order_count)a->sub=1;
         if(!a->tab&&a->g->s.p.order_count){
             a->recipe=a->g->s.p.orders[0].recipe;

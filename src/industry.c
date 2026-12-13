@@ -404,7 +404,15 @@ static void item_detail(App *a,Rect r,Id id){
     if(physical){
         shortcuts(a,(Rect){r.x,bottom-106,r.w,57},PAINT,id);
         bool paint=n>0||g->s.p.sandbox;
-        if(action(a,(Rect){r.x,bottom-40,r.w,40},paint?"Equip brush":"No stock to paint with",GOLD,paint)){
+        int brush_w=r.w;
+        if(!g->s.p.sandbox){
+            brush_w-=168;
+            Rect toggle={r.x+brush_w+8,bottom-40,160,40};
+            bool waste=g->s.p.discard_excess[id];
+            if(button(a,toggle,waste?"Discard excess":"Keep excess",waste?RED:CYAN,waste))g->s.p.discard_excess[id]=!waste;
+            if(over(a,toggle))tip(a,"When storage is full",waste?"Drilling destroys excess %s. Click to leave it in the ground.":"More %s stays in the world. Click to discard excess when drilling.",name_of(id));
+        }
+        if(action(a,(Rect){r.x,bottom-40,brush_w,40},paint?"Equip brush":"No stock to paint with",GOLD,paint)){
             select_tool(a,PAINT,id);return;
         }
     }
@@ -1075,9 +1083,23 @@ void station_panel(App *a,Rect area){
     left=(Rect){left.x+16,left.y+13,left.w-32,left.h-26};
     if(b->ghost){
         art(a,k,left.x+left.w/2-58,left.y+left.h/2-137,116,b->dir,0,false);
-        center(&a->screen,left,BOLD,24,GOLD,"Planned building");
-        wrap(&a->screen,left.x+22,left.y+left.h/2+34,left.w-44,REG,19,MUTED,
+        center(&a->screen,left,BOLD,24,GOLD,excavating(b)?"Automatic excavation":"Planned building");
+        int x=left.x+22,w=left.w-44,y=left.y+left.h/2+34;
+        if(excavating(b)){
+            char s[160];
+            snprintf(s,sizeof s,"%d awaiting clearance    /    %d sites per cell pack",g->excavations,excavation_batch(g));
+            fit(&a->screen,x,y,w,BOLD,17,CYAN,s);y+=28;
+            if(b->progress==P_BATTERY){
+                if(button(a,(Rect){x,y,w,35},"Need fuel    /    Cell pack",GOLD,false))pick_item(a,P_BATTERY);
+            }else if(b->progress==MAT_COUNT)fit(&a->screen,x,y,w,BOLD,17,RED,"Survey paused. A harder drill is needed.");
+            else if(b->progress>0&&b->progress<MAT_COUNT){
+                snprintf(s,sizeof s,"Make room for %s",name_of(b->progress));
+                if(button(a,(Rect){x,y,w,35},s,GOLD,false))pick_item(a,b->progress);
+            }else wrap(&a->screen,x,y,w,REG,18,MUTED,"Supply the building parts and a cell pack. Drones can clear distant sites.");
+        }else wrap(&a->screen,x,y,w,REG,19,MUTED,
             "Bring the required parts near this site to finish construction. Drones can finish plans from anywhere.");
+        int wanted=target_level(g,b);
+        if(wanted)textf(&a->screen,x,left.y+left.h-31,BOLD,16,BLUE,"Planned speed   %dx     /     %d more plates",1<<wanted,wanted*(wanted+1));
         construction(a,(Rect){r.x+10,r.y+12,r.w-20,r.h-24},k);
         return;
     }

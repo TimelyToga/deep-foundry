@@ -92,9 +92,10 @@ struct Chunk {
     Cell *c;
     uint64_t awake, pending;
     uint32_t seen,anchor,epoch;
-    uint64_t moved[CH], frozen[CH]; // transient. Rebuilt every tick.
-    bool dirty, packed;
-    uint32_t length;
+    uint64_t *moved, *frozen; // Resident only. Rebuilt every tick.
+    bool dirty;  // Edited cells must be included in every save.
+    bool packed; // The cache slot contains the current cells.
+    uint32_t length, capacity, checksum;
     int64_t offset;
 };
 typedef struct { Pos x,y; int size; Color color; } Burst;
@@ -102,8 +103,10 @@ enum Terrain { PLANET, FLAT, EMPTY };
 typedef struct {
     uint32_t seed, tick, frame;
     int terrain, gravity;
-    Chunk *table[HASH_SIZE], *head, *last;
+    Chunk *table[HASH_SIZE], *head, *tail, *last;
     FILE *cache;
+    uint8_t *cache_buf;
+    int64_t cache_end;
     int resident, total, stored, active_blocks, active_cells;
     bool io_error,creative;
     Burst bursts[MAX_BURSTS];
@@ -130,6 +133,7 @@ void world_free(World *w);
 Chunk *chunk_at(World *w,Pos x,Pos y);
 void world_area(World *w,Pos left,Pos top,int width,int height);
 void world_trim(World *w,int budget);
+void world_maintain(World *w);
 bool world_pack(World *w,Chunk *ch,void *out,uint32_t *len);
 bool world_unpack(World *w,Pos x,Pos y,uint64_t awake,const void *data,uint32_t length);
 static inline Chunk *at(World *w,Pos x,Pos y){

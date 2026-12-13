@@ -12,10 +12,13 @@ enum {
     CRUSHING, STEAM_BORE, BULK_WASH, OUTPOST, EXAMPLES,
     NAME = 44
 };
+// Only history records and the active Shift-click may request excavation.
+// Saved designs and the clipboard retain just the disabled bit.
+enum { SITE_OFF = 1, SITE_DIG = 2 };
 typedef struct {
     int16_t x, y, recipe;
     Id filter;
-    uint8_t kind, dir, level, off;
+    uint8_t kind, dir, level, flags;
 } Site;
 typedef struct {
     int16_t x, y;
@@ -70,8 +73,13 @@ void editor_destroy(App *a) {
     a->editor = NULL;
     a->dragging = false;
 }
-static Site settings(Building *b, int x, int y) {
-    return (Site){x, y, b->recipe, b->filter, b->kind, b->dir, b->level, b->disabled};
+static Site settings(Game *g, Building *b, int x, int y) {
+    return (Site){x, y, b->recipe, b->filter, b->kind, b->dir, target_level(g, b), b->disabled};
+}
+static Site history_site(Game *g, Building *b) {
+    Site q = settings(g, b, 0, 0);
+    if (excavating(b)) q.flags |= SITE_DIG;
+    return q;
 }
 static bool append_site(Layout *l, Site s) {
     if (l->n == l->sites) {
@@ -139,21 +147,26 @@ static void record(App *a, Pos x, Pos y, Cell old) {
         (llabs(u) > SPAN || llabs(v) > SPAN || !append_grain(&s->l, (Grain){u, v, old}, 2 * CELLS)))
         e->overflow = true;
 }
-static void record_site(App *a, Building *b) {
+static void record_site(App *a, Pos x, Pos y, Site q) {
     Editor *e = a->editor;
     Stroke *s = &e->current;
-    Pos u = b->x - s->x, v = b->y - s->y;
-    if (!e->overflow &&
-        (llabs(u) > SPAN || llabs(v) > SPAN || !append_site(&s->l, settings(b, (int)u, (int)v))))
-        e->overflow = true;
+    Pos u = x - s->x, v = y - s->y;
+    if (llabs(u) > SPAN || llabs(v) > SPAN) e->overflow = true;
+    if (e->overflow) return;
+    q.x = u;
+    q.y = v;
+    if (!append_site(&s->l, q)) e->overflow = true;
 }
 static bool near_tile(App *a, Pos x, Pos y) {
     return llabs(x) <= LIMIT - 8192 && llabs(y) <= LIMIT - 8192 && check_range(a, x + TILE / 2, y + TILE / 2);
 }
 typedef struct {
-    int plates, pending, steam, watts;
+    int plates, pending, queued, steam, watts;
 } Budget;
-static Budget budget_for(App *a, Layout *l, Point p, int dir);
+static Budget budget_for(App *a, Layout *l, Point p, int dir, bool dig);
+static bool dig_stamp(App *a) {
+    return a->in.shift && !a->g->s.p.sandbox && unlocked(a->g, T_ROBOTICS);
+}
 // Preview and placement use the same order and tier limits. Only a real
 // building can spend plates. Ghosts must start at level zero.
 static int fit_levels(Game *g, Budget *budget, Site q, bool ready, Building *b) {
@@ -175,8 +188,13 @@ static int fit_levels(Game *g, Budget *budget, Site q, bool ready, Building *b) 
         budget->plates -= price;
         level++;
     }
-    if (level < q.level) budget->pending++;
-    if (ready && !q.off) {
+    if (level < q.level) {
+        if (!ready && (!b || excavating(b) || want_level(g, b, q.level)))
+            budget->queued++;
+        else
+            budget->pending++;
+    }
+    if (ready && !(q.flags & SITE_OFF)) {
         if (q.kind == B_DRILL && (!level || !unlocked(g, T_ELECTRIC)))
             budget->steam++;
         else
@@ -194,9 +212,8 @@ static void report_budget(Game *g, Budget budget) {
     char power[80];
     power_text(power, sizeof power, budget);
     if (*power) notice(g, CYAN, "%s", power);
-    if (budget.pending)
-        notice(g, GOLD, "%d %s upgrades. Use F to finish.", budget.pending,
-               budget.pending == 1 ? "machine needs" : "machines need");
+    if (budget.queued || budget.pending)
+        notice(g, GOLD, "Upgrades   /   %d queued   /   %d manual", budget.queued, budget.pending);
 }
 static Building *install(App *a, Pos x, Pos y, Site site, bool keep, Budget *budget) {
     Game *g = a->g;
@@ -212,17 +229,19 @@ static Building *install(App *a, Pos x, Pos y, Site site, bool keep, Budget *bud
             }
     }
     Building *b = place(g, site.kind, x, y, site.dir, true);
+    if (!b && (site.flags & SITE_DIG))
+        b = plan_excavation(g, site.kind, x, y, site.dir, site.level);
     if (!b) {
         a->editor->current.l.m = previous;
         return NULL;
     }
-    b->disabled = site.off;
+    b->disabled = site.flags & SITE_OFF;
     b->filter = site.filter;
     if (site.recipe >= 0 && site.recipe < recipe_count && recipes[site.recipe].machine == b->kind &&
         unlocked(g, recipes[site.recipe].tech))
         b->recipe = site.recipe;
     if (budget) fit_levels(g, budget, site, !b->ghost, b);
-    if (keep) record_site(a, b);
+    if (keep) record_site(a, b->x, b->y, history_site(g, b));
     return b;
 }
 static bool dismantle(App *a, Stroke *s) {
@@ -241,6 +260,12 @@ static bool dismantle(App *a, Stroke *s) {
         ok = remove_building(g, sites[i]);
     free(sites);
     return ok;
+}
+static int site_room(Game *g, int needed) {
+    int room = MAX_BUILDINGS - g->s.used;
+    for (int i = g->free_hint; room < needed && i < g->s.used; i++)
+        room += !g->s.buildings[i].kind;
+    return room;
 }
 void edit_undo(App *a, bool redo) {
     finish(a);
@@ -269,7 +294,8 @@ void edit_undo(App *a, bool redo) {
         }
         if (!removing) {
             const char *err = can_build(g, q.kind, x, y);
-            if (err && strncmp(err, "Plan only", 9)) {
+            if (err && strncmp(err, "Plan only", 9) &&
+                (!(q.flags & SITE_DIG) || can_excavate(g, q.kind, x, y))) {
                 notice(g, GOLD, "%s", err);
                 return;
             }
@@ -278,14 +304,11 @@ void edit_undo(App *a, bool redo) {
     if (removing && l->n && !dismantle(a, s)) return;
     Budget budget = {0};
     if (!removing && l->n) {
-        int room = MAX_BUILDINGS - g->s.used;
-        for (int i = g->free_hint; room < l->n && i < g->s.used; i++)
-            room += !g->s.buildings[i].kind;
-        if (room < l->n) {
+        if (site_room(g, l->n) < l->n) {
             notice(g, GOLD, "Machine limit reached");
             return;
         }
-        budget = budget_for(a, l, (Point){s->x, s->y}, 0);
+        budget = budget_for(a, l, (Point){s->x, s->y}, 0, false);
     }
     if (g->s.p.sandbox)
         for (int i = 0; i < l->m; i++) {
@@ -382,7 +405,7 @@ static bool read_plan(App *a, int slot, Layout *out) {
     for (int i = 0; i < l.n; i++) {
         Site q = l.site[i];
         if (q.x < 0 || q.y < 0 || q.x >= l.w || q.y >= l.h || q.x % TILE || q.y % TILE || !q.kind ||
-            q.kind >= B_COUNT || q.dir > 3 || q.level > 3 || q.off > 1 || q.recipe < -1 ||
+            q.kind >= B_COUNT || q.dir > 3 || q.level > 3 || q.flags > SITE_OFF || q.recipe < -1 ||
             q.recipe >= recipe_count || q.filter >= ITEM_COUNT)
             goto done;
     }
@@ -454,7 +477,7 @@ static bool example(Layout *l, int id) {
         bool ok = true;
         for (int i = 0; i < g->s.used; i++) {
             Building *b = &g->s.buildings[i];
-            if (!append_site(l, settings(b, (int)b->x, (int)b->y))) {
+            if (!append_site(l, settings(g, b, (int)b->x, (int)b->y))) {
                 ok = false;
                 break;
             }
@@ -571,7 +594,7 @@ static void capture(App *a) {
     for (int i = 0; i < g->s.used; i++) {
         Building *b = &g->s.buildings[i];
         if (b->kind && b->x >= snap(x) && b->x <= x1 && b->y >= snap(y) && b->y <= y1) {
-            if (!append_site(&l, settings(b, (int)(b->x - snap(x)), (int)(b->y - snap(y))))) goto too_big;
+            if (!append_site(&l, settings(g, b, (int)(b->x - snap(x)), (int)(b->y - snap(y))))) goto too_big;
         }
     }
     Pos ox = l.n ? snap(x) : x, oy = l.n ? snap(y) : y;
@@ -619,9 +642,9 @@ static Point rotate(Layout *l, int d, Point p, int x, int y, int size) {
         return (Point){p.x + x, p.y + y};
     }
 }
-// Keep enough plates to build every unobstructed base, even a plan
+// Keep enough plates to build every accepted base, even a plan
 // waiting on other parts. Job reservations already live outside the pack.
-static Budget budget_for(App *a, Layout *l, Point p, int dir) {
+static Budget budget_for(App *a, Layout *l, Point p, int dir, bool dig) {
     Game *g = a->g;
     Budget result = {.plates = inventory(g, P_PLATE)};
     if (g->s.p.sandbox) return result;
@@ -633,7 +656,9 @@ static Budget budget_for(App *a, Layout *l, Point p, int dir) {
             Point at = rotate(l, dir, p, q.x, q.y, TILE);
             if (!near_tile(a, at.x, at.y)) continue;
             const char *err = can_build(g, q.kind, at.x, at.y);
-            if (!err || !strncmp(err, "Plan only", 9)) result.plates -= cost[j].n;
+            if (!err || !strncmp(err, "Plan only", 9) ||
+                ((dig || (q.flags & SITE_DIG)) && !can_excavate(g, q.kind, at.x, at.y)))
+                result.plates -= cost[j].n;
         }
     }
     return result;
@@ -654,8 +679,9 @@ static void stamp(App *a) {
         open_panel(a, SCHEMATICS);
         return;
     }
-    int built = 0, plans = 0;
-    Budget budget = budget_for(a, l, p, a->dir);
+    int built = 0, plans = 0, digging = 0;
+    bool dig = dig_stamp(a);
+    Budget budget = budget_for(a, l, p, a->dir, dig);
     if (g->s.p.sandbox)
         for (int j = 0; j < l->m; j++) {
             Grain q = l->grain[j];
@@ -671,8 +697,10 @@ static void stamp(App *a) {
         Site q = l->site[j];
         Point at = rotate(l, a->dir, p, q.x, q.y, TILE);
         q.dir = (q.dir + a->dir) & 3;
+        if (dig) q.flags |= SITE_DIG;
         Building *b = install(a, at.x, at.y, q, true, &budget);
         if (b) {
+            if (excavating(b)) digging++;
             if (b->ghost)
                 plans++;
             else
@@ -682,6 +710,8 @@ static void stamp(App *a) {
     int cells = a->editor->current.l.m;
     char report[144];
     snprintf(report, sizeof report, "%d built  /  %d planned  /  %d skipped", built, plans, l->n - built - plans);
+    if (digging)
+        snprintf(report + strlen(report), sizeof report - strlen(report), "  /  %d to clear", digging);
     if (cells) snprintf(report + strlen(report), sizeof report - strlen(report), "  /  %d cells edited", cells);
     notice(g, budget.pending || plans || built < l->n ? GOLD : CYAN, "%s", report);
     report_budget(g, budget);
@@ -707,9 +737,9 @@ static void site_step(App *a, Pos x, Pos y, int dir, bool first) {
     if (deleting(a)) {
         Building *b = building_at(g, x, y);
         if (b) {
-            Building removed = *b;
+            Site removed = history_site(g, b);
             if (!remove_building(g, b)) return;
-            record_site(a, &removed);
+            record_site(a, x, y, removed);
             if (first) chime(g, SND_REMOVE);
         }
         return;
@@ -945,14 +975,23 @@ void world_tools(App *a) {
 }
 
 // World preview. Place the caption away from the active cell and below the
-// HUD in draw order. Green, gold and red mean ready, plan and blocked.
-static void badge(App *a, int x, int y, const char *s, Color ink) {
+// HUD in draw order. Violet stripes mark sites that will be excavated.
+static void caption(App *a, int x, int y, const char *s, Color ink, const char *detail, Color accent) {
     Canvas *c = &a->screen;
-    int w = min_i(width(BOLD, 16, s) + 18, c->w - 8);
-    int u = bound(x, 4, c->w - w - 4), v = bound(y, 4, c->h - 31);
-    if (inside((Rect){u - 3, v - 3, w + 6, 34}, a->in.mx, a->in.my)) v = max_i(4, a->in.my - 36);
-    panel_box(c, (Rect){u, v, w, 27}, UI_DARK, mix(UI_EDGE, ink, 120));
+    int w = max_i(width(BOLD, 16, s), detail ? width(BOLD, 16, detail) : 0);
+    w = min_i(w + 18, c->w - 8);
+    int h = detail ? 49 : 27, top = detail ? 146 : 4, bottom = c->h - h - (detail ? 235 : 4);
+    int u = bound(x, 4, c->w - w - 4), v = bound(y, top, bottom);
+    if (inside((Rect){u - 3, v - 3, w + 6, h + 7}, a->in.mx, a->in.my)) {
+        v = a->in.my - h - 9;
+        if (v < top) v = a->in.my + 9;
+    }
+    panel_box(c, (Rect){u, v, w, h}, UI_DARK, mix(UI_EDGE, ink, 120));
     fit(c, u + 9, v + 4, w - 18, BOLD, 16, ink, s);
+    if (detail) fit(c, u + 9, v + 26, w - 18, BOLD, 16, accent, detail);
+}
+static void badge(App *a, int x, int y, const char *s, Color ink) {
+    caption(a, x, y, s, ink, NULL, ink);
 }
 static void arrow(Canvas *c, int x, int y, int size, int d, Color ink, bool intake) {
     int i = dx[d], j = dy[d], len = max_i(3, size / 5), wing = max_i(2, len / 2);
@@ -980,6 +1019,11 @@ static void tile_preview(App *a, int kind, int d, int level, Pos x, Pos y, Color
         shade(c, u, v, size, size, UI_DARK, 78);
     }
     shade(c, u, v, size, size, ink, 48);
+    if (ink == LILAC)
+        for (int i = 4; i < size * 2; i += 8) {
+            int start = max_i(0, i - size + 1), end = min_i(i, size - 1);
+            line(c, u + start, v + end, u + end, v + start, LILAC);
+        }
     border(c, u, v, size, size, ink);
     if (art) {
         if ((kind <= B_DRILL && kind != B_CRATE) || kind == B_WARP || kind == B_SUPPLY || kind >= B_HEATER)
@@ -1025,12 +1069,17 @@ static void preview_stamp(App *a) {
     }
     int stock[ITEM_COUNT];
     memcpy(stock, g->s.p.amount, sizeof stock);
-    int blocked = 0, plans = 0;
-    Budget budget = budget_for(a, l, p, a->dir);
+    int blocked = 0, plans = 0, digging = 0, room = site_room(g, n);
+    bool dig = dig_stamp(a);
+    Budget budget = budget_for(a, l, p, a->dir, dig);
     for (int i = 0; i < n; i++) {
         Site q = l->site[i];
         Point at = rotate(l, a->dir, p, q.x, q.y, TILE);
-        Color ink = status_color(constraint(a, q.kind, at.x, at.y));
+        Color ink = room ? status_color(constraint(a, q.kind, at.x, at.y)) : RED;
+        if (room && dig && ink == RED && near_tile(a, at.x, at.y) && !can_excavate(g, q.kind, at.x, at.y)) {
+            ink = LILAC;
+            digging++;
+        }
         if (!g->s.p.sandbox && ink == GREEN) {
             const Stack *cost = machines[q.kind].cost;
             for (int j = 0; j < 3; j++)
@@ -1040,7 +1089,8 @@ static void preview_stamp(App *a) {
                     stock[cost[j].id] -= cost[j].n;
         }
         if (ink == RED) blocked++;
-        if (ink == GOLD) plans++;
+        else room--;
+        if (ink == GOLD || ink == LILAC) plans++;
         int level = ink == RED ? 0 : fit_levels(g, &budget, q, ink == GREEN, NULL);
         if (ink == GREEN && level < q.level) ink = GOLD;
         tile_preview(a, q.kind, (q.dir + a->dir) & 3, level, at.x, at.y, ink, n <= 1000);
@@ -1051,14 +1101,35 @@ static void preview_stamp(App *a) {
                  n - plans - blocked, plans, blocked);
     else
         snprintf(buf, sizeof buf, "%d cells   /   R rotate", m);
-    if (budget.pending)
-        snprintf(buf + strlen(buf), sizeof buf - strlen(buf), "  /  %d %s upgrades", budget.pending,
-                 budget.pending == 1 ? "machine needs" : "machines need");
+    if (budget.pending || budget.queued)
+        snprintf(buf + strlen(buf), sizeof buf - strlen(buf), "  /  Upgrades  %d queued, %d manual",
+                 budget.queued, budget.pending);
     char power[80];
     power_text(power, sizeof power, budget);
     if (*power) snprintf(buf + strlen(buf), sizeof buf - strlen(buf), "  /  %s", power);
-    badge(a, max_i(4, u), v < 34 ? v + h + 5 : v - 32, buf,
-          blocked ? RED : plans || budget.pending ? GOLD : CYAN);
+    Color ink = blocked ? RED : plans || budget.pending ? GOLD : CYAN;
+    if (g->s.p.sandbox || (!dig && !blocked)) {
+        badge(a, max_i(4, u), v < 34 ? v + h + 5 : v - 32, buf, ink);
+        return;
+    }
+    char detail[144];
+    Color accent = LILAC;
+    if (dig && digging) {
+        int batch = excavation_batch(g);
+        int unpaid = max_i(0, g->excavations - g->s.p.excavation_credit);
+        int extra = excavation_cost(g, digging);
+        int total = (unpaid + batch - 1) / batch + extra;
+        if (total > stock[P_BATTERY]) accent = GOLD;
+        snprintf(detail, sizeof detail,
+                 "Shift-click to dig %d striped %s   /   Cell packs for digging   +%d, %d total, %d available",
+                 digging, digging == 1 ? "site" : "sites", extra, total, stock[P_BATTERY]);
+    } else if (dig)
+        snprintf(detail, sizeof detail, "No sites to dig. Click to place on clear ground only.");
+    else if (unlocked(g, T_ROBOTICS))
+        snprintf(detail, sizeof detail, "Hold Shift to preview digging costs. Click to skip blocked sites.");
+    else
+        snprintf(detail, sizeof detail, "Clear sites first. Research %s to dig with Shift-click.", techs[T_ROBOTICS].name);
+    caption(a, u, v < 200 ? v + h + 5 : v - 54, buf, ink, detail, accent);
 }
 void preview_tool(App *a) {
     if (a->in.middle || a->ui_off || a->page != RUNNING || a->panel != CLOSED || !editor(a)) return;
@@ -1101,6 +1172,8 @@ void preview_tool(App *a) {
         tile_preview(a, a->kind, a->dir, 0, x, y, ink, !del && !b);
         if (why)
             snprintf(buf, sizeof buf, "%s", why);
+        else if (del && b && excavating(b))
+            snprintf(buf, sizeof buf, "Cancel excavation   /   Spent cell packs are not refunded");
         else if (del && b)
             snprintf(buf, sizeof buf, "Remove %s", machines[b->kind].name);
         else
@@ -1110,7 +1183,8 @@ void preview_tool(App *a) {
     }
     if (b && (a->tool == SCAN || (a->tool == DRILL && !drag))) {
         tile_preview(a, 0, 0, 0, b->x, b->y, CYAN, false);
-        snprintf(buf, sizeof buf, "%s   /   %s", machines[b->kind].name, b->ghost ? "Planned" : "Inspect");
+        snprintf(buf, sizeof buf, "%s   /   %s", machines[b->kind].name,
+                 excavating(b) ? "Queued to dig   /   Dismantle to cancel" : b->ghost ? "Planned" : "Inspect");
         badge(a, sx(a, b->x), sy(a, b->y) + size + 6, buf, CYAN);
         return;
     }
@@ -1495,11 +1569,21 @@ void schematic_panel(App *a, Rect area) {
     bill(a, l, (Rect){x + w - parts, y + 42, parts, h - 190});
     const char *help = e->choice > 0 && e->choice <= EXAMPLES
                            ? examples[e->choice - 1].help
-                           : "Drag to copy an area. Hold Shift for machines only. To edit a saved design, "
-                             "place it, change it and copy the result.";
+                           : a->g->s.p.sandbox
+                               ? "Drag to copy an area. Hold Shift for machines only. To edit a saved design, "
+                                 "place it, change it and copy the result."
+                               : "Click to build on clear ground. Plans wait for parts and upgrade when plates "
+                                 "are available. Undo cancels plans but cannot restore terrain or spent fuel.";
     wrap(c, x, bottom - 139, w, REG, 18, WHITE, help);
-    fit(c, x, bottom - 79, w, BOLD, 17, CYAN,
-        a->g->s.p.sandbox ? "R rotates. Right-click to finish. Machines start empty."
-                          : "Red needs research. Parts include upgrades. Plans finish at base level.");
+    char hint[144];
+    if (a->g->s.p.sandbox)
+        snprintf(hint, sizeof hint, "R rotates. Right-click to finish. Machines start empty.");
+    else if (unlocked(a->g, T_ROBOTICS))
+        snprintf(hint, sizeof hint, "Shift-click to dig, then build. One cell pack clears %d sites. Dismantle to cancel.",
+                 excavation_batch(a->g));
+    else
+        snprintf(hint, sizeof hint, "Red needs research. Unlock %s to dig with Shift-click and cell packs.",
+                 techs[T_ROBOTICS].name);
+    fit(c, x, bottom - 79, w, BOLD, 17, CYAN, hint);
     plan_actions(a, l, (Rect){x, bottom - 40, w, 40});
 }

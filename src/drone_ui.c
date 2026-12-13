@@ -1,0 +1,392 @@
+#include "app.h"
+#include "drones.h"
+#include <inttypes.h>
+
+static bool region(Game *g,int i){
+    return i>=0&&i<MAX_MARKS&&g->s.marks[i].active&&g->s.p.mark_radius[i]>0;
+}
+static void select_region(App *a,int i,Id suggested){
+    Game *g=a->g;
+    Wing *w=&g->s.p.wings[i];
+    a->detail=i;
+    a->selected=suggested&&wing_material(g,suggested)?suggested:w->raw;
+    a->qty=a->selected==w->raw?w->goal:0;
+    a->recipe=max_i(1,w->drones);
+    a->editing=false;a->search[0]=0;a->sub=0;a->focus=0;
+}
+void choose_wing(App *a,int mark,Id suggested){
+    open_panel(a,DISPATCHER);
+    a->tab=3;a->detail=-1;a->sub=0;
+    if(region(a->g,mark)){
+        select_region(a,mark,suggested);
+        for(int i=0;i<mark;i++)a->filter+=region(a->g,i);
+    }
+}
+
+static void material_name(char *s,int size,Id id){
+    if(has(id,VEIN))snprintf(s,size,"%s  /  %s",name_of(mat[id].base),name_of(id));
+    else snprintf(s,size,"%s",name_of(id));
+}
+static void materials(App *a,Rect r){
+    Game *g=a->g;Canvas *c=&a->screen;
+    search_field(a,(Rect){r.x,r.y,r.w-96,38},"Find metal, ore or mineral");
+    if(button(a,(Rect){r.x+r.w-90,r.y,90,38},"Back",MUTED,false)){
+        a->sub=0;a->editing=false;a->search[0]=0;return;
+    }
+    Id ids[MAT_COUNT];int n=0;
+    for(int pass=0;pass<2;pass++)for(Id id=1;id<MAT_COUNT;id++){
+        if(has(id,VEIN)!=(pass==0)||!wing_material(g,id))continue;
+        if(matches(name_of(id),a->search)||(has(id,VEIN)&&matches(name_of(mat[id].base),a->search)))ids[n++]=id;
+    }
+    textf(c,r.x,r.y+49,BOLD,15,CYAN,"%d MATERIALS",n);
+    right_text(c,r.x+r.w-12,r.y+49,BOLD,15,MUTED,"IN PACK");
+    if(!n){text(c,r.x,r.y+84,REG,18,MUTED,"No matching material at this research level.");return;}
+    r.y+=76;r.h-=76;
+    int rows=r.h/46;
+    scroll_bar(a,r,n,rows,&a->scroll);
+    for(int j=a->scroll;j<min_i(n,a->scroll+rows);j++){
+        Id id=ids[j];bool current=a->selected==id;
+        Rect b={r.x,r.y+46*(j-a->scroll),r.w-11,41};
+        char s[96];material_name(s,sizeof s,id);
+        panel_box(c,b,current?0x203b49:over(a,b)?UI_HOVER:UI_DARK,current?CYAN:UI_EDGE);
+        icon(c,id,b.x+9,b.y+5,31);
+        fit(c,b.x+53,b.y+10,b.w-170,BOLD,18,current?CYAN:WHITE,s);
+        snprintf(s,sizeof s,"%d",inventory(g,mined(id)));
+        right_text(c,b.x+b.w-10,b.y+12,MONO,16,MUTED,s);
+        if(click(a,b)){
+            if(a->selected!=id){
+                Wing *w=&g->s.p.wings[a->detail];
+                if(a->selected)a->qty=id==w->raw?w->goal:0;
+                a->selected=id;
+            }
+            a->sub=0;a->editing=false;a->search[0]=0;return;
+        }
+    }
+}
+static Color signal_color(int status){
+    if(status==W_PAUSED||status==W_READY)return MUTED;
+    if(status==W_STOCK)return GREEN;
+    if(status==W_FLY||status==W_MINING||status==W_SEARCH)return CYAN;
+    return GOLD;
+}
+static void regions(App *a,Rect r,int *ids,int n){
+    Game *g=a->g;Canvas *c=&a->screen;
+    text(c,r.x,r.y+4,BOLD,23,WHITE,"Mining regions");
+    if(button(a,(Rect){r.x+r.w-123,r.y,123,36},"M   Survey",BLUE,false)){
+        open_panel(a,SURVEY);return;
+    }
+    r.y+=48;r.h-=48;
+    // Text entry resets a->scroll. Keep the region list independent of searches.
+    int rows=r.h/55,step=min_i(66,r.h/rows);
+    scroll_bar(a,r,n,rows,&a->filter);
+    for(int j=a->filter;j<min_i(n,a->filter+rows);j++){
+        int i=ids[j];Wing *w=&g->s.p.wings[i];
+        bool selected=i==a->detail;
+        int status=w->hold&&!w->cargo?W_PAUSED:g->wing_status[i];
+        Rect b={r.x,r.y+step*(j-a->filter),r.w-(n>rows?11:0),step-5};
+        panel_box(c,b,selected?0x203b49:over(a,b)?UI_HOVER:UI_DARK,selected?CYAN:UI_EDGE);
+        char s[100];
+        snprintf(s,sizeof s,"%02d   %s",i+1,*g->s.p.mark_name[i]?g->s.p.mark_name[i]:"Mine");
+        fit(c,b.x+59,b.y+6,b.w-204,BOLD,19,WHITE,s);
+        int end=b.x+b.w-13;
+        if(w->drones){
+            icon(c,w->raw,b.x+10,b.y+9,38);
+            right_text(c,end,b.y+7,BOLD,16,signal_color(status),wing_states[status]);
+            snprintf(s,sizeof s,"%d in transit",w->cargo);
+            right_text(c,end,b.y+31,REG,15,MUTED,s);
+            snprintf(s,sizeof s,"%d drone%s    /    %s",w->drones,w->drones==1?"":"s",name_of(w->raw));
+        }else{
+            icon(c,P_DRONE,b.x+10,b.y+9,38);
+            right_text(c,end,b.y+16,BOLD,17,BLUE,"Unassigned");
+            snprintf(s,sizeof s,"%lld cells wide",2LL*g->s.p.mark_radius[i]);
+        }
+        fit(c,b.x+59,b.y+29,b.w-190,REG,17,MUTED,s);
+        if(click(a,b))select_region(a,i,0);
+    }
+}
+
+// Horizontal position shows the fraction of the actual return trip completed.
+static void route(Canvas *c,Rect r,Id ore,double progress,Color co,bool powered,double time){
+    panel_box(c,r,UI_DARK,UI_EDGE);
+    int left=r.x+46,right=r.x+r.w-46,y=r.y+r.h/2;
+    for(int x=r.x+16;x<r.x+r.w-8;x+=16)
+        for(int j=y-r.h/2+12;j<r.y+r.h-7;j+=16)px(c,x,j,UI_EDGE);
+    int start=left+58,finish=right-58;
+    int u=start+(int)((finish-start)*clamp(progress,0,1));
+    for(int x=left+29;x<right-30;x+=9)box(c,x,y,5,2,x<u?co:UI_EDGE);
+    if(ore){
+        glow(c,left,y,33,tint_of(ore),63);
+        icon(c,ore,left-20,y-20,40);
+    }else{
+        ring(c,left,y,13,MUTED);
+        line(c,left-18,y,left+18,y,BLUE);
+        line(c,left,y-18,left,y+18,BLUE);
+    }
+    glow(c,u,y,27,co,68);
+    icon(c,P_DRONE,u-23,y-23,46);
+    machine_art(c,B_DEPOT,right-22,y-22,44,0,0,time,powered,0);
+}
+static void telemetry(App *a,Rect r,int depot){
+    Game *g=a->g;Canvas *c=&a->screen;int i=a->detail;
+    Wing *w=&g->s.p.wings[i];Mark m=g->s.marks[i];
+    int side=wing_radius(g,i)*2,area=side*side;
+    int x=r.x,y=r.y,end=x+r.w;
+    char s[128];
+    snprintf(s,sizeof s,"REGION %02d    /    %d x %d",i+1,side,side);
+    fit(c,x,y,r.w/2,BOLD,16,CYAN,s);
+    snprintf(s,sizeof s,"X %" PRId64 "    Y %" PRId64,m.x,m.y);
+    right_text(c,end,y,MONO,width(MONO,15,s)>r.w/2?11:15,MUTED,s);
+    int state=g->wing_status[i];
+    Color co=signal_color(state);
+    int power=depot>=0?g->s.buildings[depot].fraction:0;
+    // Interpolate between simulation cycles so even a single-cycle trip is visible.
+    int ticks=(g->s.p.elapsed+MAX_MARKS-i)%MAX_MARKS;
+    double remaining=w->travel;
+    if(w->travel&&power==100)remaining-=(double)ticks/MAX_MARKS;
+    double f=w->cargo&&w->flight?1.-remaining/w->flight:0;
+    route(c,(Rect){x,y+27,r.w,r.h-94},w->drones?w->raw:a->selected,f,co,power>0,a->time);
+    y+=r.h-56;
+    if(w->cargo){
+        snprintf(s,sizeof s,"%d %s in transit",w->cargo,name_of(mined(w->raw)));
+        fit(c,x,y,r.w-160,BOLD,17,WHITE,s);
+        snprintf(s,sizeof s,"%.1f s at full power",remaining*MAX_MARKS/30.);
+        right_text(c,end,y,BOLD,16,co,s);
+    }else{
+        snprintf(s,sizeof s,"%d / %d cells in scan",w->scanned,area);
+        fit(c,x,y,r.w-146,BOLD,17,WHITE,s);
+        right_text(c,end,y,BOLD,16,co,w->drones?wing_states[w->hold?W_PAUSED:state]:"Standby");
+    }
+    bar(c,(Rect){x,y+24,r.w,4},w->cargo?(float)f:(float)w->scanned/area,co);
+    snprintf(s,sizeof s,"Recovered   %" PRIu64,w->recovered);
+    fit(c,x,y+36,r.w/2,REG,16,MUTED,s);
+    snprintf(s,sizeof s,"Charge   %d cuts",w->charge);
+    right_text(c,end,y+36,REG,16,MUTED,s);
+    if(over(a,r))tip(a,"Region coverage","Search resets after each hit. Drones scan the central %d cells of this %lld-cell wide region. Maximum depot range is %d cells.",side,2LL*g->s.p.mark_radius[i],wing_reach(g));
+}
+
+static void briefing(App *a,Rect l,Rect r,bool unlocked_drones){
+    Canvas *c=&a->screen;Game *g=a->g;
+    int x=l.x,y=l.y,w=l.w,gap=(l.h-440)/5;
+    text(c,x,y,BOLD,28,WHITE,"Remote mining");
+    wrap(c,x,y+44,w,REG,19,MUTED,"Send survey drones to a deposit. Each drone cuts real cells and carries the material to a powered construction depot.");
+    route(c,(Rect){x,y+131+gap,w,94+gap},M_CU_ORE,.51,CYAN,true,a->time);
+    text(c,x,y+250+3*gap,BOLD,16,CYAN,"MARK A REGION");
+    wrap(c,x,y+276+3*gap,w,REG,18,WHITE,unlocked_drones?
+         "Click a deposit in Survey. Save the pin in an empty waypoint slot. Press + beside Point to set the width.":
+         "In Survey, an empty waypoint slot saves your robot's position. Press + beside Point to set the width. Research lets you mark distant deposits.");
+    if(button(a,(Rect){x,y+l.h-44,w,44},"M    Open Survey",BLUE,false)){
+        open_panel(a,SURVEY);return;
+    }
+    x=r.x;y=r.y;w=r.w;
+    text(c,x,y+5,BOLD,21,WHITE,"Flight requirements");
+    const char *titles[]={techs[T_DRONES].name,machines[B_DEPOT].name,name_of(P_DRONE),name_of(P_BATTERY)};
+    char dock[108],crew[108],pack[108];
+    snprintf(dock,sizeof dock,"Build and power a depot within %d cells of the centre of your region.",wing_reach(g));
+    if(unlocked_drones)snprintf(crew,sizeof crew,"Assign up to %d drones per region. Recall them to use them elsewhere.",wing_limit(g));
+    else snprintf(crew,sizeof crew,"Fabricate survey drones. Assign them to one material in each region.");
+    snprintf(pack,sizeof pack,"Drones use one cell pack automatically for every %d cuts. Unused charge stays with the region.",wing_pack(g));
+    const char *notes[]={"Unlock mining flights and construction depots.",dock,crew,pack};
+    for(int j=0;j<4;j++){
+        int yy=y+46+(r.h-46)*j/4;
+        int n=j==1?g->placed[B_DEPOT]:inventory(g,j==2?P_DRONE:P_BATTERY);
+        bool ready=j?n>0:unlocked_drones;
+        Rect b={x,yy,w,39};
+        panel_box(c,b,over(a,b)?UI_HOVER:UI_SHEET,UI_EDGE);
+        if(j==1)machine_art(c,B_DEPOT,x+7,yy+5,29,0,0,a->time,false,0);
+        else icon(c,j==0?P_CHIP:j==2?P_DRONE:P_BATTERY,x+7,yy+5,29);
+        fit(c,x+47,yy+9,w-191,BOLD,18,WHITE,titles[j]);
+        char s[64];
+        if(!j)snprintf(s,sizeof s,"%s   >",ready?"Unlocked":"Research");
+        else snprintf(s,sizeof s,"%d %s   >",n,j==1?"built":"in pack");
+        right_text(c,x+w-12,yy+10,BOLD,16,ready?GREEN:GOLD,s);
+        wrap(c,x+3,yy+46,w-6,REG,17,MUTED,notes[j]);
+        if(click(a,b)){
+            if(!j)pick_tech(a,T_DRONES);
+            else if(j==1)pick_building(a,B_DEPOT);
+            else pick_item(a,j==2?P_DRONE:P_BATTERY);
+            return;
+        }
+    }
+}
+
+static void crew_size(App *a,Rect r){
+    Game *g=a->g;Canvas *c=&a->screen;
+    Wing *w=&g->s.p.wings[a->detail];
+    int x=r.x,y=r.y,limit=wing_limit(g),n=a->recipe;
+    int available=min_i(limit,w->drones+inventory(g,P_DRONE));
+    textf(c,x,y,BOLD,15,CYAN,"DRONES    /    MAX %d",limit);
+    int step=a->in.shift?10:1;
+    y+=23;
+    if(button(a,(Rect){x,y,46,35},"-",WHITE,false))n-=step;
+    if(button(a,(Rect){x+r.w-286,y,46,35},"+",WHITE,false))n+=step;
+    if(button(a,(Rect){x+r.w-232,y,70,35},"x 2",WHITE,false))n*=2;
+    if(button(a,(Rect){x+r.w-155,y,70,35},"Half",WHITE,false))n/=2;
+    if(button(a,(Rect){x+r.w-78,y,78,35},"All",BLUE,false))n=available;
+    a->recipe=bound(n,1,limit);
+    char s[96];
+    snprintf(s,sizeof s,"%d",a->recipe);
+    center(c,(Rect){x+46,y,r.w-332,35},MONO,20,GOLD,s);
+    snprintf(s,sizeof s,"+%d W on depot grid",wing_watts(a->recipe));
+    right_text(c,x+r.w,r.y,BOLD,16,BLUE,s);
+    if(over(a,r))tip(a,"Total drones on this route","Shift changes the count by ten. All assigns every available drone up to %d. Lower the count to return drones to your pack.",limit);
+}
+static void stock_target(App *a,Rect r){
+    Canvas *c=&a->screen;Game *g=a->g;
+    int x=r.x,y=r.y,w=r.w;
+    Id id=mined(a->selected);
+    int cap=storage_capacity(g,id),stock=inventory(g,id);
+    text(c,x,y,BOLD,15,CYAN,"STOCK TARGET");
+    char s[96];
+    if(id)snprintf(s,sizeof s,"%d / %d in pack",stock,cap);
+    else snprintf(s,sizeof s,"Optional");
+    right_text(c,x+w,y,BOLD,16,MUTED,s);
+    y+=23;
+    int n=a->qty,step=a->in.shift?100:1;
+    Rect input={x+51,y,w-342,35};
+    if(!a->sub){
+        if(click(a,input)){a->search[0]=0;a->focus=1;a->editing=true;}
+        else if(a->editing&&a->in.lc&&!over(a,input))a->editing=false;
+        if(a->focus){
+            int k=0;
+            for(int j=0;a->search[j]&&k<9;j++){
+                if(a->search[j]>='0'&&a->search[j]<='9')a->search[k++]=a->search[j];
+            }
+            a->search[k]=0;
+            if(k)n=atoi(a->search);
+            if(n>cap)snprintf(a->search,sizeof a->search,"%d",cap);
+            if(!a->editing)a->focus=0;
+        }
+    }
+    if(button(a,(Rect){x,y,46,35},"-",WHITE,false))n-=step;
+    if(button(a,(Rect){x+w-286,y,46,35},"+",WHITE,false))n+=step;
+    if(button(a,(Rect){x+w-232,y,70,35},"+100",WHITE,false))n+=100;
+    if(button(a,(Rect){x+w-155,y,70,35},"+1k",WHITE,false))n+=1000;
+    if(button(a,(Rect){x+w-78,y,78,35},"Fill",BLUE,n==0))n=0;
+    a->qty=bound(n,0,cap);
+    bool edit=a->editing&&!a->sub;
+    panel_box(c,input,UI_DARK,edit?CYAN:over(a,input)?BLUE:UI_EDGE);
+    if(edit)snprintf(s,sizeof s,"%.9s|",a->search);
+    else if(a->qty)snprintf(s,sizeof s,"%d",a->qty);
+    else snprintf(s,sizeof s,"Fill pack");
+    center(c,input,MONO,18,GOLD,s);
+    bar(c,(Rect){x,y+43,w,5},(float)stock/(a->qty?a->qty:cap),GREEN);
+    if(over(a,r))tip(a,"Keep this many in your pack","Click the number to type a target. Zero fills all available space. Drones resume when stock drops. Shift changes the count by 100.");
+}
+
+static bool supply(App *a,Rect r,Id item,const char *name,bool missing){
+    char s[72];
+    snprintf(s,sizeof s,"%d %s  >",inventory(a->g,item),name);
+    bool hit=button(a,r,"",missing?GOLD:BLUE,false);
+    icon(&a->screen,item,r.x+7,r.y+4,26);
+    center(&a->screen,(Rect){r.x+34,r.y,r.w-39,r.h},BOLD,16,missing?GOLD:WHITE,s);
+    if(hit)pick_item(a,item);
+    return hit;
+}
+static void controls_for_region(App *a,Rect r,int depot){
+    Game *g=a->g;Canvas *c=&a->screen;
+    int i=a->detail,x=r.x,y=r.y,width=r.w,bottom=y+r.h;
+    Wing *w=&g->s.p.wings[i];
+    int gap=(r.h-440)/6;
+    char s[144];
+    Rect target={x,y,width,60};
+    panel_box(c,target,over(a,target)?UI_HOVER:UI_SHEET,a->sub?CYAN:UI_EDGE);
+    if(a->selected)material_name(s,sizeof s,a->selected);
+    else snprintf(s,sizeof s,"Choose material");
+    icon(c,a->selected?a->selected:P_DRONE,x+10,y+9,42);
+    textf(c,x+65,y+5,BOLD,14,CYAN,"REGION %02d    /    MATERIAL",i+1);
+    fit(c,x+65,y+24,width-174,BOLD,22,WHITE,s);
+    right_text(c,x+width-14,y+19,BOLD,17,BLUE,a->sub?"Back":a->selected?"Change  >":"Search  >");
+    if(click(a,target)){
+        a->sub=!a->sub;a->editing=a->sub;a->scroll=0;a->focus=0;a->search[0]=0;
+    }
+    crew_size(a,(Rect){x,y+73+gap,width,58});
+    stock_target(a,(Rect){x,y+143+gap*2,width,72});
+    int in_pack=inventory(g,P_DRONE),packs=inventory(g,P_BATTERY);
+    bool short_crew=a->recipe>w->drones+in_pack;
+    Rect drones={x,y+226+gap*3,width/2-4,34};
+    Rect cells={x+width/2+4,drones.y,width/2-4,34};
+    if(supply(a,drones,P_DRONE,"drones in pack",short_crew))return;
+    if(supply(a,cells,P_BATTERY,"cell packs",!packs&&!w->charge))return;
+    if(over(a,cells))tip(a,"Automatic refills","One cell pack pays for %d cuts. Spare charge stays in this region after recall.",wing_pack(g));
+    Rect dock={x,y+268+gap*4,width,34};
+    Building *b=depot<0?NULL:&g->s.buildings[depot];
+    if(b){
+        Mark m=g->s.marks[i];
+        snprintf(s,sizeof s,"Depot %d    /    %.0f of %d cells    /    %d%% power",depot+1,
+                 hypot(b->x+8-m.x,b->y+8-m.y),wing_reach(g),b->fraction);
+        if(over(a,dock))tip(a,"Nearest enabled depot","X %" PRId64 "    Y %" PRId64 "    /    The depot moves cargo into your pack.",b->x,b->y);
+    }else snprintf(s,sizeof s,"Build a depot within %d cells  >",wing_reach(g));
+    if(button(a,dock,s,b&&b->fraction?GREEN:GOLD,false)){
+        if(b){open_panel(a,STATION);a->selected=depot;}
+        else pick_building(a,B_DEPOT);
+        return;
+    }
+    machine_art(c,B_DEPOT,x+8,dock.y+4,26,0,0,a->time,b&&b->fraction,0);
+    int radius=wing_radius(g,i);
+    bool exhausted=w->scanned==4*radius*radius;
+    bool switching=w->drones&&a->selected!=w->raw;
+    bool changed=a->recipe!=w->drones||a->qty!=w->goal||switching;
+    bool need_return=w->cargo&&switching;
+    const char *hint=NULL;
+    if(!b)hint="Build or enable a construction depot near the pin.";
+    else if(!b->fraction)hint="Connect the depot to a working power grid.";
+    else if(g->wing_status[i]==W_FULL)hint="Make room in your pack or unload the depot.";
+    else if(need_return)hint="Pause and let the drones unload before changing material.";
+    else if(w->cargo&&w->hold)hint="Paused. Drones will unload before you can recall them.";
+    else if(short_crew)hint="Fabricate more survey drones or reduce the crew.";
+    else if(exhausted&&!switching)hint="No matches left. Rescan or choose another material.";
+    else if(!packs&&!w->charge)hint="Fabricate a cell pack to power the cutters.";
+    else if(w->hold)hint="Paused. Resume to start cutting again.";
+    if(!hint)snprintf(s,sizeof s,"Each cell pack powers %d cuts. Drones refill automatically.",wing_pack(g));
+    fit(c,x,y+314+gap*5,width,REG,17,hint?GOLD:MUTED,hint?hint:s);
+    if(w->drones){
+        int span=(width+6)/3;
+        Rect pause={x,bottom-89,span-6,36},scan={x+span,pause.y,span-6,36},recall={x+2*span,pause.y,span-6,36};
+        if(button(a,pause,w->hold?"Resume":"Pause",BLUE,w->hold))w->hold=!w->hold;
+        if(over(a,pause))tip(a,"Pause mining","Loaded drones still fly back and unload.");
+        if(action(a,scan,"Rescan",CYAN,exhausted))wing_rescan(g,i);
+        if(over(a,scan))tip(a,"Rescan exhausted region","Restart the search if new material has moved into the region.");
+        if(button(a,recall,"Recall",RED,false)){
+            if(w->cargo)w->hold=1;
+            const char *error=wing_recall(g,i);
+            if(error)notice(g,GOLD,"%s",error);
+            else {notice(g,CYAN,"Drones returned to pack.");select_region(a,i,a->selected);}
+            return;
+        }
+        if(over(a,recall))tip(a,"Return drones to pack","If drones are carrying cargo, Recall pauses mining. Select Recall again after unloading.");
+    }else{
+        snprintf(s,sizeof s,"One drone carries one unit per trip. Maximum range is %d cells.",wing_reach(g));
+        fit(c,x,bottom-81,width,REG,17,MUTED,s);
+    }
+    if(!a->selected)snprintf(s,sizeof s,"Choose material");
+    else if(!b&&!w->drones)snprintf(s,sizeof s,"Build depot");
+    else if(short_crew)snprintf(s,sizeof s,"Find survey drones");
+    else if(need_return)snprintf(s,sizeof s,"Waiting for cargo");
+    else if(w->drones)snprintf(s,sizeof s,"%s",changed?"Apply changes":"Up to date");
+    else snprintf(s,sizeof s,"Deploy %d drone%s",a->recipe,a->recipe==1?"":"s");
+    if(action(a,(Rect){x,bottom-44,width,44},s,GOLD,changed&&!need_return&&!a->sub)){
+        if(!a->selected){a->sub=1;a->scroll=0;a->editing=true;a->search[0]=0;return;}
+        if(!b&&!w->drones){pick_building(a,B_DEPOT);return;}
+        if(short_crew){pick_item(a,P_DRONE);return;}
+        const char *error=wing_assign(g,i,a->selected,a->recipe,a->qty);
+        if(error)notice(g,RED,"%s",error);
+        else notice(g,CYAN,"Region %02d    /    %d assigned    /    %s",i+1,w->drones,name_of(w->raw));
+    }
+}
+void drone_panel(App *a,Rect l,Rect r){
+    Game *g=a->g;
+    int ids[MAX_MARKS],n=0;
+    for(int i=0;i<MAX_MARKS;i++)if(region(g,i))ids[n++]=i;
+    if(!n||!unlocked(g,T_DRONES)){
+        briefing(a,l,r,unlocked(g,T_DRONES));return;
+    }
+    if(!region(g,a->detail)){select_region(a,ids[0],0);a->filter=0;}
+    int h=158+(l.h-440)/3;
+    bool picking=a->sub;
+    if(picking)materials(a,l);
+    else regions(a,(Rect){l.x,l.y,l.w,l.h-h-12},ids,n);
+    if(a->panel!=DISPATCHER)return;
+    int depot=wing_depot(g,a->detail);
+    if(!picking)telemetry(a,(Rect){l.x,l.y+l.h-h,l.w,h},depot);
+    controls_for_region(a,r,depot);
+}

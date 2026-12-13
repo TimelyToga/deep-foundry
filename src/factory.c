@@ -1,4 +1,6 @@
 #include "game.h"
+#include "relay.h"
+#include "drones.h"
 
 const int dx[4] = {1, 0, -1, 0}, dy[4] = {0, 1, 0, -1};
 const char *status_name[] = {"Standby", "Running",   "Needs input", "Output full",   "No power",
@@ -303,8 +305,8 @@ static int root(Node *a, int i) {
 static bool electrical(Building *b) {
     return live(b) && (hub(b->kind) || machines[b->kind].watts || (b->kind == B_DRILL && b->level));
 }
-static int drill_depth(Game *g, Building *b) {
-    return 64 * speed(b) * (1 + g->s.p.orbital[1]);
+int drill_depth(Game *g, Building *b) {
+    return 64 * speed(b) * (1 + g->s.p.orbital[1]) + 8 * link_count(g);
 }
 // A new building can seal a shaft behind the drill's cursor. Footprints
 // cover whole tiles, so recheck the site index only when rebuilding grids.
@@ -454,6 +456,7 @@ static void power(Game *g) {
         } else if (b->kind == B_POLE) b->status = WORKING;
         net->demand += w;
     }
+    power_wings(g);
     // Dispatch fuel only against real loads and available charging room.
     for (int i = 0; i < g->s.used; i++) {
         Building *b = &g->s.buildings[i];

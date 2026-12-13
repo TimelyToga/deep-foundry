@@ -23,10 +23,12 @@ The first age teaches firing, smelting and casting. Steam opens the first produc
 - **G** shows the next paid step. **C** can queue an entire chain. The queue reserves inputs, uses available machines and returns unused materials on cancellation.
 - **L** opens ten reusable layouts plus your saved designs. Placed plans need parts. Upgrades cost additional plates. A blueprint transfers settings and starts with empty tanks.
 - **J** sets stock targets and tracks eight optional factory projects. Restocking needs a steam assembler, working stations, materials and shipping fuel.
+- **J → Signals** tracks eight field stations. Solve a physical puzzle in each station, pay for the repair and open a return route. Every connection extends all bores.
+- **J → Drones** assigns mining crews to named regions. A crew takes cell packs and power. Its drones mine real deposits and deliver to a construction depot. The largest fleet supports 512 drones in each of twelve regions.
 - **N** shows production, blocked machines and power networks. Select a region on **M** to manage part of the fleet. Set drill filters and upgrade or pause groups.
 - **O** launches orbital modules after the Hub receives a reply. They improve solar output at night, bore reach, storage, construction range and station speed.
 
-[First repair and production recipes](docs/economy.md) · [Machine layouts and logistics](docs/automation.md) · [Campaign balance tests](docs/balance.md)
+[First repair and production recipes](docs/economy.md) · [Machine layouts and logistics](docs/automation.md) · [Campaign balance tests](docs/balance.md) · [20,000-site test](docs/scale.md)
 
 ![Sixteen working bores feeding two wire lines](docs/starfall/mine.png)
 
@@ -69,6 +71,7 @@ make run
 make verify
 make balance
 TIMTECH_SWEEP=1 make balance
+TIMTECH_SCALE=1 build/check Industrial
 make bench
 make sanitize
 make screenshots

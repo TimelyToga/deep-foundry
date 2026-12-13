@@ -20,7 +20,7 @@ endif
 SOURCES := $(sort $(wildcard src/*.c))
 OBJS := $(patsubst src/%.c,$(OUT)/%.o,$(SOURCES))
 CHECKS := $(patsubst tests/%.c,$(OUT)/test-%.o,$(wildcard tests/*.c))
-ENGINE := $(addprefix $(OUT)/,world.o terrain.o matter.o game.o sim.o catalog.o factory.o production.o dispatch.o save.o sound.o labs.o)
+ENGINE := $(addprefix $(OUT)/,world.o terrain.o matter.o game.o sim.o catalog.o factory.o production.o dispatch.o save.o sound.o labs.o relay.o drones.o)
 BINARY := $(OUT)/timtech
 APP := $(OUT)/TimTech.app
 .DEFAULT_GOAL := all
