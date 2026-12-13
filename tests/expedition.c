@@ -126,6 +126,12 @@ static bool migrate(Game *g, const char *path) {
     for (int i = 0; i < MAX_MARKS; i++) CHECK(!g->s.p.wing_power[i]);
     CHECK(save_game(g, path) && load_game(g, path));
     CHECK(g->s.p.reserve_packs == 13 && !strcmp(g->s.p.mark_name[3], "West cutting"));
+    CHECK(load_game(g, "tests/fixtures/starfall-v4.timtech"));
+    CHECK(g->w.seed == 2177 && g->w.tick == 15 && g->s.p.wing_power[0] == 300);
+    CHECK(g->s.p.wings[0].cargo == 8 && g->s.p.wings[0].charge == 88);
+    CHECK(g->wing_dock[0] == 0 && save_game(g, path) && load_game(g, path));
+    for (int i = 0; i < 140 && inventory(g, M_CU_ORE) < 13; i++) tick_game(g, 0, 0, false);
+    CHECK(inventory(g, M_CU_ORE) == 13 && inventory(g, P_DRONE) == 8 && g->s.p.drone_ore == 13);
     return true;
 }
 

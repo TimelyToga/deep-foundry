@@ -83,6 +83,7 @@ static void planet(App *a,Rect r,int selected){
     clear_clip(c);
 }
 void orbit_panel(App *a,Rect r){
+    if(a->sub==3){outpost_panel(a,r);return;}
     if(a->sub==2&&port_open(a->g)){port_panel(a,r);return;}
     if(a->sub){crown_panel(a,r);return;}
     Canvas *c=&a->screen;Game *g=a->g;Progress *p=&g->s.p;

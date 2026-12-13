@@ -363,7 +363,7 @@ void dispatch_panel(App *a,Rect area){
         icon(c,P_BATTERY,end-164,area.y+6,26);
         fit(c,end-135,area.y+10,96,BOLD,16,*n?GOLD:WHITE,label);
         if(over(a,hold))tip(a,"Keep cell packs for personal use",
-            "Mining, site clearance, terminals and automatic orders leave %d in your pack. Shift changes 10. Ctrl changes 100.",*n);
+            "Automation leaves %d packs. Flight, drilling and manual payments can spend them. Shift changes 10. Ctrl changes 100.",*n);
         end=hold.x-12;
         if(a->tab==3){
             int n=0;for(int i=0;i<MAX_MARKS;i++)n+=g->s.p.wings[i].drones;

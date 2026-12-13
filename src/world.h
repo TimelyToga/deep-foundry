@@ -82,6 +82,13 @@ typedef struct {
 } Cell;
 _Static_assert(sizeof(Cell)==8,"The world format requires eight-byte cells");
 static inline Cell cell(Id id){return (Cell){.id=id,.t=mat[id].temp};}
+// Static ore never ages. Reserve this value for material already in the
+// supply chain, so a placed or copied vein cannot pay a local mining quota.
+enum { REDEPOSITED_ORE=UINT8_MAX };
+static inline Cell deposited(Cell c){
+    if(has(c.id,VEIN))c.age=REDEPOSITED_ORE;
+    return c;
+}
 static inline Cell heated(Id id,int t){return (Cell){.id=id,.t=bound(t,-273,9000)};}
 enum { CH=64, AREA=CH*CH, TILE=16, HASH_SIZE=8192, MAX_BURSTS=128 };
 #define LIMIT ((Pos)1<<48)

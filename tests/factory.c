@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "game.h"
+#include "solar.h"
 #include <time.h>
 #include <unistd.h>
 
@@ -639,12 +640,57 @@ static bool large(Game *g) {
            extra, REMOTE, dt);
     return true;
 }
+static bool solar_roof(Game *g) {
+    game_free(g);
+    game_init(g, 17, EMPTY, false); g->silent = true;
+    g->s.p.tier = 2; memset(g->s.p.tech, 1, T_MOTORS+1);
+    for (int i=0; i<3; ++i) {
+        Stack s = machines[B_SOLAR].cost[i];
+        gain(g, s.id, s.n);
+    }
+    Building *b = put_site(g, B_SOLAR, 0, 0, 0);
+    CHECK(b && solar_glass(&g->w, b) == TILE);
+    rect_cells(&g->w, 0, -1, TILE, 1, M_ACID);
+    tick_factory(g);
+    CHECK(!solar_scan(&g->w, b).clear && !g->networks[b->network].generated);
+    CHECK(cover_array(g, b, TILE)); // No stock
+    gain(g, M_GLASS, TILE);
+    put(&g->w, TILE-1, -2, cell(M_STONE));
+    CHECK(cover_array(g, b, TILE) && inventory(g, M_GLASS) == TILE);
+    CHECK(matter(&g->w, 0, -1) == M_ACID && !matter(&g->w, 0, -2));
+    put(&g->w, TILE-1, -2, cell(M_AIR));
+    g->s.bot.x = 8; CHECK(cover_array(g, b, TILE));
+    g->s.bot.x = 4000; CHECK(cover_array(g, b, TILE));
+    g->s.bot.x = 38; CHECK(cover_array(g, b, TILE-1));
+    CHECK(!cover_array(g, b, TILE) && !inventory(g, M_GLASS));
+    for (int i=0; i<TILE; i++) {
+        CHECK(matter(&g->w, i, -2) == M_ACID && matter(&g->w, i, -1) == M_GLASS);
+    }
+    tick_factory(g);
+    CHECK(g->networks[b->network].generated == 60);
+    CHECK(solar_scan(&g->w, b).covered == SOLAR_STRIPS);
+    CHECK(dig(g, 2, -1, 0) == 1 && inventory(g, M_GLASS) == 1);
+    CHECK(solar_scan(&g->w, b).clear == 3 && solar_glass(&g->w, b) == 1);
+    CHECK(!cover_array(g, b, 1));
+    rect_cells(&g->w, 2, -5, 1, 3, M_WATER);
+    put(&g->w, 6, -8, cell(M_SAND));
+    SolarScan scan = solar_scan(&g->w, b);
+    CHECK(scan.clear == 2 && scan.height[0] == 5 && scan.shade[1] == M_SAND);
+    b->counter = 0; tick_factory(g);
+    CHECK(g->networks[b->network].generated == 30);
+    g->w.tick = 5400; tick_factory(g);
+    CHECK(!g->networks[b->network].generated && !strcmp(solar_condition(g, b), "Night"));
+    g->s.p.orbital[0] = 8; tick_factory(g);
+    CHECK(g->networks[b->network].generated == 15);
+    return true;
+}
+
 int test_factory(void) {
     Game *g = calloc(1, sizeof *g);
     if (!g) return 1;
     bool ok = starter_cost(g) && storage(g) && jams(g) && transport(g) && large(g) && liquids(g) &&
               mining(g) && mine_shaft(g) && paid_room(g) && room_test(g) && stations(g) && controls(g) &&
-              power_test(g) && low_power(g) && demo(g);
+              power_test(g) && low_power(g) && solar_roof(g) && demo(g);
     game_free(g);
     free(g);
     return !ok;

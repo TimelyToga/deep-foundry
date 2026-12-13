@@ -25,11 +25,14 @@ The first age teaches firing, smelting and casting. Steam opens the first produc
 - **L** opens ten layouts plus your saved designs. Upgrades cost plates. A blueprint transfers settings and starts with empty tanks. Ctrl-click to [send it to a powered depot](docs/fieldwork.md). Hold Shift too to pay for excavation.
 - **U** opens [Supplies](docs/construction.md). Prepare one study, delivery or launch, or fill multiple building plans. With a research bench, **Craft set** combines several missing parts in one paid order. **Inputs** shows missing materials, station requirements and [mining orders](docs/sourcing.md).
 - **J** sets stock targets and tracks eight optional factory projects. Restocking needs a steam assembler, working stations, materials and shipping fuel. Select a stalled order to prepare steam or cell packs.
+- When drilling fills storage, **E** selects the blocking material. Move it into production, add a field crate or choose **Discard excess** for that material. If a solar array stops, inspect its four strips with **F**. A glass cover keeps shallow rain off the array.
 - **J → Signals** tracks eight field stations. Solve a physical puzzle in each station, pay for the repair and open a return route. Every connection extends all bores.
 - **J → Drones** assigns mining crews to named regions. A crew takes cell packs and power. Drones mine real deposits and deliver to a construction depot. The largest fleet supports [2,048 drones in each of twelve regions](docs/armada.md). Set a fuel reserve in Dispatch to leave packs for personal travel.
 - **N** shows production, blocked machines and power networks. Select a region on **M** to manage part of the fleet. Set drill filters and upgrade or pause groups.
 - **O** launches orbital modules after the Hub receives a reply. They improve solar output at night, bore reach, storage, construction range and station speed.
 - **O → Asteroid belt** opens the [Crown and Starport](docs/starport.md). Each ship needs two mines, manufactured parts and sustained grid power. Complete the Crown to open paid routes between sectors. **Starport → Mine fleet** splits the next ship’s ore order among crews and estimates the additional power and packs.
+
+- **Mine fleet → Outposts** sends up to twelve depots from one screen. Review the sites, parts and power first. A delivery spends a drone and two spare packs per site. You still pay for the machines and upgrades. See the [twelve-outpost run](docs/settlement.md) for a ship supplied by 24,576 drones.
 
 [First repair and production recipes](docs/economy.md) · [Machine layouts and logistics](docs/automation.md) · [Campaign balance tests](docs/balance.md) · [20,000-site test](docs/scale.md)
 
@@ -88,4 +91,4 @@ make screenshots
 
 `make verify` runs the engine tests, synthetic input checks and hidden SDL loops. `make bench` measures simulation and CPU rendering without display presentation or audio. The 20,000-site stress fixture uses real ore, steam, generation and transport with simplified machine footprints. The solar mine uses all building footprints.
 
-For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.3 loads saves from 1.0, 1.1 and 1.2. Keep a copy before opening an old world if you plan to run the older app again.
+For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.4 loads saves from 1.0 through 1.3. It records the destination depot of each flight. Keep a copy before opening an old world if you plan to run the older app again.

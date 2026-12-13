@@ -178,6 +178,12 @@ static bool try_product(Game *g,const SupplyBill *bill,Id id,int missing){
     return best>=0;
 }
 
+static int priority_shortfall(Game *g,const SupplyBill *bill,Id id){
+    if(!bill->priority[id])return 0;
+    int later=bill->need[id]-bill->priority[id];
+    return max_i(0,shortfall(g,bill,id)-later);
+}
+
 void tick_supply(Game *g){
     Progress *p=&g->s.p;
     if(!p->auto_supply||!supply_unlocked(g)||p->elapsed%6)return;
@@ -190,7 +196,7 @@ void tick_supply(Game *g){
     Id ids[ITEM_COUNT];int n=0;
     for(int pass=0;pass<2;pass++)for(int i=0;i<bill.count;i++){
         Id id=bill.ids[i];
-        bool first=bill.priority[id]-supply_stock(g,&bill,id)>supply_pending(g,&bill,id);
+        bool first=priority_shortfall(g,&bill,id)>0;
         if(first==(pass==0))ids[n++]=id;
     }
     for(int i=0;i<n;i++){
@@ -198,7 +204,7 @@ void tick_supply(Game *g){
         Id id=ids[k];
         int missing=shortfall(g,&bill,id)-(id==P_PLATE?bill.locked_plates:0);
         if(missing<=0)continue;
-        int first=bill.priority[id]-supply_stock(g,&bill,id)-supply_pending(g,&bill,id);
+        int first=priority_shortfall(g,&bill,id);
         if(first>0)missing=first;
         if(!try_product(g,&bill,id,missing)){g->supply_status=D_HOLD;continue;}
         p->supply_cursor=g->supply_status==D_RUNNING?0:(k+1)%n;

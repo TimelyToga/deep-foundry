@@ -134,6 +134,8 @@ typedef struct {
     struct Factory *factory;
     int site_head[SITE_BUCKETS],site_next[MAX_BUILDINGS],placed[B_COUNT],free_hint;
     int full_warning, logistics_tick;
+    Id drill_full;  // The first blocked material in the most recent drill stroke
+    int drill_warning;
     int plans,excavations,upgrades,next_plan,upgrade_cursor;
     Pos view_x,view_y;
     bool remote_view,auto_cell;
@@ -191,6 +193,7 @@ void rebuild_sites(Game *g);
 void factory_free(Game *g);
 int storage_capacity(Game *g,Id id);
 int free_space(Game *g,Id id);
+Id blocked_drill(Game *g);
 int reach(Game *g);
 bool travel(Game *g,Pos x,Pos y);
 float sky_daylight(uint32_t tick);

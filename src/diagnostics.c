@@ -5,6 +5,7 @@
 #include "crown.h"
 #include "procure.h"
 #include "port.h"
+#include "solar.h"
 #include <sys/stat.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -122,6 +123,20 @@ static bool scene(App *a,const char *name){
         }else p->belt_ore[i]+=768;
         if(!strcmp(name,"shipyard"))open_panel(a,ORBIT);
         else crown_view(a,i);
+    }else if(!strcmp(name,"redeploy")){
+        if(!scene(a,"outposts"))return false;
+        Game *g=a->g;
+        for(int i=0;i<BELT_COUNT;i++)if(belt_mark(g,i,true)!=i)return false;
+    }else if(!strcmp(name,"outposts")||!strcmp(name,"ringdrop")){
+        if(!scene(a,"portship3fleet"))return false;
+        Game *g=a->g;
+        g->s.p.orbital[0]=16;
+        open_outposts(a,ships[FORGE].site[0],16,-1);
+        a->drop.fusion=!strcmp(name,"ringdrop");
+        if(a->drop.fusion){
+            a->focus=1;
+            gain(g,P_PLATE,80);gain(g,P_WIRE,96);gain(g,M_GLASS,360);
+        }
     }else if(!strncmp(name,"portship",8)&&name[8]>='0'&&name[8]<='3'){
         int t=name[8]-'0';bool ready=strstr(name,"ready")!=NULL,launch=strstr(name,"launch")!=NULL;
         new_game(a,seed,false,PLANET,-1);
@@ -157,6 +172,24 @@ static bool scene(App *a,const char *name){
             }
             open_mining_plan(a);a->qty=8;a->recipe=2048;a->wing_step=1;
         }
+    }else if(!strcmp(name,"rain")||!strcmp(name,"covered")||!strcmp(name,"cells")){
+        new_game(a,2177,false,PLANET,-1);
+        Game *g=a->g;g->s.p.tier=2;g->s.p.elapsed=900;
+        memset(g->s.p.tech,1,T_MOTORS+1);
+        for(int i=0;i<2;i++){
+            int k=i?B_WIREMILL:B_SOLAR;
+            for(int j=0;j<3;j++){Stack s=machines[k].cost[j];if(s.n)gain(g,s.id,s.n);}
+            rect_cells(&g->w,48+TILE*i,-48,TILE,48,M_AIR);
+            if(!place(g,k,48+TILE*i,-16,0,false))return false;
+        }
+        g->w.tick=1460;rect_cells(&g->w,48,-17,TILE,1,M_ACID);
+        gain(g,M_GLASS,18);
+        if(!strcmp(name,"covered")&&cover_array(g,g->s.buildings,16))return false;
+        tick_factory(g);
+        a->paused=true;
+        if(!strcmp(name,"cells")){
+            gain(g,P_BATTERY,4);open_panel(a,PACK);a->detail=P_BATTERY;
+        }else{open_panel(a,STATION);a->selected=0;}
     }else if(!strcmp(name,"powerloss")){
         new_game(a,seed,false,PLANET,-1);
         Game *g=a->g;g->s.p.tier=3;g->s.p.elapsed=900;memset(g->s.p.tech,1,T_ORGANIC+1);
@@ -485,6 +518,87 @@ static int orbit_input(App *a){
     puts("Low power, paid orbital construction, resume, asteroid travel and crew deployment passed.");
     return 0;
 }
+static int supply_input(App *a){
+    Game *g=a->g;
+    int w=bound(a->screen.w-92,984,1184),h=bound(a->screen.h-80,616,812);
+    int x=(a->screen.w-w)/2+22,y=(a->screen.h-h)/2+74;
+    int right=x+w-44,bottom=y+h-119;
+    new_game(a,2177,false,PLANET,-1);a->paused=true;
+    gain(g,M_STONE,free_space(g,M_STONE));
+    put(&g->w,34,2,cell(M_STONE));
+    VERIFY(dig(g,34,2,0)==0&&blocked_drill(g)==M_STONE);
+    VERIFY(matter(&g->w,34,2)==M_STONE);
+    render(a,0);tap(a,SDL_SCANCODE_E);
+    VERIFY(a->panel==PACK&&a->detail==M_STONE);
+    tap_at(a,right-80,bottom-20);
+    VERIFY(g->s.p.discard_excess[M_STONE]&&!blocked_drill(g));
+    tap(a,SDL_SCANCODE_ESCAPE);
+    VERIFY(dig(g,34,2,0)==1&&!matter(&g->w,34,2));
+    VERIFY(scene(a,"rain"));
+    Building *panel=g->s.buildings;
+    VERIFY(!solar_scan(&g->w,panel).clear&&!g->networks[panel->network].generated);
+    int sx=x+(w-60)/2;
+    tap_at(a,sx-105,bottom-32);tick_factory(g);render(a,0);
+    VERIFY(inventory(g,M_GLASS)==2&&solar_scan(&g->w,panel).clear==4);
+    VERIFY(g->networks[panel->network].generated>20&&matter(&g->w,51,-18)==M_ACID);
+    tap_at(a,x+(w-60)/4,y+175);VERIFY(!a->panel&&a->cam.detached&&a->tool==DRILL);
+    VERIFY(scene(a,"workorder"));a->paused=true;
+    prepare_manifest(a,MAN_HUB,1);render(a,0);
+    VERIFY(a->panel==SUPPLIES&&!a->modal&&!supply_unlocked(g));
+    tap_at(a,right-265,bottom-40);
+    VERIFY(a->panel==SUPPLIES&&a->modal);
+    VERIFY(scene(a,"portship3fleet"));a->paused=true;
+    tap_at(a,right-195,y+16);render(a,0);
+    VERIFY(a->panel==ORBIT&&a->sub==3&&a->drop.count==8&&a->drop.fusion&&a->drop.stride==16);
+    tap(a,SDL_SCANCODE_ESCAPE);VERIFY(a->sub==2&&a->modal&&a->qty==8&&a->recipe==2048);
+    tap_at(a,right-195,y+16);render(a,0);
+    tap_at(a,right-65,y+17);
+    VERIFY(a->focus==1&&a->drop_review.cost[P_PLATE]==144);
+    tap_at(a,x+112,y+52+min_i(260,bottom-y-52-96-181)+25);
+    if(a->drop_review.blocked)fprintf(stderr,"Landing blocked: %s\n",a->drop_review.blocked);
+    VERIFY(!a->drop.fusion&&a->drop_review.machines==64&&!a->drop_review.blocked);
+    int fuel=inventory(g,P_BATTERY),drones=inventory(g,P_DRONE);
+    tap_at(a,right-95,bottom-41);
+    VERIFY(a->drop_sent&&!a->focus&&g->plans==64&&g->s.p.transport_cooldown==480);
+    VERIFY(inventory(g,P_BATTERY)==fuel-16&&inventory(g,P_DRONE)==drones-8);
+    tap_at(a,right-95,bottom-41);
+    VERIFY(a->panel==SUPPLIES&&a->tab==1&&inventory(g,P_BATTERY)==fuel-16);
+    VERIFY(scene(a,"redeploy"));a->paused=true;
+    VERIFY(a->drop_review.blocked&&a->drop_review.missing==4);
+    int stock=inventory(g,P_BATTERY);
+    tap_at(a,right-95,bottom-41);
+    VERIFY(!a->drop_sent&&a->drop.reuse&&a->drop_review.moving==4&&!a->drop_review.blocked);
+    VERIFY(inventory(g,P_BATTERY)==stock&&!g->plans);
+    tap_at(a,right-95,bottom-41);
+    VERIFY(a->drop_sent&&g->plans==64&&g->s.p.belt_sector==16);
+    tap(a,SDL_SCANCODE_ESCAPE);
+    VERIFY(a->panel==ORBIT&&a->sub==2&&a->modal&&a->qty==8&&a->recipe==2048);
+    // Put one crew at the eastern edge of the first depot network.
+    VERIFY(scene(a,"portship0"));a->paused=true;
+    Progress *p=&g->s.p;
+    p->orbital[0]=16;p->belt_sector=2;
+    int i=belt_mark(g,C_YARD,true);
+    VERIFY(i==0&&!wing_order(g,i,asteroids[C_YARD].ore,8,31,true));
+    p->wing_step[i]=1;p->wings[i].scanned=4*512*512;
+    simulate(a,60);VERIFY(g->wing_status[i]==W_RANGE);
+    choose_wing(a,i,0);render(a,0);
+    tap_at(a,right-(w-84)/4,bottom-72);render(a,0);
+    VERIFY(a->panel==ORBIT&&a->sub==3&&!a->drop.mark&&a->drop.first==3&&a->drop_crew==i);
+    VERIFY(!a->drop_review.blocked&&!a->drop.fusion);
+    for(int j=1;j<ITEM_COUNT;j++)if(a->drop_review.cost[j])gain(g,j,a->drop_review.cost[j]);
+    fuel=inventory(g,P_BATTERY);drones=inventory(g,P_DRONE);
+    tap_at(a,right-95,bottom-41);
+    VERIFY(a->drop_sent&&inventory(g,P_BATTERY)==fuel-2&&inventory(g,P_DRONE)==drones-1);
+    tap(a,SDL_SCANCODE_ESCAPE);
+    VERIFY(a->panel==DISPATCHER&&a->tab==3&&a->detail==i);
+    for(int t=0;t<400&&p->wings[i].drones;t++)simulate(a,12);
+    Pos sector=0;
+    VERIFY(!p->wings[i].drones&&wing_belt(g,i,asteroids[C_YARD].ore,&sector)==C_YARD&&sector==3);
+    // One drone ferries the order, another goes into the depot, eight come home.
+    VERIFY(p->drone_ore==31&&inventory(g,P_BATTERY)==fuel-4&&inventory(g,P_DRONE)==drones+6);
+    puts("Drill overflow, Hub sets, eight orbital depots and paid recovery of a stranded crew passed.");
+    return 0;
+}
 static int bench_input(App *a){
     Game *g=a->g;
     int w=bound(a->screen.w-92,984,1184),h=bound(a->screen.h-80,616,812);
@@ -669,6 +783,7 @@ static int selftest(App *a){
     VERIFY(!circuit_input(a));
     VERIFY(!orbit_input(a));
     VERIFY(!logistics_input(a));
+    VERIFY(!supply_input(a));
     VERIFY(!bench_input(a));
     printf("Native input, thirteen panels, flight, timing, research, drawing, undo, redo and five saves passed.\n");
     return 0;
@@ -686,7 +801,7 @@ int game_diagnostics(App *a,const char *capture,const char *image,const char *ga
             "lab0","lab1","lab2","lab3","lab4","lab5","lab6","lab7","lab8","lab9","annex","belt0","belt2","belt4","belt7","port1","constellation","circuit","switches","sensor","keys","supplies","manifest","inputs","powerloss","crown","crownready","ring","shipyard",
             "lab10","lab11","lab12","lab13","lab14","lab15","lab16","lab17","lab18","lab19",
             "workshop","lab20","lab21","lab22","lab23","lab24","lab25","lab26","lab27","lab28","lab29","district","pause","orbit","ending",
-            "portship0","portship1ready","portship2","portship3launch","portship3fleet","workorder","fieldsite",
+            "portship0","portship1ready","portship2","portship3launch","portship3fleet","outposts","ringdrop","redeploy","rain","covered","cells","workorder","fieldsite",
             "relay0","relay2","relay7","signals","relay2online","drones","wings","working","dronefield"};
         for(int j=0;j<COUNT(scenes);j++){
             char path[4096];snprintf(path,sizeof(path),"%s/%s.png",gallery,scenes[j]);

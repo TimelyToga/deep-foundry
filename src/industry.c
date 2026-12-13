@@ -1,4 +1,5 @@
 #include "app.h"
+#include "solar.h"
 
 // Browser history lives only as long as a panel is open. The snapshot contains
 // selections, never game data. Returning to a recipe rechecks today's stock.
@@ -257,6 +258,14 @@ static bool contains(const Stack *s,int n,Id id){
     return false;
 }
 
+static void recipe_inputs(const Recipe *q,char *inputs,size_t size){
+    inputs[0]=0;
+    for(int j=0;j<4&&q->in[j].id;j++){
+        size_t off=strlen(inputs);
+        snprintf(inputs+off,size-off,"%s%d %s",j?" + ":"",q->in[j].n,name_of(q->in[j].id));
+    }
+}
+
 static void related(App *a,Rect r,Id id){
     bool physical=id<MAT_COUNT;
     const char *names[]={"Sources","Uses","Heat","Contact"};
@@ -298,7 +307,8 @@ static void related(App *a,Rect r,Id id){
             "No phase changes at fixed temperatures.","No listed contact reactions."};
         empty(a,r,info[tab]);return;
     }
-    Grid g=grid(a,r,n,1,tab==3?51:40,&a->filter,-1);
+    bool variants=!tab&&n>1&&links[1].kind==MAKES;
+    Grid g=grid(a,r,n,1,variants?62:tab==3?51:40,&a->filter,-1);
     Canvas *c=&a->screen;
     for(int i=g.first;i<g.last;i++){
         Rect row=slot(g,i);
@@ -363,7 +373,15 @@ static void related(App *a,Rect r,Id id){
                     tint=heat?GOLD:BLUE;
                 }
             }
-            fit(c,x+36,y-10,row.w-68,BOLD,17,tint,s);
+            if(variants&&l.kind==MAKES){
+                Recipe *q=&recipes[l.id];
+                char inputs[192];recipe_inputs(q,inputs,sizeof inputs);
+                snprintf(s,sizeof s,"%d x %s   /   %s%s",q->out.id==id?q->out.n:q->by.n,name_of(id),
+                    machines[q->machine].name,q->out.id==id?"":"   (byproduct)");
+                fit(c,x+36,y-22,row.w-68,BOLD,17,tint,s);
+                fit(c,x+36,y+2,row.w-68,REG,15,MUTED,inputs);
+                if(over(a,row))tip(a,s,"%s",inputs);
+            }else fit(c,x+36,y-10,row.w-68,BOLD,17,tint,s);
             text(c,row.x+row.w-18,y-10,BOLD,17,GOLD,">");
         }
         if(pressed&&target>=0){
@@ -410,7 +428,10 @@ static void item_detail(App *a,Rect r,Id id){
             brush_w-=168;
             Rect toggle={r.x+brush_w+8,bottom-40,160,40};
             bool waste=g->s.p.discard_excess[id];
-            if(button(a,toggle,waste?"Discard excess":"Keep excess",waste?RED:CYAN,waste))g->s.p.discard_excess[id]=!waste;
+            if(button(a,toggle,waste?"Stop discarding":"Discard excess",waste?RED:CYAN,waste)){
+                g->s.p.discard_excess[id]=!waste;
+                notice(g,waste?CYAN:GOLD,waste?"%s beyond capacity stays in the world":"Extra %s discarded only while storage is full",name_of(id));
+            }
             if(over(a,toggle))tip(a,"When storage is full",waste?"Drilling destroys excess %s. Click to leave it in the ground.":"More %s stays in the world. Click to discard excess when drilling.",name_of(id));
         }
         if(circuit_modes(id)){
@@ -875,6 +896,54 @@ static int station_job(Game *g,Building *b){
     return -1;
 }
 
+static void array_status(App *a,Rect r,Building *b,SolarScan sky){
+    Canvas *c=&a->screen;Game *g=a->g;
+    int gap=5,w=(r.w-3*gap)/4;
+    int y=r.y,bottom=y+r.h;
+    char s[144];
+    text(c,r.x,y,BOLD,15,MUTED,"SOLAR STRIPS");
+    snprintf(s,sizeof s,"%d / 4 clear",sky.clear);
+    right_text(c,r.x+r.w,y,MONO,15,sky.clear==4?GREEN:GOLD,s);
+    int h=bound(r.h-165,64,104);
+    for(int i=0;i<4;i++){
+        int x=r.x+i*(w+gap);
+        Rect ray={x,y+26,w,h};
+        Id id=sky.shade[i];
+        Color col=id?GOLD:CYAN;
+        panel_box(c,ray,id?0x302b29:UI_SHEET,id?0x79553d:0x295760);
+        int mid=x+w/2,cy=ray.y+(h-23)/2;
+        if(id)icon(c,id,mid-14,cy-14,28);
+        else{
+            for(int j=-1;j<=1;j++){
+                line(c,mid+9*j-4,cy-11,mid+9*j+2,cy+10,col);
+                box(c,mid+9*j+1,cy+8,3,3,WHITE);
+            }
+        }
+        center(c,(Rect){x,ray.y+h-25,w,19},BOLD,15,col,id?"Blocked":"Clear");
+        if(over(a,ray)){
+            if(id)tip(a,name_of(id),"Shade at X %lld, Y %lld. Clear the cells above this strip.",(long long)b->x+2+4*i,(long long)b->y-sky.height[i]);
+            else tip(a,"Clear path","This part of the panel can collect sunlight.");
+        }
+    }
+    int need=solar_glass(&g->w,b);
+    int held=inventory(g,M_GLASS);
+    bool enough=g->s.p.sandbox||held>=need;
+    const char *help=b->y>64?"Move this array to the surface. It is too deep to collect light.":
+        !need?"Glass fitted. Clear thick pools and solids to restore full output.":
+        "One layer of glass protects the panel under up to three cells of rain or acid.";
+    wrap(c,r.x,y+h+39,r.w,REG,17,MUTED,help);
+    int half=(r.w-8)/2;
+    Rect glass={r.x,bottom-38,half,38},install={glass.x+half+8,bottom-38,r.w-8-half,38};
+    snprintf(s,sizeof s,"%d glass stored",held);
+    if(button(a,glass,g->s.p.sandbox?"Glass":s,BLUE,false)){pick_item(a,M_GLASS);return;}
+    if(need)snprintf(s,sizeof s,"Fit cover   /   %d glass",need);
+    else snprintf(s,sizeof s,"Cover fitted");
+    if(action(a,install,s,GOLD,need&&enough&&b->y<=64)){
+        const char *why=cover_array(g,b,need);
+        report(a,why?why:"Glass fitted. Shallow rain can no longer stop this array.",why?GOLD:GREEN);
+    }
+    if(over(a,install))tip(a,"Glass cover","%s",need?"Adds glass pixels directly to the panel. A drill can recover them. Move close to install.":"The glass is part of the terrain. Drilling it leaves the array exposed.");
+}
 static void station_status(App *a,Rect r,Building *b){
     Game *g=a->g;
     Canvas *c=&a->screen;
@@ -895,6 +964,12 @@ static void station_status(App *a,Rect r,Building *b){
     art(a,k,r.x,r.y,67,b->dir,b->level,status==WORKING);
     fit(c,r.x+80,r.y,r.w-80,BOLD,26,WHITE,machines[k].name);
     snprintf(s,sizeof s,"%s    /    %dx    /    %llu made",status_name[status],1<<b->level,(unsigned long long)b->made);
+    SolarScan sky={0};
+    if(k==B_SOLAR){
+        sky=solar_scan(&g->w,b);
+        int output=status==PAUSED?0:solar_output(b,solar_light(g),b->counter-1);
+        snprintf(s,sizeof s,"%s   /   %dx   /   %d W",solar_condition(g,b),1<<b->level,output);
+    }
     fit(c,r.x+80,r.y+36,r.w-80,BOLD,17,tint,s);
     if(current>=0&&current<recipe_count){
         const char *mode=job>=0?"Queue":b->recipe<0?"Auto":"Fixed";
@@ -904,8 +979,13 @@ static void station_status(App *a,Rect r,Building *b){
         else snprintf(s,sizeof s,"%s   /   %s",mode,name_of(recipes[current].out.id));
     }else if(processor(k))snprintf(s,sizeof s,"Automatic   /   Waiting for ingredients");
     else snprintf(s,sizeof s,"%s",machines[k].help);
+    if(k==B_SOLAR&&b->y<=64){
+        for(int i=0;i<SOLAR_STRIPS;i++)if(sky.shade[i]){
+            snprintf(s,sizeof s,"%s blocks strip %d, %d cell%s above the panel.",name_of(sky.shade[i]),i+1,sky.height[i],sky.height[i]==1?"":"s");break;
+        }
+    }
     fit(c,r.x,r.y+77,r.w,REG,18,WHITE,s);
-    bar(c,(Rect){r.x,r.y+103,r.w,5},ticks?(float)done/ticks:0,CYAN);
+    bar(c,(Rect){r.x,r.y+103,r.w,5},k==B_SOLAR?sky.clear/4.f:ticks?(float)done/ticks:0,CYAN);
     if(k>=B_KILN_ROOM){
         int temp=0,ok=room_check(g,b,&temp);
         Id wall=k==B_KILN_ROOM?M_BRICK:k==B_BLAST_ROOM?M_FIREBRICK:M_CERAMIC;
@@ -927,7 +1007,10 @@ static void station_status(App *a,Rect r,Building *b){
         b->disabled=!b->disabled;g->power_dirty=true;
     }
     snprintf(s,sizeof s,"Rotate  /  %s",directions[b->dir]);
-    if(button(a,(Rect){r.x+w+6,y,w,35},s,WHITE,false)){
+    if(button(a,(Rect){r.x+w+6,y,w,35},k==B_SOLAR?"View roof":s,WHITE,false)){
+        if(k==B_SOLAR){
+            focus_camera(a,b->x+8,b->y-12);select_tool(a,DRILL,0);open_panel(a,CLOSED);return;
+        }
         b->dir=(b->dir+1)&3;g->power_dirty=true;
     }
     Rect upgrade={r.x+2*w+12,y,w,35};
@@ -940,7 +1023,9 @@ static void station_status(App *a,Rect r,Building *b){
             report(a,s,GOLD);
         }
     }
-    storage(a,(Rect){r.x,r.y+197,r.w,r.h-197},b);
+    Rect content={r.x,r.y+197,r.w,r.h-197};
+    if(k==B_SOLAR)array_status(a,content,b,sky);
+    else storage(a,content,b);
 }
 
 static void station_recipe(App *a,Rect r,Building *b){
@@ -973,10 +1058,7 @@ static void station_recipe(App *a,Rect r,Building *b){
         fit(c,row.x+56,y-23,row.w-145,BOLD,18,ri==b->recipe?GOLD:WHITE,head);
         snprintf(head,sizeof head,"%.1f s",recipe_ticks(g,b,ri)/30.);
         right_text(c,row.x+row.w-10,y-22,MONO,15,CYAN,head);
-        for(int j=0;j<4&&q->in[j].id;j++){
-            size_t off=strlen(inputs);
-            snprintf(inputs+off,sizeof inputs-off,"%s%d %s",j?"   +   ":"",q->in[j].n,name_of(q->in[j].id));
-        }
+        recipe_inputs(q,inputs,sizeof inputs);
         fit(c,row.x+56,y+3,row.w-66,REG,16,MUTED,inputs);
         if(over(a,row))tip(a,name_of(q->out.id),"%s. Click to set this recipe. Changing the recipe resets automatic progress.",inputs);
     }
@@ -1063,6 +1145,7 @@ static void overview(App *a,Rect r,Building *b){
         k==B_DRILL?"Each unit of steam mines eight cells. An upgraded bore with electric power can also run without steam.":
         k==B_SENSOR||k==B_SWITCH?signal:
         k==B_CRATE?"Each field crate adds 256 units of base capacity per item, in addition to its local slots.":
+        k==B_SOLAR?"Each clear strip supplies a quarter of the panel output. Connect a turbine and feed it steam for night power.":
         k==B_SUPPLY?"Set a filter to select the item. Put a belt or receiving machine in front of the terminal.":
         k==B_WARP?"The filter selects both the channel and the item sent. Clear it to send any cargo to an unfiltered gate.":
         k==B_DEPOT?"Each depot adds 1024 base storage per item. Empty incoming cargo into your pack automatically.":
@@ -1071,7 +1154,8 @@ static void overview(App *a,Rect r,Building *b){
     char s[144];
     snprintf(s,sizeof s,"Location    /    %lld, %lld",(long long)b->x,(long long)b->y);
     fit(c,r.x,y,r.w,REG,18,WHITE,s);y+=26;
-    snprintf(s,sizeof s,"Filter    /    %s",b->filter?name_of(b->filter):"None");
+    if(k==B_SOLAR)snprintf(s,sizeof s,"Light including orbital mirrors    /    %.0f%%",solar_light(g)*100);
+    else snprintf(s,sizeof s,"Filter    /    %s",b->filter?name_of(b->filter):"None");
     fit(c,r.x,y,r.w,REG,18,WHITE,s);y+=33;
     text(c,r.x,y,BOLD,16,GOLD,"POWER");y+=25;
     if(b->network>0&&b->network<=g->network_count){
@@ -1079,7 +1163,8 @@ static void overview(App *a,Rect r,Building *b){
         snprintf(s,sizeof s,"Network %d    /    %d W supply    /    %d W demand",b->network,net->generated,net->demand);
         fit(c,r.x,y,r.w,REG,18,WHITE,s);y+=27;
         snprintf(s,sizeof s,"%d W draw    /    %d%% supplied    /    Bank %d of %d",watts_used(b),b->fraction,net->battery,net->capacity);
-        fit(c,r.x,y,r.w,REG,17,CYAN,s);y+=26;
+        if(k==B_SOLAR)snprintf(s,sizeof s,"%d%% grid demand met    /    Bank %d of %d",net->percent,net->battery,net->capacity);
+        fit(c,r.x,y,r.w,REG,17,net->percent<100?GOLD:CYAN,s);y+=26;
         bar(c,(Rect){r.x,y,r.w,5},net->percent/100.f,net->percent==100?CYAN:GOLD);
     }else text(c,r.x,y,REG,18,MUTED,machines[k].watts?"Disconnected from grid":"No grid power needed");
     if(button(a,(Rect){r.x,r.y+r.h-38,r.w,38},"Building costs and recipes",BLUE,false))
@@ -1122,6 +1207,7 @@ void station_panel(App *a,Rect area){
         return;
     }
     station_status(a,left,b);
+    if(a->panel!=STATION)return;
     bool recipes_here=false,load_here=false;
     for(int i=0;i<recipe_count;i++)if(recipes[i].machine==k){recipes_here=true;break;}
     for(int i=1;i<ITEM_COUNT;i++)if(station_accepts(g,b,i)){load_here=true;break;}
@@ -1136,8 +1222,8 @@ void station_panel(App *a,Rect area){
     if(recipes_here)names[n++]="Recipe";
     int load_tab=n;
     if(load_here)names[n++]="Load";
-    int filter_tab=n;
-    names[n++]="Filter";
+    int filter_tab=k==B_SOLAR?-1:n;
+    if(filter_tab>=0)names[n++]="Filter";
     int overview_tab=n;
     names[n++]="Details";
     if(!a->industry->entered){

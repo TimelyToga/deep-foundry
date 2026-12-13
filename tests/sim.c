@@ -155,6 +155,19 @@ static bool communicating(World *w) {
     CHECK(!w->active_blocks);
     return true;
 }
+static bool wood_recovery(World *w) {
+    // Pressing four wood plus water gives five resin and two chips. Cutting a
+    // fifth wood adds three chips. Recombining them must never give ten wood.
+    for (int i = 0; i < 5; i++) {
+        int x = i * 3;
+        tank(w, x, 42, 1, 2);
+        put(w, x, 42, cell(M_SAWDUST));
+        put(w, x, 43, cell(M_RESIN));
+    }
+    step(w, 120);
+    CHECK(count(w, M_WOOD) == 5 && !count(w, M_SAWDUST) && !count(w, M_RESIN));
+    return true;
+}
 static bool layers(World *w) {
     tank(w, 0, 39, 1, 32);
     rect_cells(w, 0, 39, 1, 6, M_GRAVEL);
@@ -365,7 +378,7 @@ static bool replay(World *w) {
 int test_sim(void) {
     bool (*tests[])(World *) = {wires,         optics,    gravity,     piles,   water,
                                 communicating, layers,    filters,     fields,  heat,
-                                life,          actuators, transitions, distant, replay, deep_seam};
+                                life,          actuators, transitions, distant, replay, deep_seam, wood_recovery};
     int failures = 0;
     for (int i = 0; i < COUNT(tests); i++) {
         World world;

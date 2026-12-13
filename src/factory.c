@@ -3,6 +3,7 @@
 #include "drones.h"
 #include "crown.h"
 #include "port.h"
+#include "solar.h"
 
 const int dx[4] = {1, 0, -1, 0}, dy[4] = {0, 1, 0, -1};
 const char *status_name[] = {"Standby", "Running",   "Needs input", "Output full",   "No power",
@@ -375,19 +376,10 @@ static int burn_time(int k, Id id) {
 }
 static int sunlight(Game *g, Building *b, int i, float light) {
     if (light <= 0 || b->y > 64) return 0;
-    // Sample four strips; restagger the sky probes, which can page in terrain.
-    if (!b->counter || (g->w.tick + (unsigned)i) % 15 == 0) {
-        b->counter = 1;
-        for (int x = 2; x < TILE; x += 4) {
-            int d = 1;
-            for (; d <= 32; d++) {
-                Id id = matter(&g->w, b->x + x, b->y - d);
-                if (id && mat[id].state != GAS && !has(id, WINDOW)) break;
-            }
-            if (d > 32) b->counter++;
-        }
-    }
-    return (int)(light * machines[B_SOLAR].watts * speed(b) * bound(b->counter - 1, 0, 4) / 4);
+    // Stagger sky probes to avoid paging in every distant roof at once.
+    if (!b->counter || (g->w.tick + (unsigned)i) % 15 == 0)
+        b->counter = 1 + solar_scan(&g->w, b).clear;
+    return solar_output(b, light, b->counter - 1);
 }
 static int geothermal(Game *g, Building *b, int need) {
     int output = 0;
@@ -434,8 +426,7 @@ static void power(Game *g) {
     if (g->power_dirty) connect(g);
     memset(g->networks, 0, (g->network_count + 1) * sizeof(Network));
     memset(f->balance, 0, (g->network_count + 1) * sizeof(*f->balance));
-    float light = fmaxf(sky_daylight(g->w.tick),.0625f*g->s.p.orbital[0]);
-    if(installed(g,C_SUN))light *= 2;
+    float light = solar_light(g);
     for (int i = 0; i < g->s.used; i++) {
         Building *b = &g->s.buildings[i];
         if (!active(g, b)) {
@@ -560,8 +551,17 @@ static int receive(Game *g, Building *dst, Id id, int n) {
         if (q->id) return 0;
         return add(q, 1, id, min_i(n, packet(g, dst)));
     }
+    // Long-running generators only need two fuel units in reserve. Cap all
+    // accepted fuel types together so the first site cannot drain the fleet.
+    // Manual loading still accepts a bulk shipment before a long voyage.
+    if (dst->kind == B_FUSION || dst->kind == B_REACTOR) {
+        int waiting = 0;
+        for (int i = 0; i < STOCK; i++)
+            if (burn_time(dst->kind, dst->slots[i].id)) waiting += dst->slots[i].n;
+        n = min_i(n, max_i(0, 2 - waiting));
+    }
     // Reserve separate input bins for the other ingredients. This is a
-    // routing limit; quick-loading from the inspector still uses stock_add.
+    // routing limit. Quick-loading from the inspector still uses stock_add.
     if (processor(dst->kind) || dst->kind == B_DRILL)
         n = min_i(n, max_i(0, BATCH - count(dst->slots, processor(dst->kind) ? INPUTS : STOCK, id)));
     return stock_add(dst, id, n);
@@ -699,7 +699,8 @@ static void outlet(Game *g, Building *b) {
         for (int j = 0; j < TILE && s->id && n < packet(g, b); j++) {
             Point p = face(b, b->dir, (j + 8) % TILE, 0);
             if (matter(&g->w, p.x, p.y)) continue;
-            put(&g->w, p.x, p.y, cell(s->id));
+            Cell drop = cell(s->id);
+            put(&g->w, p.x, p.y, g->s.p.sandbox ? drop : deposited(drop));
             take(s, 1, s->id, 1);
             n++;
         }
@@ -708,8 +709,8 @@ static void outlet(Game *g, Building *b) {
     }
     b->status = NO_INPUT;
 }
-static bool capture(Game *g, Building *b, Point p, Id raw) {
-    Id id = mined(raw);
+static bool capture(Game *g, Building *b, Point p, Cell raw) {
+    Id id = mined(raw.id);
     int done = b->kind == B_DRILL ? add(b->slots, STOCK - 1, id, 1) : stock_add(b, id, 1);
     if (done != 1) return false;
     put(&g->w, p.x, p.y, cell(M_AIR));
@@ -730,11 +731,12 @@ static void gather(Game *g, Building *b) {
     for (int r = 0; r < depth && n < packet(g, b); r++)
         for (int j = 0; j < TILE && n < packet(g, b); j++) {
             Point p = face(b, d, (j + g->w.tick) % TILE, r);
-            Id id = matter(&g->w, p.x, p.y);
+            Cell cut = read_cell(&g->w, p.x, p.y);
+            Id id = cut.id;
             if (!id || (b->filter && b->filter != id)) continue;
             if (k == B_PUMP ? !fluid(id) : k == B_HOPPER ? !loose(id) : !(loose(id) && has(id, MAGNETIC)))
                 continue;
-            if (!capture(g, b, p, id)) {
+            if (!capture(g, b, p, cut)) {
                 b->status = FULL;
                 continue;
             }
@@ -774,14 +776,15 @@ static void drill(Game *g, Building *b) {
         for (int j = 0; j < width; j++) {
             int offset = (j & 1) ? -(j + 1) / 2 : j / 2;
             Point p = face(b, b->dir, TILE / 2 + offset, depth);
-            Id raw = chunk->c[index_in(p.x, p.y)].id;
+            Cell cut = chunk->c[index_in(p.x, p.y)];
+            Id raw = cut.id;
             if (!raw) continue;
             if (!diggable(raw, rank_of(g))) {
                 b->status = WRONG_MATERIAL;
                 continue;
             }
             if (b->filter && raw != b->filter && mined(raw) != b->filter) continue;
-            if (!capture(g, b, p, raw)) {
+            if (!capture(g, b, p, cut)) {
                 b->status = FULL;
                 return;
             }

@@ -143,7 +143,8 @@ static void automatic(App *a,Rect r,const SupplyBill *bill,int shortages){
     Rect link={x+w-319,y+4,142,40},switcher={x+w-169,y+4,169,40};
     bool bench=!on&&shortages&&g->placed[B_LAB];
     if(bench&&over(a,link))tip(a,"Craft set","Review a single order for missing parts. The bench uses your available materials and station time.");
-    if(button(a,link,bench?"Craft set":go==CONSTRUCT?"Assembler":go==PACK?"Cell pack":"View queue",bench?GOLD:BLUE,false)){
+    if(bench?action(a,link,"Craft set",GOLD,true):
+       button(a,link,go==CONSTRUCT?"Assembler":go==PACK?"Cell pack":"View queue",BLUE,false)){
         if(bench){open_bench(a);return;}
         if(go==CONSTRUCT)pick_building(a,B_ASSEMBLER);
         else if(go==PACK)pick_item(a,P_BATTERY);
@@ -151,7 +152,7 @@ static void automatic(App *a,Rect r,const SupplyBill *bill,int shortages){
         return;
     }
     if(!ready&&!p->sandbox){
-        if(button(a,switcher,"View research",GOLD,false))pick_tech(a,T_DRONES);
+        if(button(a,switcher,"Unlock auto orders",MUTED,false))pick_tech(a,T_DRONES);
     }else if(action(a,switcher,on?"Stop auto supply":"Start auto supply",on?CYAN:GOLD,ready)){
         p->auto_supply=!on;p->supply_cursor=0;
         g->supply_status=D_IDLE;g->supply_recipe=-1;
@@ -186,7 +187,7 @@ static void table(App *a,Rect r,const SupplyBill *bill){
     }
     for(int i=a->scroll;i<min_i(n,a->scroll+rows);i++){
         Id id=ids[i];
-        int pack=supply_stock(g,bill,id),shortage=shortfall(g,bill,id),need=bill->need[id],queued=supply_pending(g,bill,id);
+        int pack=inventory(g,id),shortage=shortfall(g,bill,id),need=supply_target(g,bill,id),queued=bill->pending[id];
         Rect row={r.x,r.y+(i-a->scroll)*height,r.w-11,height-4};
         bool selected=a->detail==id;
         panel_box(c,row,selected?0x203b49:over(a,row)?UI_HOVER:UI_DARK,selected?CYAN:UI_EDGE);
@@ -199,7 +200,9 @@ static void table(App *a,Rect r,const SupplyBill *bill){
             char num[24];count_text(num,sizeof num,values[j]);
             right_text(c,right-(3-j)*col,mid-10,MONO,16,colors[j],num);
         }
-        if(over(a,row))tip(a,name_of(id),"%d needed, %d available, %d due from the queue. Still short by %d.",
+        if(over(a,row)&&need!=bill->need[id])tip(a,name_of(id),"%d for plans plus %d for your reserve. %d in the queue. Still short by %d.",
+            bill->need[id],need-bill->need[id],queued,shortage);
+        else if(over(a,row))tip(a,name_of(id),"%d needed, %d available, %d due from the queue. Still short by %d.",
             need,pack,queued,shortage);
         if(click(a,row))a->detail=id;
     }
@@ -368,7 +371,7 @@ static void order_bar(App *a,Rect r,int kind,int id,int missing,bool ready){
         snprintf(headline,sizeof headline,"%s",missing&&g->placed[B_LAB]?"Make a set from available materials":"Select a part to find its recipe or source");
         snprintf(info,sizeof info,"%s",g->placed[B_LAB]?"Craft set shows the cost before you pay. Remote construction unlocks automatic orders.":
             "Build a research bench to prepare multiple parts in one job.");
-        label="View research";
+        label="Unlock auto orders";
     }else if(on){
         int ri=g->manifest_recipe;
         const char *state=supply_states[g->manifest_status];
@@ -394,19 +397,24 @@ static void order_bar(App *a,Rect r,int kind,int id,int missing,bool ready){
     bool fuel=on&&!replace&&missing&&g->manifest_status==D_FUEL;
     bool bench=!on&&!replace&&missing&&g->placed[B_LAB];
     if(bench&&over(a,queue))tip(a,"Craft set","Schedule one paid batch. The bench keeps your completed delivery items separate.");
-    if(button(a,queue,bench?"Craft set":assembler?"Assembler":fuel?"Cell pack":"View queue",bench?GOLD:BLUE,false)){
+    if(bench&&!unlocked?action(a,queue,"Craft set",GOLD,true):
+       button(a,queue,bench?"Craft set":assembler?"Assembler":fuel?"Cell pack":"View queue",bench?GOLD:BLUE,false)){
         if(bench){open_bench(a);return;}
         if(assembler)pick_building(a,B_ASSEMBLER);
         else if(fuel)pick_item(a,P_BATTERY);
         else{open_panel(a,FABRICATE);a->tab=4;}
         return;
     }
-    if(action(a,order,label,on&&!replace?CYAN:GOLD,replace||(!ready&&(on||missing||!unlocked)))){
+    if(!replace&&!ready&&!unlocked){
+        if(button(a,order,label,MUTED,false))pick_tech(a,T_DRONES);
+        if(over(a,order))tip(a,"Automatic orders","Remote construction unlocks automatic orders in a later age. You can make a set at a research bench now.");
+        return;
+    }
+    if(action(a,order,label,on&&!replace?CYAN:GOLD,replace||(!ready&&(on||missing)))){
         if(replace){
             select_manifest(g,kind,id);a->sub=0;
             notice(g,CYAN,"List selected. Any paid jobs will finish.");
-        }else if(!unlocked)pick_tech(a,T_DRONES);
-        else{
+        }else{
             p->manifest_auto=!on;p->manifest_mine=0;g->mining_hold=NULL;
             g->manifest_recipe=-1;g->manifest_status=D_IDLE;
             notice(g,CYAN,"%s",on?"Order stopped. Paid jobs will finish.":"Stations will prepare this list once. Confirm the final payment yourself.");

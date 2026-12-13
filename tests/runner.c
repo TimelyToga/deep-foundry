@@ -5,6 +5,9 @@ int test_journey(void);
 int test_opening(void);
 int report_balance(void);
 int test_factory(void);
+int test_refuel(void);
+int test_outpost(void);
+int test_settlement(void);
 int test_jobs(void);
 int test_sim(void);
 int test_labs(void);
@@ -38,7 +41,8 @@ int main(int argc,char **argv){
     struct {const char *name;int(*run)(void);} suites[]={
         {"Terrain",test_terrain},{"Belt",test_belt_world},{"Crown",test_crown},{"Starport",test_starport},{"Armada",test_armada},{"Routes",test_routes},{"Matter",test_sim},{"Experiments",test_labs},
         {"Circuits",test_circuit},{"Annex",test_annex},{"Workshop",test_workshop},{"Bridge",test_bridge},{"Supplies",test_procure},{"Sourcing",test_sourcing},{"Bench",test_bench_order},
-        {"Manufacturing",test_jobs},{"Logistics",test_factory},{"Dispatch",test_dispatch},
+        {"Manufacturing",test_jobs},{"Logistics",test_factory},{"Refuel",test_refuel},{"Outposts",test_outpost},
+        {"Settlement",test_settlement},{"Dispatch",test_dispatch},
         {"Expedition",test_expedition},{"Cache",test_cache},{"Reserves",test_reserves},
         {"Signals",test_relays},{"Worksites",test_worksites},{"Fieldwork",test_fieldwork},{"Drones",test_drones},{"Industrial",test_industrial},
         {"Opening",test_opening},{"Campaign",test_campaign}

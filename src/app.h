@@ -4,6 +4,7 @@
 #include "sound.h"
 #include "labs.h"
 #include "mining_plan.h"
+#include "outpost.h"
 #include "circuit.h"
 #include <SDL.h>
 
@@ -75,6 +76,10 @@ typedef struct App {
     int tab,scroll,detail,sub,selected,focus,filter,modal,age,recipe,qty;
     Job bench_review;
     MiningPlan group_review;
+    DropOrder drop;
+    DropPlan drop_review;
+    int drop_crew;
+    bool drop_sent;
     int bench_cost_scroll,bench_product_scroll;
     int trip_goal;
     Id trip_item;
@@ -153,6 +158,9 @@ void port_view(App *a,int type);
 void open_mining_plan(App *a);
 void mining_plan_panel(App *a,Rect r);
 void crown_view(App *a,int section);
+void open_outposts(App *a,int site,Pos sector,int crew);
+void outpost_panel(App *a,Rect area);
+void close_outposts(App *a);
 void draw_prospect(App *a,Rect r,int site);
 bool lab_catalog(App *a,const char *path);
 bool lab_card(App *a,int index,Rect r);
@@ -199,6 +207,7 @@ void save_and_exit(App *a);
 void reset_keys(App *a);
 const char *key_name(App *a,int keycode);
 const char *action_name(int action);
+const char *binding(App *a,const char *action);
 int settings_key_count(void);
 const char *tool_name(int t);
 void tool_icon(Canvas *c,int tool,int x,int y,int size,Color color);

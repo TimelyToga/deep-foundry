@@ -1,4 +1,5 @@
 #include "app.h"
+#include "solar.h"
 #include "drones.h"
 #include "procure.h"
 #include "sourcing.h"
@@ -105,7 +106,7 @@ static Point remaining_site(const World *w,Id id,Point origin) {
     return site;
 }
 
-static const char *binding(App *a,const char *action) {
+const char *binding(App *a,const char *action) {
     for (int i=0;i<settings_key_count();i++) if (!strcmp(action_name(i),action)) {
         const char *key=key_name(a,i);
         if (key && *key) return key;
@@ -113,6 +114,18 @@ static const char *binding(App *a,const char *action) {
     return action;
 }
 
+static void shaft_hint(App *a,Step *s) {
+    const Robot *bot=&a->g->s.bot;
+    long long dx=s->site.x-(Pos)floor(bot->x);
+    long long dy=s->site.y-(Pos)floor(bot->y);
+    if(llabs(dx)>18)
+        snprintf(s->hint,sizeof s->hint,"Move %lld %s (%s) to X %lld. Then drill down %lld.",
+                 llabs(dx),dx<0?"left":"right",binding(a,dx<0?"Move left":"Move right"),
+                 (long long)s->site.x,dy);
+    else
+        snprintf(s->hint,sizeof s->hint,"%lld below you. Hold %s and drill at your feet. Aim for X %lld, Y %lld.",
+                 dy,binding(a,"Descend"),(long long)s->site.x,(long long)s->site.y);
+}
 static void gather(App *a, Step *s, Point origin) {
     Game *g=a->g;
     Point site=remaining_site(&g->w,s->item,origin);
@@ -145,6 +158,8 @@ static void gather(App *a, Step *s, Point origin) {
         snprintf(s->hint,sizeof s->hint,"Drill at X %lld, Y %lld or send drones from the Guide. They need a depot and cell packs.",
                  (long long)site.x,(long long)site.y);
     else if (line) snprintf(s->hint, sizeof s->hint, "%s", line);
+    else if(site.y>g->s.bot.y+reach(g)/2&&a->radius>=3)
+        shaft_hint(a,s);
     else if (!g->s.target_item && unlocked(g,T_BORE) && s->amount>=24)
         snprintf(s->hint,sizeof s->hint,"Mine at X %lld, Y %lld. Press %s to plan supplies or use a bore.",
                  (long long)site.x,(long long)site.y,binding(a,"Dispatch"));
@@ -272,7 +287,7 @@ static void inspect(App *a,Step *s,int kind,Building *b) {
             s->focus=(int)(paused-g->s.buildings);
             snprintf(s->title,sizeof s->title,"Resume %s",machines[paused->kind].name);
             hint="Open the generator and select Resume to restore power.";
-        } else if (solar && sky_daylight(g->w.tick)<.02f) {
+        } else if (solar && !solar_output(solar,solar_light(g),SOLAR_STRIPS) && solar->y<=64) {
             int backup=unlocked(g,T_FUSION)?B_FUSION:unlocked(g,T_ORGANIC)?B_GENERATOR:B_TURBINE;
             const char *fuel=backup==B_FUSION?"heavy water":backup==B_GENERATOR?"crude oil":"steam";
             snprintf(s->title,sizeof s->title,"Restore night power");
@@ -282,8 +297,20 @@ static void inspect(App *a,Step *s,int kind,Building *b) {
             return;
         } else if (solar) {
             s->focus=(int)(solar-g->s.buildings);
+            snprintf(s->title,sizeof s->title,"Check %s",machines[B_SOLAR].name);
+            if(solar->y<=64){
+                SolarScan scan=solar_scan(&g->w,solar);
+                for(int i=0;i<SOLAR_STRIPS;i++)if(scan.shade[i]){
+                    Id id=scan.shade[i];
+                    snprintf(s->title,sizeof s->title,"%s blocks the array",name_of(id));
+                    snprintf(s->hint,sizeof s->hint,"%s",mat[id].state==LIQUID?
+                        "Drill the liquid above the panel. Fit a glass cover at the station to keep rain out.":
+                        "Open the station and select View roof. Clear the material above the panel.");
+                    return;
+                }
+            }
             hint=solar->y>64 ? "Build a surface array and connect it with grid poles." :
-                "Clear 32 cells above the array. Add fuel generation for the night shift.";
+                "Keep 32 cells clear above the array. Add a turbine to cover the night shift.";
             s->build=B_SOLAR;
         } else {
             hint="Place an array within 6 tiles or link to one with grid poles.";
@@ -338,7 +365,7 @@ static void construction_hint(App *a,Step *s,int k) {
     s->index=k;
     snprintf(s->title,sizeof s->title,"Build %s",machines[k].name);
     if (k==B_DRILL) {
-        snprintf(s->hint,sizeof s->hint,"Point down over ore. Press %s on the bore and load steam.",binding(a,"Scan"));
+        snprintf(s->hint,sizeof s->hint,"Point down over ore. Press %s, filter by ore, then load steam.",binding(a,"Scan"));
         return;
     }
     const char *hint="Place on a clear tile beside the Hub, outside the landing legs.";
@@ -346,7 +373,8 @@ static void construction_hint(App *a,Step *s,int k) {
         "Add power for heavier machines. Keep 32 cells clear above the array." :
         "Place at the surface with 32 clear cells above it. Works by day.";
     else if (k==B_CRUSHER) hint="Load 16 Malachite on Automatic for the First shift project.";
-    else if (k==B_ASSEMBLER) hint="Set this beside the boiler. Open Dispatch and maintain 32 steam to supply future orders.";
+    else if (k==B_BOILER) hint="Place on clear ground. Water and coal make steam for the assembler and bore.";
+    else if (k==B_ASSEMBLER) hint="Open Dispatch and set a target of 32 steam. Prepare steam to start shipping.";
     else if (k==B_BELT) hint="Place to the right of the bore. Point the arrow right.";
     else if (k==B_CRATE) hint="Place just right of the belt. Use Take all to collect the ore.";
     else if (machines[k].watts) hint="Place within 6 tiles of the array or a connected grid pole.";
@@ -394,6 +422,8 @@ static Step instruction(App *a) {
             snprintf(s.context,sizeof s.context,"Supply trip   /   %s",ages[rank_of(g)]);
             snprintf(s.title,sizeof s.title,"%s   /   %d of %d",name_of(s.item),inventory(g,s.item),a->trip_goal);
             if(!free_space(g,s.item))snprintf(s.hint,sizeof s.hint,"Pack full. Build a crate or stop this trip in the Guide.");
+            else if(s.site.y>g->s.bot.y+reach(g)/2&&a->radius>=3&&!unlocked(g,T_DRONES))
+                shaft_hint(a,&s);
             else snprintf(s.hint,sizeof s.hint,"Gather %d more near X %lld, Y %lld. Press %s to end the trip early.",s.amount,
                          (long long)s.site.x,(long long)s.site.y,binding(a,"Guide"));
             return s;
@@ -428,7 +458,7 @@ static Step instruction(App *a) {
     // Put Dispatch to work as soon as the steam assembler is available.
     // Never delay a ready Hub payment or interrupt a running study.
     if(p->tier==1&&!p->research&&unlocked(g,T_LOGISTICS)&&!g->placed[B_ASSEMBLER]&&
-       (tech||!afford(g,stage->cost,4,1)))station=B_ASSEMBLER;
+       (tech||!afford(g,stage->cost,4,1)))station=g->placed[B_BOILER]?B_ASSEMBLER:B_BOILER;
     if (p->tier==1 && !station && !tech && !afford(g,stage->cost,4,1)) {
         if (!unlocked(g,T_BORE)) tech=T_BORE;
         else if (!g->placed[B_DRILL]) station=B_DRILL;
@@ -447,7 +477,7 @@ static Step instruction(App *a) {
             goal = m->name;
             need = missing(g, m->cost, 3, 1);
             if (!need.id) {
-                if (station==B_DRILL && !inventory(g,M_STEAM)) need=(Stack){M_STEAM,8};
+                if ((station==B_DRILL||station==B_ASSEMBLER) && !inventory(g,M_STEAM)) need=(Stack){M_STEAM,8};
                 else { construction_hint(a,&s,station); break; }
             }
             station = 0;
@@ -694,7 +724,14 @@ static void delivery(App *a,Rect r,int age) {
         if (a->panel!=GUIDE) return;
     }
     const char *reward=age<TIERS-1?ages[age+1]:"Orbital program";
-    textf(c,x,bottom-bh-32,BOLD,18,CYAN,"%s  /  %s",past?"Unlocked":"Unlocks",reward);
+    int spend=0;
+    for(int i=0;i<4;i++)if(m->cost[i].id==P_BATTERY)spend+=m->cost[i].n;
+    int remaining=inventory(g,P_BATTERY)-spend;
+    bool reserve=ready&&spend&&remaining<g->s.p.reserve_packs;
+    if(reserve){
+        char s[104];snprintf(s,sizeof s,"After delivery   /   %d left   /   Reserve set to %d packs",remaining,g->s.p.reserve_packs);
+        fit(c,x,bottom-bh-32,w,BOLD,18,GOLD,s);
+    }else textf(c,x,bottom-bh-32,BOLD,18,CYAN,"%s  /  %s",past?"Unlocked":"Unlocks",reward);
     Rect submit={x,bottom-bh,w,bh};
     if(now&&!ready){
         Rect prepare={x,submit.y,w*44/100,bh};
@@ -704,7 +741,8 @@ static void delivery(App *a,Rect r,int age) {
     }
     const char *caption=g->s.p.sandbox?"Sandbox  /  all ages open":past?"Delivered":
                         now?"Deliver cargo to Hub":"Complete earlier deliveries";
-    if (over(a,submit) && now) tip(a,"Hub delivery","%s",ready ?
+    if (over(a,submit) && reserve) tip(a,"This uses your reserve","This manual payment unlocks %s. Automatic orders wait until you have more than %d cell packs.",reward,g->s.p.reserve_packs);
+    else if (over(a,submit) && now) tip(a,"Hub delivery","%s",ready ?
         "Spend the listed cargo to complete this age." :
         "Complete the research and gather all four cargo stacks. Click a row to inspect it.");
     if (action(a,submit,caption,GOLD,ready) && deliver(g)) a->age=rank_of(g);
@@ -935,7 +973,7 @@ static const char *benefit(int tech) {
     case T_HARVEST: return "Drill a wider tunnel, gain 24 cells of reach, expand storage and build moss lanterns.";
     case T_JETS: return "Fly faster and more than twice as long. Jets recharge on landing.";
     case T_LOGISTICS: return "Expand storage. Use steam and an assembler to maintain two stock targets in Dispatch.";
-    case T_CELLS: return "Store grid power in banks. Carry cell packs to refill low jets in flight.";
+    case T_CELLS: return "Store power in banks. Enable Use cell packs for flight in Settings to refill low jets.";
     case T_MOTORS: return "Move faster on foot. Draw more wire from each copper bar.";
     case T_NETWORK: return "Gain 45 cells of reach, more storage and six Dispatch targets. Cell packs replace steam.";
     case T_SUIT: return "Raise the heat limit from 175 to 700 C and resist toxic gases and cold.";

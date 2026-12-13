@@ -63,10 +63,10 @@ bool crown_valid(Game *g){
     }
     return true;
 }
-void crown_extract(Game *g,Pos x,Pos y,Id raw){
+void crown_extract(Game *g,Pos x,Pos y,Cell raw){
     if(y<BELT_TOP||y>=BELT_BOTTOM||g->w.terrain!=PLANET||g->s.p.sandbox)return;
     int i=belt_at(g->w.seed,x,y,NULL);
-    if(i<0||raw!=asteroids[i].ore)return;
+    if(i<0||raw.id!=asteroids[i].ore||raw.age==REDEPOSITED_ORE)return;
     uint64_t *n=&g->s.p.belt_ore[i];
     if(*n<UINT64_MAX)++*n;
 }

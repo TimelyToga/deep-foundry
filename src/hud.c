@@ -1,4 +1,5 @@
 #include "app.h"
+#include "solar.h"
 #include "crown.h"
 #include "port.h"
 #include <inttypes.h>
@@ -81,7 +82,7 @@ static void health(App *a){
     int site=belt_at(g->w.seed,(Pos)b->x,(Pos)b->y,NULL);
     const char *location=site>=0?asteroids[site].name:b->y< -3800?"High orbit":
         b->y>125?strata[layer((Pos)b->y)]:biomes[biome(g->w.seed,(Pos)b->x)];
-    snprintf(line1,sizeof(line1),"%s   /   %lld m",location,(long long)b->y);
+    snprintf(line1,sizeof(line1),"%s   /   X %lld   Y %lld",location,(long long)floor(b->x),(long long)floor(b->y));
     fit(c,x,y+43,209,BOLD,15,MUTED,line1);
     if(click(a,r))open_panel(a,SURVEY);
     if(over(a,r))tip(a,"M   Survey","Robot at %lld, %lld. Hold W or Space for thrust. Land to recharge.",(long long)b->x,(long long)b->y);
@@ -135,8 +136,27 @@ static void orbit_hint(App *a){
         }
     }
 }
+static void storage_alert(App *a,Id id){
+    Canvas *c=&a->screen;Game *g=a->g;
+    int w=bound(c->w/4,302,370);
+    Rect r={c->w-w-16,16,w,121};
+    pane(a,r);
+    int x=r.x+13,y=r.y+9;
+    icon(c,id,x,y+1,34);
+    char label[128];
+    snprintf(label,sizeof label,"%s storage full",name_of(id));
+    fit(c,x+45,y,w-68,BOLD,19,GOLD,label);
+    snprintf(label,sizeof label,"%d / %d held    /    Drill stopped",inventory(g,id),storage_capacity(g,id));
+    fit(c,x+45,y+23,w-68,REG,16,WHITE,label);
+    fit(c,x,y+47,w-26,REG,16,MUTED,"Choose Discard excess or build a crate.");
+    snprintf(label,sizeof label,"%s   Pack",binding(a,"Inventory"));
+    if(action(a,(Rect){x,y+72,(w-35)/2,31},label,GOLD,true)){pick_item(a,id);return;}
+    if(button(a,(Rect){x+(w-35)/2+8,y+72,(w-35)/2,31},"Build crate",CYAN,false))pick_building(a,B_CRATE);
+}
 static void guide(App *a){
     Canvas *c=&a->screen;Game *g=a->g;
+    Id blocked=a->tool==DRILL?blocked_drill(g):0;
+    if(blocked){storage_alert(a,blocked);return;}
     if(g->s.p.won&&!g->s.target_item){orbit_hint(a);return;}
     char line1[128],line2[248];Point target={LIMIT,LIMIT};
     guide_hint(a,line1,sizeof(line1),line2,sizeof(line2),&target);
@@ -269,7 +289,7 @@ static void runner(App *a){
         Cell v=read_cell(&g->w,a->wx,a->wy);Building *b=building_at(g,a->wx,a->wy);
         char s[128]={0};Color co=WHITE;
         if(b){
-            snprintf(s,sizeof(s),"%s   /   %s",machines[b->kind].name,b->ghost?"Plan":status_name[b->status]);
+            snprintf(s,sizeof(s),"%s   /   %s",machines[b->kind].name,b->ghost?"Plan":b->kind==B_SOLAR?solar_condition(g,b):status_name[b->status]);
             co=b->status==WORKING?CYAN:b->status>1?GOLD:WHITE;
         }else if(v.id){
             int held=inventory(g,mined(v.id));

@@ -397,8 +397,15 @@ static void controls_for_region(App *a,Rect r,int depot){
         Rect pause={x,bottom-89,span-6,36},scan={x+span,pause.y,span-6,36},recall={x+2*span,pause.y,span-6,36};
         if(button(a,pause,w->hold?"Resume":"Pause",BLUE,w->hold))w->hold=!w->hold;
         if(over(a,pause))tip(a,"Pause mining","Loaded drones still fly back and unload.");
-        if(action(a,scan,"Rescan",CYAN,exhausted))wing_rescan(g,i);
-        if(over(a,scan))tip(a,"Rescan exhausted region","Restart the search if new material has moved into the region.");
+        Pos next;
+        int site=g->wing_status[i]==W_RANGE?wing_destination(g,i,&next):-1;
+        if(site>=0){
+            if(action(a,scan,"Add outpost",GOLD,true)){open_outposts(a,site,next,i);return;}
+            if(over(a,scan))tip(a,"Extend this route","Build a depot at %s sector %lld. Crews in range resume as soon as the new grid comes online.",asteroids[site].name,(long long)next);
+        }else{
+            if(action(a,scan,"Rescan",CYAN,exhausted))wing_rescan(g,i);
+            if(over(a,scan))tip(a,"Rescan exhausted region","Restart the search if new material has moved into the region.");
+        }
         if(button(a,recall,"Recall",RED,false)){
             if(w->cargo)w->hold=1;
             const char *error=wing_recall(g,i);

@@ -74,6 +74,60 @@ static bool bore(Game *g,Point q){
     return true;
 }
 
+// Recycle one imported cell twice in empty sky above Ferrum. Both machines
+// must return the ore, but neither cut came from a local deposit.
+static bool imported_ore(Game *g){
+    game_init(g,2177,PLANET,false);
+    g->silent=true;g->focus_rx=g->focus_ry=48;
+    Progress *p=&g->s.p;
+    p->tier=TIERS-1;p->won=true;p->orbital[0]=1;
+    memset(p->tech,1,sizeof p->tech);
+    gain(g,P_BATTERY,2);gain(g,P_DRONE,1);
+    CHECK(arrive(g,C_FREIGHT,false));
+    Point q=belt_site(g->w.seed,C_FREIGHT,0);
+    q.y-=3*TILE;
+    Pos x=q.x+TILE,y=q.y-TILE/2;
+    CHECK(belt_at(g->w.seed,x,y,NULL)==C_FREIGHT&&!matter(&g->w,x,y));
+    Building *out=build(g,q,0,B_OUTLET);
+    CHECK(out&&station_accepts(g,out,M_FE_ORE)&&stock_add(out,M_FE_ORE,1)==1);
+    play(g,4);
+    CHECK(matter(&g->w,x,y)==M_FE_ORE&&reload(g));
+    Building *drill=build(g,q,2,B_DRILL);
+    CHECK(drill&&stock_add(drill,M_STEAM,1)==1);
+    drill->dir=2;drill->filter=M_FE_ORE;
+    play(g,8);
+    CHECK(!matter(&g->w,x,y)&&stock_count(drill,M_FE_ORE)==1);
+    CHECK(!p->belt_ore[C_FREIGHT]);
+    CHECK(remove_building(g,drill));
+
+    CHECK(spray(g,x,y,0,M_FE_ORE)&&!inventory(g,M_FE_ORE)&&reload(g));
+    Building *power=build(g,q,-1,B_FUSION);
+    CHECK(power&&stock_add(power,M_DEUTERIUM,1)==1&&build(g,q,2,B_DEPOT));
+    g->s.marks[0]=(Mark){x,y,true};p->mark_radius[0]=32;
+    CHECK(!wing_assign(g,0,M_FE_ORE,1,1));
+    play(g,96);
+    CHECK(!matter(&g->w,x,y)&&inventory(g,M_FE_ORE)==1);
+    CHECK(!p->belt_ore[C_FREIGHT]);
+
+    // Model a single untouched seam beside a loom. Recover the original
+    // and its copy in the same survey. Only the original earns credit.
+    CHECK(!wing_recall(g,0));
+    put(&g->w,x,y,cell(M_FE_ORE));
+    gain(g,M_COPY,1);gain(g,M_STARDUST,1);
+    CHECK(spray(g,x+1,y,0,M_COPY));
+    // Drop the grain just before the next pulse so it cannot slide off.
+    play(g,3);
+    while((g->w.tick+1)%3)play(g,1);
+    CHECK(spray(g,x+1,y-1,0,M_STARDUST));
+    play(g,1);
+    CHECK(matter(&g->w,x+2,y)==M_FE_ORE&&!matter(&g->w,x+1,y-1));
+    CHECK(!wing_assign(g,0,M_FE_ORE,1,3));
+    play(g,144);
+    CHECK(!matter(&g->w,x,y)&&!matter(&g->w,x+2,y)&&inventory(g,M_FE_ORE)==3);
+    CHECK(p->belt_ore[C_FREIGHT]==1);
+    return true;
+}
+
 static bool mine(Game *g,int i){
     Progress *p=&g->s.p;
     Point q=belt_site(g->w.seed,i,p->belt_sector);
@@ -317,7 +371,11 @@ static bool expedition(Game *g){
 int test_crown(void){
     Game *g=calloc(1,sizeof *g);
     if(!g)return 1;
-    bool ok=expedition(g);
+    bool ok=imported_ore(g);
+    if(ok){
+        game_free(g);
+        ok=expedition(g);
+    }
     game_free(g);free(g);
     return !ok;
 }

@@ -228,7 +228,13 @@ void crown_panel(App *a,Rect r){
     draw_prospect(a,frame,i);
     shade(c,x+5,frame.y+6,width(BOLD,19,asteroids[i].name)+22,30,UI_DARK,214);
     text(c,x+15,frame.y+10,BOLD,19,asteroids[i].tint,asteroids[i].name);
-    if(over(a,frame))tip(a,"Geological survey","This is the original terrain from this world's seed. Use View mine to see your buildings and excavations.");
+    Rect build={frame.x+frame.w-143,frame.y+8,135,34};
+    if(!p->sandbox&&installed(a->g,C_YARD)&&button(a,build,"Outposts",GOLD,true)){
+        open_outposts(a,i,p->belt_sector,-1);return;
+    }
+    if(over(a,build)&&!p->sandbox&&installed(a->g,C_YARD))
+        tip(a,"Orbital construction","Send a powered mine layout to one or more landing sites. Install parts through Supplies.");
+    else if(over(a,frame))tip(a,"Geological survey","This is the original terrain from this world's seed. Use View mine to see your buildings and excavations.");
     itinerary(a,(Rect){x,y+r.h-73,w,73});
     if(a->panel!=ORBIT)return;
     payload(a,(Rect){x+w+22,y,r.w-w-22,r.h});

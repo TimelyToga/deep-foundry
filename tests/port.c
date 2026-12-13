@@ -511,6 +511,49 @@ static bool voyage(Game *g,bool planned){
     return true;
 }
 
+// A short detour is worthwhile at 69% power, but not at 92%. Loaded
+// carriers keep the destination until delivery unless the grid dies.
+static bool balance_depots(Game *g,int panels){
+    CHECK(campaign(g));
+    Progress *p=&g->s.p;
+    Point a=belt_site(g->w.seed,C_YARD,0),b=belt_site(g->w.seed,C_SWARM,0);
+    Building *first=install(g,a,-2,B_DEPOT,3),*second=install(g,b,-2,B_DEPOT,3);
+    CHECK(first&&second);
+    Building *left[5],*right[5];
+    for(int i=0;i<5;i++){
+        left[i]=install(g,a,i+1,B_SOLAR,3);right[i]=install(g,b,i+1,B_SOLAR,3);
+        CHECK(left[i]&&right[i]);left[i]->disabled=i>=panels;
+    }
+    CHECK(belt_mark(g,C_YARD,true)==0);
+    gain(g,P_DRONE,CREW);gain(g,P_BATTERY,5);
+    p->elapsed=58;play(g,1);
+    Id ore=asteroids[C_YARD].ore;
+    CHECK(!wing_assign(g,0,ore,CREW,0)&&g->wing_dock[0]==0);
+    play(g,1);
+    CHECK(g->networks[first->network].demand==4132&&g->networks[second->network].demand==32);
+    CHECK(g->wing_dock[0]==(panels<4));
+    play(g,1);
+    CHECK(g->networks[second->network].demand==(panels<4?4132:32));
+    if(panels==4)return true;
+    Wing *w=&p->wings[0];
+    for(int i=0;!w->cargo&&i<360;i++)play(g,1);
+    CHECK(w->cargo&&g->wing_dock[0]==1&&wing_depot(g,0)==1);
+    int cargo=w->cargo;
+    CHECK(reload(g)&&g->wing_dock[0]==1&&w->cargo==cargo);
+    play(g,1);
+    CHECK(!wing_assign(g,0,ore,CREW,0)&&g->wing_dock[0]==1);
+    for(int i=0;i<5;i++){left[i]->disabled=false;right[i]->disabled=i>0;}
+    g->power_dirty=true;p->wing_power[0]=0;p->elapsed=119;
+    play(g,1);
+    CHECK(g->wing_dock[0]==1&&w->cargo==cargo&&g->wing_status[0]==W_GRID);
+    right[0]->disabled=true;g->power_dirty=true;
+    play(g,12);
+    CHECK(g->wing_dock[0]==0&&w->cargo==cargo&&g->wing_status[0]==W_POWER);
+    w->hold=1;play(g,48);
+    CHECK(!w->cargo&&p->delivered==(unsigned)cargo&&p->drone_ore==p->delivered&&wings_valid(g));
+    return true;
+}
+
 int test_starport(void){
     Game *g=calloc(1,sizeof *g);
     if(!g)return 1;
@@ -519,6 +562,10 @@ int test_starport(void){
     bool manual=long_run&&!strcmp(long_run,"1");
     bool ok=(planned||manual)?voyage(g,planned):trial(g,scale&&!strcmp(scale,"1"));
     game_free(g);
+    for(int panels=3;ok&&panels<=4;panels++){
+        ok=balance_depots(g,panels);
+        game_free(g);
+    }
     free(g);
     return !ok;
 }

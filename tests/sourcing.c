@@ -70,6 +70,11 @@ static bool reserves(Game *g){
     b.need[P_BATTERY]=2;
     sourcing(g,&b,&s);
     CHECK(s.count==1&&missing(&s,P_BATTERY)==2&&s.rows[0].kind==SRC_STATION);
+    p->reserve_packs=5;
+    b.pending[P_BATTERY]=1;
+    sourcing(g,&b,&s);
+    CHECK(missing(&s,P_BATTERY)==4);
+    b.pending[P_BATTERY]=0;
     b.manifest=true;
     sourcing(g,&b,&s);
     CHECK(!s.count);

@@ -572,9 +572,9 @@ const char *bench_preview(Game *g, const SupplyBill *bill, BenchOrder *out) {
   int stock[ITEM_COUNT];
   const Progress *progress = &g->s.p;
   for (int i = 0; i < ITEM_COUNT; ++i) {
-    int keep = bill->need[i];
+    int keep = supply_target(g, bill, i);
     if (i == P_BATTERY)
-      keep = bill->manifest ? max_i(keep, progress->reserve_packs) : keep + progress->reserve_packs;
+      keep = max_i(keep, progress->reserve_packs);
     stock[i] = max_i(0, inventory(g, i) - keep);
   }
   for (int i = 0; i < progress->order_count; ++i) {

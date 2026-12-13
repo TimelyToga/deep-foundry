@@ -250,13 +250,18 @@ const char *can_build(Game *g,int kind,Pos x,Pos y){
     if(!g->s.p.sandbox&&!afford(g,machines[kind].cost,3,1))return "Plan only - missing parts";
     return NULL;
 }
+Id blocked_drill(Game *g){
+    Id id=g->drill_full;
+    return id&&!g->s.p.discard_excess[id]&&!free_space(g,id)?id:0;
+}
 static bool mine_cell(Game *g,Id raw){
     if(g->s.p.sandbox)return true;
     if(!raw||raw==M_FRAME)return false;
     Id item=mined(raw);
     if(!free_space(g,item)){
         if(g->s.p.discard_excess[item])return true;
-        if(!g->full_warning){notice(g,0xffc575,"%s full. Build a crate or manage excess in Pack.",name_of(item));g->full_warning=180;}
+        if(!g->drill_full)g->drill_full=item;
+        g->drill_warning=240;
         return false;
     }
     gain(g,item,1);
@@ -516,6 +521,7 @@ bool upgrade_machine(Game *g,Building *b){
 static int drill_stroke(Game *g,Pos x,Pos y,int radius,bool boost,bool shaft){
     int n=0;World *w=&g->w;
     Progress *p=&g->s.p;
+    g->drill_full=0;
     // Soft material clears at full brush width. The powered tip cuts
     // harder ore at the centre first. Automated bores run continuously.
     int effort=32+12*unlocked(g,T_HARVEST)+16*unlocked(g,T_BORE);
@@ -569,6 +575,7 @@ bool spray(Game *g,Pos x,Pos y,int radius,Id id){
 bool spray_configured(Game *g,Pos x,Pos y,int radius,Id id,int mode,int turn){
     if(!id||id>=MAT_COUNT||id==M_FRAME)return false;
     Cell sample=circuit_cell(id,mode,turn);
+    if(!g->s.p.sandbox)sample=deposited(sample);
     bool painted=false;
     for(int j=-radius;j<=radius;j++)for(int i=-radius;i<=radius;i++){
         if(i*i+j*j>radius*radius)continue;
@@ -734,6 +741,7 @@ void tick_game(Game *g,int ax,int ay,bool thrust){
     World *w=&g->w;
     tick_clock(w);g->s.p.elapsed++;
     if(g->full_warning)g->full_warning--;
+    if(g->drill_warning&&!--g->drill_warning)g->drill_full=0;
     motion(g,ax,ay,thrust);
     weather(g);
     if(w->tick%30==0&&w->pollution>0)w->pollution--;

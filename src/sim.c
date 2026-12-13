@@ -170,6 +170,7 @@ static void field(Grid *g, int x, int y, Cell *p) {
             if (!w->creative) {
                 if (ref(g,x,y-1)->id != M_STARDUST || frozen(g,x,y-1)) break;
                 change(g,x,y-1,cell(M_AIR));
+                sample=deposited(sample);
             }
             if (sample.vx < 64 || !circuit_modes(sample.id)) sample.vx = 2;
             change(g, x + 1, y, sample);

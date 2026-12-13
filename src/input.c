@@ -138,7 +138,8 @@ void controls(App *a){
     if(key(a,SDL_SCANCODE_ESCAPE)){
         if(a->page!=RUNNING){leave_menu(a);return;}
         if(a->ui_off){a->ui_off=false;return;}
-        if((a->panel==SUPPLIES||(a->panel==ORBIT&&a->sub==2))&&a->modal)a->modal=0;
+        if(a->panel==ORBIT&&a->sub==3)close_outposts(a);
+        else if((a->panel==SUPPLIES||(a->panel==ORBIT&&a->sub==2))&&a->modal)a->modal=0;
         else if(a->panel!=CLOSED)open_panel(a,CLOSED);
         else if(a->dragging||a->tool==BUILD||a->tool==SELECT||a->tool==PASTE||a->tool==REMOVE)
             select_tool(a,g->s.p.sandbox?PAINT:DRILL,a->material);

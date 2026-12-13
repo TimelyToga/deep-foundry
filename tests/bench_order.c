@@ -61,6 +61,39 @@ static bool assembly(Game *g){
     return true;
 }
 
+static bool bank(Game *g,bool automatic){
+    start(g);
+    Progress *p=&g->s.p;
+    p->tier=2;
+    memset(p->tech,1,T_NETWORK+1);
+    REQUIRE(built(g,B_LAB,2)&&built(g,B_ASSEMBLER,3));
+    REQUIRE(place(g,B_BATTERY,4*TILE,0,0,true));
+    gain(g,P_BATTERY,2);p->reserve_packs=4;
+    gain(g,P_CABLE,6);gain(g,P_PLATE,8);gain(g,M_CELL,8);gain(g,M_STEAM,2);
+    SupplyBill bill;
+    // A manual Hub payment can use all held packs. A plan must leave four.
+    REQUIRE(manifest_bill(g,MAN_HUB,2,&bill)&&shortfall(g,&bill,P_BATTERY)==10);
+    supply_bill(g,&bill);
+    REQUIRE(bill.need[P_BATTERY]==3&&shortfall(g,&bill,P_BATTERY)==5);
+    BenchOrder work;
+    if(automatic){
+        p->tech[T_DRONES]=1;
+        p->auto_supply=1;p->shipments_left=1;
+        tick_supply(g);
+        REQUIRE(p->shipments==1&&!p->shipments_left);
+    }else{
+        REQUIRE(!bench_preview(g,&bill,&work)&&work.batches==2);
+        REQUIRE(!bench_queue(g,&bill,&work.job));
+    }
+    supply_bill(g,&bill);
+    REQUIRE(bill.pending[P_BATTERY]==8&&!shortfall(g,&bill,P_BATTERY));
+    REQUIRE(bench_preview(g,&bill,&work)&&!work.job.count);
+    for(int i=0;i<240&&g->plans;i++)tick_game(g,0,0,false);
+    REQUIRE(!g->plans&&!g->s.job_count&&g->placed[B_BATTERY]==1);
+    REQUIRE(inventory(g,P_BATTERY)==7&&automation_stock(g,P_BATTERY)==3);
+    return true;
+}
+
 static bool deliverable(Game *g){
     start(g);
     REQUIRE(built(g,B_LAB,2)&&built(g,B_PRESS,3));
@@ -81,7 +114,7 @@ static bool deliverable(Game *g){
 }
 int test_bench_order(void){
     Game *g=calloc(1,sizeof *g);
-    bool ok=g&&assembly(g)&&deliverable(g);
+    bool ok=g&&assembly(g)&&bank(g,false)&&bank(g,true)&&deliverable(g);
     if(g)game_free(g);
     free(g);
     return !ok;

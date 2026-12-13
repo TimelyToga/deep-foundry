@@ -16,11 +16,13 @@ static inline bool depot_powered(const Game *g,const Building *b){
         (b->fraction>0||(b->network<=g->network_count&&g->networks[b->network].energized));
 }
 int depot_for_site(Game *g,Point site);
-int wing_depot(Game *g,int i); // nearest powered depot, or nearest enabled if no power
+int wing_depot(Game *g,int i); // assigned belt depot, otherwise nearest powered or enabled
+void restore_wing_depots(Game *g,const int docks[MAX_MARKS]);
 const char *wing_assign(Game *g,int i,Id raw,int drones,int goal); // NULL success, drones = new total, requires an active, non-point mark. May change target when cargo is empty.
 const char *wing_order(Game *g,int i,Id raw,int drones,int goal,bool once);
 int guide_mine(Game *g,Point site,Id raw,bool create);
 int wing_belt(const Game *g,int i,Id raw,Pos *sector);
+int wing_destination(const Game *g,int i,Pos *sector); // next free mine, even if out of range
 const char *wing_recall(Game *g,int i); // returns drones and cargo to pack if space permits
 void wing_rescan(Game *g,int i);
 bool wings_valid(Game *g);

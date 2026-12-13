@@ -126,7 +126,9 @@ void mining_plan_panel(App *a,Rect area){
     char title[160];
     snprintf(title,sizeof title,"Mine fleet   /   %s",ships[a->tab].name);
     fit(c,x+129,y+2,w-410,BOLD,24,WHITE,title);
-    if(button(a,(Rect){x+w-264,y,125,36},"Survey",BLUE,false)){open_panel(a,SURVEY);return;}
+    if(button(a,(Rect){x+w-264,y,125,36},"Outposts",CYAN,false)){
+        open_outposts(a,ships[a->tab].site[0],g->s.p.belt_sector,-1);return;
+    }
     if(button(a,(Rect){x+w-130,y,130,36},"View crews",BLUE,false)){choose_wing(a,-1,0);return;}
     int yy=y+55,end=bottom-95;
     route_controls(a,(Rect){x,end-121,left,121});

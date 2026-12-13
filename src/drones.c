@@ -49,25 +49,58 @@ static bool viable(const Game *g,int i,int k){
     return b->kind==B_DEPOT&&!b->disabled&&!b->ghost&&
            hypot((double)(b->x+8-m.x),(double)(b->y+8-m.y))<=wing_reach(g);
 }
-static int nearest_dock(Game *g,Mark m){
+static int wing_speed(const Game *g){
+    const Progress *p=&g->s.p;
+    int speed=p->tech[T_FOLD]?4096:p->tech[T_GRAVITY]?1536:p->tech[T_TELEPORT]?640:280;
+    if(installed(g,C_CORRIDOR))speed*=4;
+    return speed;
+}
+// A zero load requests the nearest depot. Only forecast a crew's next
+// trip after the grid has billed this tick's work to its previous depot.
+static int choose_dock(Game *g,Mark m,int load,int billed){
     if(!m.active||!g->placed[B_DEPOT])return -1;
-    int dock=-1;double best=wing_reach(g)+.001;
+    int dock=-1,reach=wing_reach(g),speed=load?wing_speed(g):1;
+    double best=0;
     bool live=false;
     for(int j=0;j<g->s.used;j++){
         Building *b=&g->s.buildings[j];
         if(b->kind!=B_DEPOT||b->ghost||b->disabled)continue;
         double d=hypot((double)(b->x+8-m.x),(double)(b->y+8-m.y));
-        if(d>wing_reach(g))continue;
+        if(d>reach)continue;
         bool power=depot_powered(g,b);
-        if((power&&!live)||(power==live&&d<best)){best=d;dock=j;live=power;}
+        double cost=d;
+        if(load&&power){
+            const Network *net=&g->networks[b->network];
+            // Count the crew once, even between depots on the same grid.
+            double demand=(double)net->demand+(b->network==billed?0:load);
+            // Allow idle generators to ramp up. During a brownout prefer
+            // actual production, including the observed battery share.
+            double supply=net->percent==100?net->rated:net->generated;
+            supply=fmax(1,fmax(supply,net->demand*(net->percent/100.)));
+            // The exact cut location is unknown until the next sortie.
+            // Include one turn to mine and at least one turn to unload.
+            cost=(2+d/speed)*fmax(1,demand/supply);
+        }
+        if(dock<0||(power&&!live)||(power==live&&cost<best)){best=cost;dock=j;live=power;}
     }
     return dock;
 }
+void restore_wing_depots(Game *g,const int docks[MAX_MARKS]){
+    // rebuild_sites already assigned a fallback to every active crew.
+    for(int i=0;i<MAX_MARKS;i++)
+        if(g->s.p.wings[i].drones&&viable(g,i,docks[i]))g->wing_dock[i]=docks[i];
+}
 int depot_for_site(Game *g,Point site){
-    return nearest_dock(g,(Mark){site.x,site.y,true});
+    return choose_dock(g,(Mark){site.x,site.y,true},0,0);
 }
 int wing_depot(Game *g,int i){
-    return i<0||i>=MAX_MARKS?-1:nearest_dock(g,g->s.marks[i]);
+    if(i<0||i>=MAX_MARKS)return -1;
+    // The dispatcher and crew resizing use the assigned belt depot.
+    const Wing *w=&g->s.p.wings[i];
+    int k=g->wing_dock[i];Pos sector;
+    if(w->drones&&g->network_count&&viable(g,i,k)&&depot_powered(g,&g->s.buildings[k])&&
+       wing_belt(g,i,w->raw,&sector)>=0)return k;
+    return choose_dock(g,g->s.marks[i],0,0);
 }
 int wing_belt(const Game *g,int i,Id raw,Pos *sector){
     if(!port_open(g)||i<0||i>=MAX_MARKS||g->s.p.mark_radius[i]<512)return -1;
@@ -258,7 +291,8 @@ static int sortie(Game *g,int i,int max_load){
         for(int j=0;j<count&&w->cargo<max_load;j++){
             if(!w->charge&&!automation_stock(g,P_BATTERY))break;
             w->cursor=(w->cursor+1)%area;budget--;
-            Id id=row[j].id;
+            Cell cut=row[j];
+            Id id=cut.id;
             if(id!=w->raw && !(w->raw==M_COAL&&id==M_COAL_SEAM)){
                 w->scanned++;
                 continue;
@@ -270,53 +304,59 @@ static int sortie(Game *g,int i,int max_load){
             w->source=(Point){x+j,y};
             put(&g->w,x+j,y,cell(M_AIR));w->cargo++;p->drone_ore++;
             p->harvested[mined(id)]++;
-            if(y<=BELT_BOTTOM)crown_extract(g,x+j,y,id);
+            if(y<=BELT_BOTTOM)crown_extract(g,x+j,y,cut);
             if(w->cargo<=4)effect(g,x+j,y,0,-.6f,24,mat[id].color,1);
         }
     }
     if(!w->cargo)return w->scanned>=area?W_EMPTY:W_SEARCH;
     Building *dock=&g->s.buildings[g->wing_dock[i]];
     double distance=hypot(w->source.x-dock->x-8,w->source.y-dock->y-8);
-    int speed=p->tech[T_FOLD]?4096:p->tech[T_GRAVITY]?1536:p->tech[T_TELEPORT]?640:280;
-    if(installed(g,C_CORRIDOR))speed*=4;
+    int speed=wing_speed(g);
     w->flight=w->travel=1+(int)(distance/speed);
     return W_MINING;
 }
-// Move the pin only after a complete survey, with an empty hold and a
-// paid fold. Never take a body already claimed by another waypoint.
-static int move_route(Game *g,int i,int old){
-    Progress *p=&g->s.p;Wing *w=&p->wings[i];
-    Pos sector;
-    int step=p->wing_step[i],site=wing_belt(g,i,w->raw,&sector);
-    if(!step||site<0)return W_EMPTY;
-    if(!automation_stock(g,P_BATTERY))return W_FUEL;
-    Pos previous=sector;
+// A stranded crew and the outpost planner must pick the same next body.
+// Never claim a mine that another waypoint already occupies.
+int wing_destination(const Game *g,int i,Pos *sector){
+    if(i<0||i>=MAX_MARKS)return -1;
+    int step=g->s.p.wing_step[i];
+    int site=wing_belt(g,i,g->s.p.wings[i].raw,sector);
+    if(!step||site<0)return -1;
     for(int attempt=0;attempt<MAX_MARKS;attempt++){
-        sector+=step;
-        if(sector< -BELT_SECTORS||sector>BELT_SECTORS)return W_RANGE;
-        Point q=belt_site(g->w.seed,site,sector);
+        *sector+=step;
+        if(*sector< -BELT_SECTORS||*sector>BELT_SECTORS)return -1;
+        Point q=belt_site(g->w.seed,site,*sector);
         bool busy=false;
         for(int j=0;j<MAX_MARKS;j++){
             Mark m=g->s.marks[j];
             if(m.active&&m.x==q.x&&m.y==q.y){busy=true;break;}
         }
-        if(busy)continue;
-        Mark next={q.x,q.y,true};
-        int dock=nearest_dock(g,next);
-        if(dock<0||!depot_powered(g,&g->s.buildings[dock]))return W_RANGE;
-        // The idle wing did not draw power this tick. Request it first.
-        if(old==W_RANGE)return W_READY;
-        p->amount[P_BATTERY]--;
-        char expected[24];
-        snprintf(expected,sizeof expected,"%s %lld",asteroids[site].name,(long long)previous);
-        if(!strcmp(p->mark_name[i],expected))
-            snprintf(p->mark_name[i],sizeof p->mark_name[i],"%s %lld",asteroids[site].name,(long long)sector);
-        g->s.marks[i]=next;
-        wing_rescan(g,i);g->wing_dock[i]=dock;
-        notice(g,asteroids[site].tint,"Mine %02d   /   %s sector %lld   /   1 pack",i+1,asteroids[site].name,(long long)sector);
-        return W_READY;
+        if(!busy)return site;
     }
-    return W_RANGE;
+    return -1;
+}
+static int move_route(Game *g,int i,int old){
+    Progress *p=&g->s.p;Wing *w=&p->wings[i];
+    Pos previous,sector;
+    if(!p->wing_step[i]||wing_belt(g,i,w->raw,&previous)<0)return W_EMPTY;
+    if(!automation_stock(g,P_BATTERY))return W_FUEL;
+    int site=wing_destination(g,i,&sector);
+    if(site<0)return W_RANGE;
+    Point q=belt_site(g->w.seed,site,sector);
+    Mark next={q.x,q.y,true};
+    int dock=choose_dock(g,next,0,0);
+    if(dock<0||!depot_powered(g,&g->s.buildings[dock]))return W_RANGE;
+    // The idle wing did not draw power this tick. Request it first.
+    if(old==W_RANGE)return W_READY;
+    p->amount[P_BATTERY]--;
+    char expected[24];
+    snprintf(expected,sizeof expected,"%s %lld",asteroids[site].name,(long long)previous);
+    if(!strcmp(p->mark_name[i],expected))
+        snprintf(p->mark_name[i],sizeof p->mark_name[i],"%s %lld",asteroids[site].name,(long long)sector);
+    g->s.marks[i]=next;
+    wing_rescan(g,i);g->wing_dock[i]=dock;
+    notice(g,asteroids[site].tint,"Mine %02d   /   %s sector %lld   /   1 pack",i+1,asteroids[site].name,(long long)sector);
+    return W_READY;
 }
 static int cycle(Game *g,int i){
     Wing *w=&g->s.p.wings[i];
@@ -375,11 +415,21 @@ void tick_wings(Game *g){
     }
     int i=p->elapsed%MAX_MARKS;
     if(g->s.p.wings[i].drones){
+        int billed=(g->wing_demand&(1u<<i))?g->s.buildings[g->wing_dock[i]].network:0;
         g->wing_status[i]=cycle(g,i);
         // After grid allocation we know which depots have power. Reroute
         // for the next tick only, so this flight pays on the correct grid.
-        if(g->s.p.wings[i].drones&&(g->s.p.elapsed/MAX_MARKS)%5==0)
-            g->wing_dock[i]=wing_depot(g,i);
+        Wing *w=&p->wings[i];
+        bool check=(p->elapsed/MAX_MARKS)%5==0;
+        Pos sector;
+        if(w->drones&&wing_belt(g,i,w->raw,&sector)>=0){
+            // A loaded crew keeps its original destination through brownouts.
+            if(w->cargo){
+                if(g->wing_status[i]==W_POWER)g->wing_dock[i]=wing_depot(g,i);
+            }else if(g->wing_status[i]==W_READY||check){
+                g->wing_dock[i]=choose_dock(g,g->s.marks[i],wing_watts(w->drones),billed);
+            }
+        }else if(w->drones&&check)g->wing_dock[i]=wing_depot(g,i);
     }
     g->wing_demand=0;
 }

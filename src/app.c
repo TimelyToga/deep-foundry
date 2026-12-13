@@ -92,6 +92,7 @@ void open_panel(App *a,Panel panel){
     a->search[0]=0;a->scroll=a->tab=a->sub=a->modal=a->focus=a->filter=a->selected=0;
     a->detail=panel==RESEARCH?-1:0;
     a->age=rank_of(a->g);a->recipe=-1;a->qty=1;
+    if(panel==PACK&&a->previous==CLOSED&&a->tool==DRILL)a->detail=blocked_drill(a->g);
     if(panel==CIRCUITS)a->detail=circuit_modes(a->material)?a->material:M_DIODE;
     if(panel==DISPATCHER){
         a->tab=!a->g->s.p.sandbox&&!order_limit(a->g)?1:0;

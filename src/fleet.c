@@ -1,4 +1,5 @@
 #include "app.h"
+#include "solar.h"
 #include "drones.h"
 #include <inttypes.h>
 
@@ -177,6 +178,7 @@ static const char *condition(App *a,Building *b){
     if(b->ghost)return "Awaiting parts";
     if(b->disabled)return "Paused";
     if(b->status==PAUSED)return "Switch off";
+    if(b->kind==B_SOLAR)return solar_condition(a->g,b);
     if(b->kind==B_DRILL){
         if(b->status==WRONG_MATERIAL)return "Hard layer / frame";
         if(b->status==NO_INPUT){

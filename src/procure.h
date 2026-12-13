@@ -19,12 +19,16 @@ Id job_overflow(Game *g,const Job *preview);
 static inline int supply_stock(Game *g,const SupplyBill *bill,Id id){
     return bill->manifest?inventory(g,id):automation_stock(g,id);
 }
-static inline int supply_pending(Game *g,const SupplyBill *bill,Id id){
-    int reserve=id==P_BATTERY&&!bill->manifest?g->s.p.reserve_packs:0;
-    return max_i(0,bill->pending[id]-max_i(0,reserve-inventory(g,id)));
+// Construction must refill any missing reserve before it can spend a pack.
+// A manual delivery can use held packs. Unrelated plans never order a refill.
+static inline int supply_target(Game *g,const SupplyBill *bill,Id id){
+    int need=bill->need[id];
+    if(need&&id==P_BATTERY&&!bill->manifest)need+=g->s.p.reserve_packs;
+    return need;
 }
 static inline int shortfall(Game *g,const SupplyBill *bill,Id id){
-    return max_i(0,bill->need[id]-supply_stock(g,bill,id)-supply_pending(g,bill,id));
+    int missing=max_i(0,supply_target(g,bill,id)-inventory(g,id));
+    return max_i(0,missing-bill->pending[id]);
 }
 static inline bool supply_unlocked(Game *g){
     return !g->s.p.sandbox&&unlocked(g,T_DRONES)&&unlocked(g,T_NETWORK);

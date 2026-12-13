@@ -236,17 +236,16 @@ static void estimate(Game *g,const SupplyBill *bill,Sourcing *out,bool forecast)
         // Held job inputs have already left inventory. Pending is the net
         // unreserved output of every unfinished step, including byproducts.
         int64_t stock=(int64_t)inventory(g,id)+bill->pending[id];
-        int reserve=id==P_BATTERY&&!bill->manifest?p->reserve_packs:0;
         // A trip forecast leaves Dispatch targets and personal packs intact,
         // even for the loose items named in a future payment.
-        if(forecast)reserve=keep[id];
-        int64_t usable=stock-reserve;
+        int target=supply_target(g,bill,id);
+        int64_t usable=stock-(forecast?keep[id]:0);
         if(usable<0)usable=0;
-        if(bill->need[id]>usable){
-            missing[id]=bill->need[id]-(int)usable;
+        if(target>usable){
+            missing[id]=target-(int)usable;
             short_any=true;
         }
-        int64_t available=usable-bill->need[id];
+        int64_t available=usable-target;
         if(available>stock-keep[id])available=stock-keep[id];
         if(available>0)e.stock[id]=limit(&e,available);
     }

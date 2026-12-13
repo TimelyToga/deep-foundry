@@ -82,6 +82,10 @@ Generators, buffer banks and poles connect to electrical equipment within six ti
 | Isotope pile | 950 W | Radon or tantalum dust |
 | Stellar ring | 2,200 W | Heavy water |
 
+Press **F** over an array to inspect the strips. Each clear strip produces a quarter of its output. **View roof** selects the drill. From nearby, **Fit cover** spends one glass for each uncovered cell across the panel, up to 16. It places real glass, lifts any shallow rain onto the cover and leaves the liquid in the world. Water, tailwater, brine and acid up to three cells deep can sit on the sealed panel. Clear deep pools, sand and opaque roofs. Broken glass can be replaced one cell at a time.
+
+Isotope piles and stellar rings accept two spare units of fuel through automatic feeding. This keeps one reactor from taking the entire supply. You can still load a larger buffer by hand. A terminal needs its own working power source to start a cold generator.
+
 A simple steam plant needs **water → boiler → pipe → turbine**. Load coal or charcoal into the boiler from another side. Four water and one coal produce eight steam plus one ash in a second. Send the ash to a separate crate. A turbine draws fuel only to supply demand or charge a bank. The vent turbine uses one water per ten seconds at its base rating and cools the surrounding material.
 
 ## Fire a room
@@ -114,7 +118,7 @@ After **Servo control**, hold Shift while placing a blueprint to ask the constru
 
 The crew checks the entire tile before it spends a cell pack. It needs the machine's parts, room for the material it will collect and enough power to clear the site. One pack buys two clearances initially, four with Remote construction, twelve with Quantum memory, twenty-four with Shaped gravity and forty-eight with The short road. Storage modules add one site each. Unused clearances carry over.
 
-If a mine fills the pack, open **E** and select the common rock. **Discard excess** lets the hand drill and construction crew destroy only the surplus of that material. The default is **Keep excess**. A depot or a bore with a full output waits.
+If a mine fills the pack, open **E** and select the common rock. **Discard excess** lets the hand drill and construction crew destroy only the surplus of that material. The drill leaves surplus in the ground by default. Select **Stop discarding** to restore this protection. A depot or a bore with a full output waits.
 
 Planned sites keep their requested upgrade level. The crew pays for the machine first and spends spare plates on upgrades once you reach the right age. Undo returns the machinery and paid upgrade plates if there is room. Fuel already used and the original terrain do not return.
 
@@ -123,7 +127,7 @@ Planned sites keep their requested upgrade level. The crew pays for the machine 
 1. On **M**, click a deposit and choose an empty waypoint. Click the name and type a label. Increase the width to turn that waypoint into a square region.
 2. Open **N → Regions** to inspect just those sites. The drill view can filter an entire selection, show a maximum shaft outline, pause machines and buy upgrades. A drill is classified as exhausted only after a complete observed pass without a cut.
 3. After **Remote construction**, build a construction depot on a powered grid. Fabricate survey drones and cell packs. In the selected region click **Drones**, or open **J → Drones**.
-4. Select a material and assign a crew. Set a reserve to stop at a specific number of units in your pack. Choose **Fill** to use all available capacity. Drones fly the ore to the nearest enabled depot in range. If its grid fails, cargo waits in flight.
+4. Select a material and assign a crew. Set a reserve to stop at a specific number of units in your pack. Choose **Fill** to use all available capacity. Drones use a powered depot in range. Belt crews can use a slightly longer route when another grid has more available power. If every depot loses power, cargo waits in flight.
 5. Use **Pause** to let loaded drones finish. Use **Recall** to recover the fleet. To revisit an exhausted site after moving liquid or placing fresh material, use **Rescan**.
 
 | Technology | Drones per region | Max region width | Depot reach | Cuts per cell pack |

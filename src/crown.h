@@ -18,7 +18,7 @@ int satellites(const Game *g);
 int crown_count(const Game *g);
 bool belt_unlocked(const Game *g);
 bool crown_valid(Game *g);
-void crown_extract(Game *g,Pos x,Pos y,Id raw);
+void crown_extract(Game *g,Pos x,Pos y,Cell raw);
 void crown_power(Game *g);
 void crown_tick(Game *g);
 int crown_depot(const Game *g,int site,Pos sector);
