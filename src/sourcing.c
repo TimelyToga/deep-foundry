@@ -278,6 +278,11 @@ bool order_bill(Game *g,int recipe,int target,SupplyBill *out){
     out->ids[out->count++]=id;
     out->need[id]=out->priority[id]=target;
     supply_snapshot(g,out);
+    if(id==P_DRONE)for(int i=0;i<g->s.p.order_count;i++){
+        if(g->s.p.orders[i].recipe!=recipe||!g->s.p.mine_rules[i].crew)continue;
+        out->pending[id]+=min_i(INT_MAX-out->pending[id],returning_drones(g));
+        break;
+    }
     return true;
 }
 

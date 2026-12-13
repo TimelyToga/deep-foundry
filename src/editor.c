@@ -1,4 +1,5 @@
 #include "app.h"
+#include "contracts.h"
 #include "fieldwork.h"
 #include "procure.h"
 #include <errno.h>
@@ -13,7 +14,7 @@ enum {
     SPAN = 32752,
     CUSTOM = 48,
     WIRE_LINE = 0, MINE, LOADER, GLASSWORKS, STEAM_PLANT, SOLAR_FARM,
-    CRUSHING, STEAM_BORE, BULK_WASH, OUTPOST, EXAMPLES,
+    CRUSHING, STEAM_BORE, BULK_WASH, OUTPOST, FACTORIES, EXAMPLES = FACTORIES + FACTORY_COUNT,
     NAME = 44
 };
 // Only history records and the active Shift-click may request excavation.
@@ -230,7 +231,7 @@ static bool near_tile(App *a, Pos x, Pos y) {
     return llabs(x) <= LIMIT - 8192 && llabs(y) <= LIMIT - 8192 && check_range(a, x + TILE / 2, y + TILE / 2);
 }
 typedef struct {
-    int plates, pending, queued, steam, watts;
+    int plates, queued, steam, watts;
 } Budget;
 static Budget budget_for(App *a, Layout *l, Point p, int dir, bool dig);
 static bool dig_stamp(App *a) {
@@ -257,12 +258,9 @@ static int fit_levels(Game *g, Budget *budget, Site q, bool ready, Building *b) 
         budget->plates -= price;
         level++;
     }
-    if (level < q.level) {
-        if (!ready && (!b || excavating(b) || want_level(g, b, q.level)))
-            budget->queued++;
-        else
-            budget->pending++;
-    }
+    // A paid base can still lack plates for its final levels. Keep that
+    // target just as we do for sites waiting on construction materials.
+    if (level < q.level && (!b || want_level(g, b, q.level))) budget->queued++;
     if (ready && !(q.flags & SITE_OFF)) {
         if (q.kind == B_DRILL && (!level || !unlocked(g, T_ELECTRIC)))
             budget->steam++;
@@ -281,8 +279,7 @@ static void report_budget(Game *g, Budget budget) {
     char power[80];
     power_text(power, sizeof power, budget);
     if (*power) notice(g, CYAN, "%s", power);
-    if (budget.queued || budget.pending)
-        notice(g, GOLD, "Upgrades   /   %d queued   /   %d manual", budget.queued, budget.pending);
+    if (budget.queued) notice(g, GOLD, "Upgrades queued for %d machines", budget.queued);
 }
 static void configure(Game *g, Building *b, Site site) {
     b->disabled = site.flags & SITE_OFF;
@@ -563,9 +560,45 @@ static const struct {
     {"Deep outpost",
      "Place four bores over a seam. Load radon or tantalum dust in the top crate. The depot sends "
      "everything mined to your pack.",
-     B_REACTOR}};
+     B_REACTOR},
+    [FACTORIES + PACK_REFINERY] = {"Cell refinery",
+     "Load eight units of heavy water into the 2,200 W stellar ring. "
+     "Dispatch supplies the other stations. Refill the ring as needed.",
+     B_FUSION},
+    [FACTORIES + DRONE_FOUNDRY] = {"Drone foundry",
+     "Set the arrays at Y 64 or less. Leave 32 cells clear above them. "
+     "With 16 heliostats, the arrays supply 10,560 W day and night.",
+     B_CHIP}};
+
+static bool factory_site(Layout *l, int x, int y, int kind) {
+    l->w = max_i(l->w, (x + 1) * TILE);
+    l->h = max_i(l->h, (y + 1) * TILE);
+    return append_site(l, (Site){x * TILE, y * TILE, -1, 0, kind, 0, kind == B_FUSION ? 0 : 3});
+}
 static bool example(Layout *l, int id) {
     snprintf(l->name, NAME, "%s", examples[id].name);
+    // Keep the build order of the two campaign trials. Neither supplies nor
+    // orbital equipment belong in the blueprint.
+    if (id == FACTORIES + PACK_REFINERY) {
+        const int row[] = {B_DEPOT, B_FUSION, B_ASSEMBLER, B_KILN, B_SMELTER, B_WIREMILL, B_PRESS, B_BOILER};
+        for (int i = 0; i < COUNT(row); i++)
+            if (!factory_site(l, i, 0, row[i])) return false;
+        return true;
+    }
+    if (id == FACTORIES + DRONE_FOUNDRY) {
+        const int pair[][2] = {{B_ASSEMBLER, B_KILN}, {B_SMELTER, B_PRESS}, {B_CHIP, B_WIREMILL},
+                               {B_BOILER, B_CRUSHER}, {B_WASHER, B_CENTRIFUGE}};
+        const int end[] = {B_ELECTROLYZER, B_CHEM, B_REFINERY, B_ARC, B_DEPOT};
+        for (int x = 0; x < 22; x++)
+            if (!factory_site(l, x, 0, B_SOLAR)) return false;
+        for (int x = 0; x < 8; x += 2)
+            for (int y = 0; y < COUNT(pair); y++)
+                for (int i = 0; i < 2; i++)
+                    if (!factory_site(l, x + i, y + 1, pair[y][i])) return false;
+        for (int y = 0; y < COUNT(end); y++)
+            if (!factory_site(l, 8, y + 1, end[y])) return false;
+        return true;
+    }
     if (id == WIRE_LINE || id == MINE) {
         // Reuse the tested layouts from the two industrial labs, discarding
         // the demonstration world's ore deposits and preloaded supplies.
@@ -869,7 +902,7 @@ static void stamp(App *a) {
     if (digging)
         snprintf(report + strlen(report), sizeof report - strlen(report), "  /  %d to clear", digging);
     if (cells) snprintf(report + strlen(report), sizeof report - strlen(report), "  /  %d cells edited", cells);
-    notice(g, budget.pending || plans || built < l->n ? GOLD : CYAN, "%s", report);
+    notice(g, budget.queued || plans || built < l->n ? GOLD : CYAN, "%s", report);
     report_budget(g, budget);
     if (built + plans + cells) chime(g, SND_BUILD);
 }
@@ -1316,13 +1349,12 @@ static void preview_stamp(App *a) {
     if (l->loads)
         snprintf(buf + strlen(buf), sizeof buf - strlen(buf), "  /  %s",
                  g->s.p.sandbox ? "With contents" : "Starts empty");
-    if (budget.pending || budget.queued)
-        snprintf(buf + strlen(buf), sizeof buf - strlen(buf), "  /  Upgrades  %d queued, %d manual",
-                 budget.queued, budget.pending);
+    if (budget.queued)
+        snprintf(buf + strlen(buf), sizeof buf - strlen(buf), "  /  Upgrades queued for %d", budget.queued);
     char power[80];
     power_text(power, sizeof power, budget);
     if (*power) snprintf(buf + strlen(buf), sizeof buf - strlen(buf), "  /  %s", power);
-    Color ink = blocked ? RED : plans || budget.pending ? GOLD : CYAN;
+    Color ink = blocked ? RED : plans || budget.queued ? GOLD : CYAN;
     if (g->s.p.sandbox || (!dig && !blocked)) {
         badge(a, max_i(4, u), v < 34 ? v + h + 5 : v - 32, buf, ink);
         return;
@@ -1523,6 +1555,11 @@ static void choose_plan(App *a, int id) {
     a->modal = 0;
     a->search[0] = 0;
 }
+void factory_blueprint(App *a, int plan) {
+    if (plan < 0 || plan >= FACTORY_COUNT || !editor(a)) return;
+    open_panel(a, SCHEMATICS);
+    choose_plan(a, FACTORIES + 1 + plan);
+}
 static bool copy_to_clipboard(App *a, Layout *l) {
     Editor *e = a->editor;
     if (l == &e->clip) return true;
@@ -1561,13 +1598,17 @@ static void library_list(App *a, Rect r) {
     for (int i = 0; i < COUNT(order); i++)
         ids[n++] = order[i] + 1;
     if (e->choice == 0 && ids[0] != 0) choose_plan(a, ids[0]);
-    int visible = max_i(1, r.h / 55);
+    // Keep the two order presets in view even with all 48 save slots full.
+    r.h -= FACTORY_COUNT * 55;
+    int visible = bound(r.h / 55, 1, n);
     scroll_bar(a, r, n, visible, &e->offset);
-    for (int j = 0; j < visible && j + e->offset < n; j++) {
-        int id = ids[j + e->offset], slot = slot_of(id);
+    for (int j = 0; j < visible + FACTORY_COUNT; j++) {
+        bool pinned = j >= visible;
+        int id = pinned ? FACTORIES + 1 + j - visible : ids[j + e->offset], slot = slot_of(id);
         bool builtin = id > 0 && slot < 0;
-        Rect row = {r.x, r.y + j * 55, r.w - 10, 51};
-        Color ink = id == 0 ? CYAN : builtin ? BLUE : GOLD;
+        int top = pinned ? r.h + (j - visible) * 55 : j * 55;
+        Rect row = {r.x, r.y + top, r.w - 10, 51};
+        Color ink = id == 0 ? CYAN : pinned ? GREEN : builtin ? BLUE : GOLD;
         bool active = id == e->choice, on = over(a, row);
         panel_box(c, row, active ? mix(UI_DARK, ink, 44) : on ? UI_HOVER : UI_SHEET, active ? ink : UI_EDGE);
         int x = row.x + 10, y = row.y;
@@ -1581,6 +1622,7 @@ static void library_list(App *a, Rect r) {
         fit(c, x + 42, y + 27, row.w - 62, REG, 16, active ? WHITE : MUTED,
              loaded    ? (a->g->s.p.sandbox ? "With contents" : "Starts empty")
              : id == 0 ? "Latest selection"
+             : pinned  ? (j - visible == PACK_REFINERY ? "Factory   /   8 sites" : "Factory   /   67 sites")
              : builtin ? techs[machines[examples[id - 1].icon].tech].name
                        : "Saved design");
         if (click(a, row)) choose_plan(a, id);
@@ -1793,6 +1835,12 @@ static void plan_actions(App *a, Layout *l, Rect r) {
             a->modal = REPLACE;
         if (button(a, (Rect){x + 282, y, 91, 40}, "Delete", RED, false)) a->modal = DELETE_PLAN;
     }
+    int plan = e->choice - 1 - FACTORIES;
+    if (!a->g->s.p.sandbox && plan >= 0 && plan < FACTORY_COUNT &&
+        button(a, (Rect){x + 186, y, 198, 40}, "Factory orders", GREEN, false)) {
+        stock_contracts(a, plan);
+        return;
+    }
     bool usable = l->n || (a->g->s.p.sandbox && l->m);
     if (action(a, (Rect){right - 205, y, 205, 40}, usable ? "Place blueprint" : "Unavailable", GOLD,
                usable)) {
@@ -1831,7 +1879,10 @@ void schematic_panel(App *a, Rect area) {
     x += list + 12;
     w -= list + 12;
     char info[120];
-    snprintf(info, sizeof info, "%d x %d    /    %d machines    /    %d cells", l->w, l->h, l->n, l->m);
+    if (e->choice > FACTORIES && e->choice <= EXAMPLES)
+        snprintf(info, sizeof info, "%d x %d tiles    /    %d machines", l->w / TILE, l->h / TILE, l->n);
+    else
+        snprintf(info, sizeof info, "%d x %d    /    %d machines    /    %d cells", l->w, l->h, l->n, l->m);
     fit(c, x, y, w - width(REG, 17, info) - 18, BOLD, 26, WHITE, l->name);
     right_text(c, x + w, y + 6, REG, 17, MUTED, info);
     int parts = bound(w / 3, 216, 255);

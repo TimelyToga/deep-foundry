@@ -161,7 +161,7 @@ int target_level(const Game *g,const Building *b){
     return max_i(b->level,requested(g,(int)(b-g->s.buildings)));
 }
 bool want_level(Game *g,Building *b,int level){
-    if(!b||!b->kind||!b->ghost||level<0||level>3)return false;
+    if(!b||!b->kind||level<0||level>3||(!b->ghost&&level<=b->level))return false;
     set_requested(g,(int)(b-g->s.buildings),level);
     return true;
 }
@@ -835,6 +835,7 @@ void tick_game(Game *g,int ax,int ay,bool thrust){
     if(g->s.p.port.active||g->s.p.port.flight)port_tick(g);
     tick_production(g);
     tick_dispatch(g);
+    if(g->s.p.order_count&&g->s.p.elapsed%6==0)tick_mine_orders(g);
     if(g->s.p.manifest_kind)tick_manifest(g);
     if(g->s.p.auto_supply)tick_supply(g);
     Progress *p=&g->s.p;

@@ -1,6 +1,7 @@
 #include "game.h"
 #include "sound.h"
 #include "procure.h"
+#include "drones.h"
 #include "port.h"
 
 // Contracts are optional. Each must run in the world, then be commissioned
@@ -96,6 +97,10 @@ const char *order_set(Game *g,int recipe,int target){
         if(p->order_count>=order_limit(g))return "All dispatch slots are in use.";
         index=p->order_count++;
     }
+    // A changed contract needs its own explicit mining authorization.
+    if(p->orders[index].recipe!=recipe||p->orders[index].target!=target)
+        p->mine_rules[index]=(MineRule){0};
+    g->stock_hold[index]=NULL;g->order_blocked[index]=0;
     p->orders[index]=(Order){recipe,target,0};g->order_status[index]=D_IDLE;
     return NULL;
 }
@@ -106,6 +111,10 @@ void order_clear(Game *g,int index){
     memmove(&p->orders[index],&p->orders[index+1],n*sizeof(Order));
     memmove(&g->order_status[index],&g->order_status[index+1],n*sizeof(int));
     memmove(&g->order_blocked[index],&g->order_blocked[index+1],n*sizeof(Id));
+    memmove(&p->mine_rules[index],&p->mine_rules[index+1],n*sizeof(MineRule));
+    memmove(&g->stock_hold[index],&g->stock_hold[index+1],n*sizeof(g->stock_hold[0]));
+    p->mine_rules[p->order_count]=(MineRule){0};p->mine_next=0;
+    g->stock_hold[p->order_count]=NULL;g->order_blocked[p->order_count]=0;
     p->orders[p->order_count]=(Order){0};
     g->order_status[p->order_count]=D_IDLE;p->dispatch_next=0;
 }
@@ -114,6 +123,15 @@ bool dispatch_valid(Game *g){
     if(p->order_count<0||p->order_count>order_limit(g)||p->dispatch_next<0||
        p->dispatch_next>=max_i(1,p->order_count)||p->shipments_left<0||p->shipments_left>1024||
        p->fold_charge<0||p->fold_charge>3+ship_rank(g,SAILSHIP)||(g->s.achievements>>PROJECTS))return false;
+    if(p->mine_next<0||p->mine_next>=max_i(1,p->order_count))return false;
+    for(int i=0;i<MAX_TARGETS;i++){
+        MineRule m=p->mine_rules[i];
+        if(m.once&&(m.once!=1||i>=p->order_count))return false;
+        if(!m.crew){if(m.moves)return false;continue;}
+        if(i>=p->order_count||m.crew<0||m.crew>wing_limit(g)||
+           m.moves< -MAX_GROUND_MOVES||m.moves>MAX_GROUND_MOVES||
+           !supply_unlocked(g)||g->w.terrain!=PLANET||!unlocked(g,T_QUANTUM))return false;
+    }
     for(int i=0;i<p->order_count;i++){
         Order o=p->orders[i];
         if(o.recipe<0||o.recipe>=recipe_count||o.target<1||o.target>100000000||
@@ -128,7 +146,7 @@ int shipment_size(Game *g){
     int base=unlocked(g,T_QUANTUM)?512:unlocked(g,T_DRONES)?128:32;
     return base*(project_done(g,3)?2:1);
 }
-static int issue_order(Game *g,Order o){
+static int issue_order(Game *g,Order o,int held){
     if(o.recipe<0||o.recipe>=recipe_count||o.target<1||o.target>100000000)return D_MISSING;
     Recipe *check=&recipes[o.recipe];
     if(!check->machine||!unlocked(g,check->tech)||!unlocked(g,machines[check->machine].tech))return D_STATION;
@@ -136,11 +154,18 @@ static int issue_order(Game *g,Order o){
     if(o.paused)return D_HOLD;
     Recipe *r=&recipes[o.recipe];
     Id item=r->out.id;
-    int n=o.target-inventory(g,item);
+    // A pack held in reserve still counts towards the stock target. It
+    // cannot pay for freight, a flight or a recipe.
+    int n=o.target-inventory(g,item)-(item==P_BATTERY?held:0);
     if(n<=0)return D_STOCKED;
     int pending=order_pending(g,item);
     if(pending>=n)return D_RUNNING;
-    int available=(free_space(g,item)-pending)/r->out.n;
+    int space=free_space(g,item);
+    if(item==P_DRONE){
+        int i=locate(p,item);
+        if(i>=0&&p->mine_rules[i].crew)space=max_i(0,space-returning_drones(g));
+    }
+    int available=(space-pending)/r->out.n;
     if(available<1)return D_FULL;
     if(g->s.job_count>=MAX_TASKS-4)return D_BUSY;
     if(!g->placed[B_ASSEMBLER]||!first_machine(g,B_ASSEMBLER))return D_ASSEMBLER;
@@ -179,7 +204,10 @@ static int issue_order(Game *g,Order o){
         return D_MISSING;
     }
     if(!p->sandbox){
-        if(refill)p->shipments_left=shipment_size(g);
+        if(refill){
+            p->shipments_left=shipment_size(g);
+            if(fuel==P_BATTERY)g->shipping_packs++;
+        }
         p->shipments_left--;
     }
     ++p->shipments;
@@ -191,7 +219,7 @@ int dispatch_protected(Game *g,Order o,int held_packs){
     Progress *p=&g->s.p;
     int held=bound(p->reserve_packs-held_packs,0,p->amount[P_BATTERY]);
     p->amount[P_BATTERY]-=held;
-    int status=issue_order(g,o);
+    int status=issue_order(g,o,held);
     p->amount[P_BATTERY]+=held;
     return status;
 }
@@ -221,5 +249,24 @@ void tick_dispatch(Game *g){
     if(p->elapsed%interval)return;
     int slot=p->dispatch_next;
     p->dispatch_next=(slot+1)%p->order_count;
-    g->order_status[slot]=stock_order(g,p->orders[slot],&g->order_blocked[slot]);
+    Order o=p->orders[slot];
+    Id product=recipes[o.recipe].out.id;
+    if(!o.paused&&p->mine_rules[slot].once&&inventory(g,product)>=o.target){
+        p->orders[slot].paused=1;
+        g->order_status[slot]=D_HOLD;g->stock_hold[slot]=NULL;
+        notice(g,0x91e6d7,"%d %s in stock. Order paused.",o.target,name_of(product));
+        return;
+    }
+    // Replacing the same drones every time they fetch ingredients can
+    // occupy the last storage slot and prevent those crews from landing.
+    if(p->mine_rules[slot].crew&&recipes[o.recipe].out.id==P_DRONE&&!o.paused){
+        int back=returning_drones(g);
+        o.target-=back;
+        if(o.target<=inventory(g,P_DRONE)+order_pending(g,P_DRONE)){
+            g->order_status[slot]=o.target<=inventory(g,P_DRONE)&&!back?D_STOCKED:D_RUNNING;
+            g->order_blocked[slot]=0;
+            return;
+        }
+    }
+    g->order_status[slot]=stock_order(g,o,&g->order_blocked[slot]);
 }

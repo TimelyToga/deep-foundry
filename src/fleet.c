@@ -7,7 +7,7 @@
 // Each second we sample cumulative production. Summing belt traffic instead
 // would count a product again at every transfer.
 enum { RATE_SECS=10, HISTORY=61, GRID=64 };
-enum { SITES, MINES, GRIDS, MATERIALS, REGIONS };
+enum { SITES, MINES, GRIDS, MATERIALS, REGIONS, FLOW };
 enum { ALL, STOPPED, STARVED, JAMMED, UNPOWERED, HALTED, PLANS, DRY };
 typedef struct {
     Point at;
@@ -19,7 +19,9 @@ typedef struct {
     int sites,drills,working,dry,stops;
 } RegionStats;
 typedef struct {
-    uint64_t dug[ITEM_COUNT],made[ITEM_COUNT];
+    uint64_t dug[ITEM_COUNT],made[ITEM_COUNT],line[ITEM_COUNT];
+    uint64_t drone_packs,shipping_packs;
+    int pack[ITEM_COUNT];
     int stalls,drills;
 } Sample;
 typedef struct {
@@ -38,8 +40,8 @@ typedef struct Fleet {
     RegionStats stats[MAX_MARKS];
     Point center,target,drag;
     int mx,my,zoom,mark;
-    bool dragging,sampled,hide_shafts;
-    Id highlight,stock_item;
+    bool dragging,sampled,hide_shafts,reveal_pin;
+    Id highlight,stock_item,pinned;
     int drill_filter;
     char drill_search[96];
     Preview *tiles[GRID][GRID];
@@ -107,6 +109,9 @@ void fleet_tick(App *a){
     Sample *s=ago(f,0);
     memcpy(s->dug,g->s.p.harvested,sizeof s->dug);
     memcpy(s->made,g->s.p.made,sizeof s->made);
+    memcpy(s->line,g->s.p.line_made,sizeof s->line);
+    memcpy(s->pack,g->s.p.amount,sizeof s->pack);
+    s->drone_packs=g->drone_packs;s->shipping_packs=g->shipping_packs;
     s->stalls=s->drills=0;
     for(int i=0;i<g->s.used;i++){
         Building *b=&g->s.buildings[i];
@@ -246,12 +251,13 @@ static int collect(App *a,int grid){
     if(a->tab==REGIONS)return regions(a);
     int counts[4]={0};
     if(a->tab==GRIDS)memset(f->members,0,(g->network_count+1)*sizeof(int));
-    if(a->tab==MATERIALS)memset(f->field,0,sizeof f->field);
+    bool products=a->tab==MATERIALS||a->tab==FLOW;
+    if(products)memset(f->field,0,sizeof f->field);
     for(int i=0;i<g->s.used;i++){
         Building *b=&g->s.buildings[i];if(!b->kind)continue;
         if(a->tab==GRIDS){
             if(b->network>0&&b->network<=g->network_count&&!f->members[b->network]++)f->anchor[b->network]=i;
-        }else if(a->tab==MATERIALS){
+        }else if(products){
             for(int j=0;j<STOCK;j++)f->field[b->slots[j].id]+=b->slots[j].n;
             f->field[b->cargo.id]+=b->cargo.n;
         }else if((grid<-1?within(g,-2-grid,site(b)):!grid||f->member[i])&&
@@ -269,12 +275,23 @@ static int collect(App *a,int grid){
             if(*a->search){char s[36];snprintf(s,sizeof s,"%d",j);if(!matches(s,a->search))continue;}
             f->rows[n++]=j;
         }
-    }else if(a->tab==MATERIALS){
-        for(int j=1;j<ITEM_COUNT;j++){
+    }else if(products){
+        Sample *now=ago(f,0),*old=ago(f,RATE_SECS);
+        bool ordered[ITEM_COUNT]={0};
+        for(int i=0;i<g->s.p.order_count;i++)ordered[recipes[g->s.p.orders[i].recipe].out.id]=true;
+        for(int j=M_FRAME+1;j<ITEM_COUNT;j++){
+            bool producing=now->dug[j]!=old->dug[j]||now->made[j]!=old->made[j];
+            if(a->tab==FLOW){
+                if(!*a->search&&!ordered[j]&&j!=f->pinned&&!inventory(g,j)&&!f->field[j]&&!old->pack[j]&&
+                   !g->s.p.harvested[j]&&!g->s.p.made[j]&&!(j==P_BATTERY&&g->s.p.reserve_packs))continue;
+                if((a->filter==1&&now->pack[j]>=old->pack[j])||(a->filter==2&&!producing))continue;
+                if(matches(name_of(j),a->search))f->rows[n++]=j;
+                continue;
+            }
             int held=inventory(g,j);
             if(!held&&!f->field[j]&&!g->s.p.harvested[j]&&!g->s.p.made[j])continue;
             if((a->filter==1&&held<storage_capacity(g,j)*.9)||(a->filter==2&&!f->field[j]))continue;
-            if(a->filter==3&&ago(f,0)->dug[j]==ago(f,RATE_SECS)->dug[j]&&ago(f,0)->made[j]==ago(f,RATE_SECS)->made[j])continue;
+            if(a->filter==3&&!producing)continue;
             if(!*a->search||matches(name_of(j),a->search))f->rows[n++]=j;
         }
     }else{
@@ -357,12 +374,234 @@ static void row_region(App *a,Rect r,int i){
     if(action(a,(Rect){right-152,y,65,36},"Drills",CYAN,stats.drills>0))manage_region(a,i,true);
     view_button(a,(Rect){right-82,y,74,36},(Point){m.x,m.y});
 }
+// Both the material table and Flow open the same target and stock views.
+static Order stock_order(Game *g,Id id,int *status){
+    Progress *p=&g->s.p;
+    for(int i=0;i<p->order_count;i++){
+        Order o=p->orders[i];
+        if(recipes[o.recipe].out.id==id){
+            if(status)*status=o.paused?D_HOLD:g->order_status[i];
+            return o;
+        }
+    }
+    if(order_limit(g))for(int i=0;i<recipe_count;i++){
+        Recipe *q=&recipes[i];
+        if(q->out.id==id&&q->machine&&unlocked(g,q->tech)&&unlocked(g,machines[q->machine].tech))
+            return (Order){.recipe=i};
+    }
+    return (Order){.recipe=-1};
+}
+static void locate_stock(App *a,Id id){
+    a->fleet->stock_item=id;
+    snprintf(a->search,sizeof a->search,"%s",name_of(id));
+    a->tab=SITES;a->scroll=a->filter=0;
+}
+static void order_stock(App *a,Order o){
+    pick_order(a,o.recipe,o.target?o.target:recipes[o.recipe].out.n);
+}
+static int64_t pack_rate(Fleet *f,Id id){
+    int span=min_i(RATE_SECS,f->age);
+    return span?60LL*(ago(f,0)->pack[id]-ago(f,span)->pack[id])/span:0;
+}
+
+// Stock is a point sample. Output bars count completed units in each
+// one-second interval. A transfer between sites changes neither counter.
+static void flow_chart(App *a,Rect r,Id id,bool output){
+    Fleet *f=a->fleet;Canvas *c=&a->screen;
+    Color color=output?CYAN:BLUE;
+    panel_box(c,r,UI_DARK,UI_EDGE);
+    int x=r.x+14,y=r.y+9,right=r.x+r.w-15;
+    text(c,x,y,BOLD,16,MUTED,output?"MINED + MADE / SEC":"PACK SAMPLE");
+    if(!f->sampled||(output&&!f->age)){
+        center(c,r,REG,17,DIM,"Waiting for a sample");
+        return;
+    }
+    int n=f->age-output;
+    int64_t v[HISTORY],lo=output?0:INT64_MAX,hi=0;
+    for(int t=0;t<=n;t++){
+        Sample *s=ago(f,t),*old=ago(f,t+1);
+        v[t]=output?(int64_t)delta(s->dug[id],old->dug[id])+delta(s->made[id],old->made[id]):s->pack[id];
+        if(v[t]>hi)hi=v[t];
+        if(v[t]<lo)lo=v[t];
+    }
+    if(lo==hi){if(lo)lo--;else hi++;}
+    char buf[64];
+    snprintf(buf,sizeof buf,"%" PRId64,hi);
+    int left=x+max_i(28,width(MONO,14,buf)+9),top=y+36,base=r.y+r.h-34;
+    int span=right-left;
+    right_text(c,left-9,top-9,MONO,14,MUTED,buf);
+    snprintf(buf,sizeof buf,"%" PRId64,lo);
+    right_text(c,left-9,base-9,MONO,14,MUTED,buf);
+    for(int i=0;i<=2;i++){
+        box(c,left,top+(base-top)*i/2,span,1,i==1?UI_SHEET:UI_EDGE);
+        int tick=left+span*i/2;
+        box(c,tick,top,1,base-top+4,UI_EDGE);
+        center(c,(Rect){tick-24,base+5,48,22},REG,15,MUTED,i==0?"-60s":i==1?"-30s":"0s");
+    }
+    int active=-1;
+    if(over(a,(Rect){right-f->age*span/60,top,f->age*span/60+1,base-top+1})){
+        active=bound(((right-a->in.mx)*60+(output?0:span/2))/span,0,n);
+        int xx=right-(active*2+output)*span/120;
+        box(c,xx,top,1,base-top,WHITE);
+        snprintf(buf,sizeof buf,"%ds ago   %" PRId64,active,v[active]);
+    }else if(output){
+        Sample *s=ago(f,0),*old=ago(f,f->age);
+        snprintf(buf,sizeof buf,"%" PRIu64 " in %ds",delta(s->dug[id],old->dug[id])+delta(s->made[id],old->made[id]),f->age);
+    }else snprintf(buf,sizeof buf,"%" PRId64,v[0]);
+    int size=20;
+    while(size>13&&width(BOLD,size,buf)>r.w-170)size--;
+    right_text(c,right,y+17-size,BOLD,size,color,buf);
+    int last=0;
+    for(int t=0;t<=n;t++){
+        int xx=right-t*span/60,next=right-(t+1)*span/60;
+        int yy=base-(int)((v[t]-lo)*(base-top)/(hi-lo));
+        if(output){
+            if(v[t])box(c,next+1,yy,xx-next-1,max_i(1,base-yy),t==active?WHITE:color);
+        }else{
+            if(t){
+                int prev=right-(t-1)*span/60;
+                shade(c,xx,yy,prev-xx,base-yy,color,35);
+                box(c,xx,yy-1,prev-xx,2,color);
+                line(c,prev,last,prev,yy,color);
+            }
+            if(t==max_i(0,active))disk(c,xx,yy,3,WHITE);
+            last=yy;
+        }
+    }
+}
+static void trajectory(App *a,Rect r,Id id,Order o,int status){
+    Fleet *f=a->fleet;Game *g=a->g;
+    int stock=inventory(g,id),reserve=id==P_BATTERY?g->s.p.reserve_packs:0;
+    int span=min_i(RATE_SECS,f->age);
+    int change=ago(f,0)->pack[id]-ago(f,span)->pack[id];
+    char buf[128],forecast[80]="";
+    Color color=change<0?RED:change>0?GREEN:MUTED;
+    if(span){
+        snprintf(buf,sizeof buf,"Pack net   %+" PRId64 " / min    (%d s)",pack_rate(f,id),span);
+        int goal=o.target>stock&&status==D_RUNNING?o.target:0;
+        int units=change<0?stock-reserve:goal-stock;
+        if(span==RATE_SECS&&change&&units>0){
+            int64_t seconds=(units*(int64_t)span+abs(change)-1)/abs(change);
+            const char *what=change>0?"Target":reserve?"Reserve":"Empty";
+            if(seconds<120)snprintf(forecast,sizeof forecast,"%s in ~%" PRId64 " s",what,seconds);
+            else if(seconds<7200)snprintf(forecast,sizeof forecast,"%s in ~%" PRId64 " min",what,(seconds+30)/60);
+            else snprintf(forecast,sizeof forecast,"%s in ~%" PRId64 " h",what,(seconds+1800)/3600);
+        }
+    }else snprintf(buf,sizeof buf,"Waiting for a second sample");
+    int w=r.w*43/100;
+    fit(&a->screen,r.x,r.y,w-6,BOLD,18,color,buf);
+    if(o.target){
+        const char *reason[]={"Checking","Paused","Stocked","On order","Station busy","Need station",
+            "Need inputs","Need fuel","Need assembler","Storage full","No power"};
+        snprintf(buf,sizeof buf,"Target %d   /   %s",o.target,reason[status]);
+    }
+    else snprintf(buf,sizeof buf,"%d free spaces",free_space(g,id));
+    if(id==P_BATTERY&&stock<=reserve)snprintf(forecast,sizeof forecast,"No spare packs");
+    else if(!stock)snprintf(forecast,sizeof forecast,"Pack empty");
+    fit(&a->screen,r.x+w,r.y,r.w-w-width(BOLD,18,forecast)-10,REG,18,status>=D_BUSY?GOLD:MUTED,buf);
+    right_text(&a->screen,r.x+r.w,r.y,BOLD,18,stock<=reserve?RED:color,forecast);
+    if(over(a,r)&&span)tip(a,"Pack net","%d to %d in %d s, including transfers and job reservations. Estimates assume the last 10 seconds continue at the same rate.",
+        ago(f,span)->pack[id],ago(f,0)->pack[id],span);
+}
+static void flow_detail(App *a,Rect r,Id id){
+    Game *g=a->g;Fleet *f=a->fleet;Canvas *c=&a->screen;
+    int x=r.x,y=r.y,w=r.w,bottom=y+r.h;
+    int status=D_IDLE;Order order=stock_order(g,id,&status);
+    icon(c,id,x,y+1,38);
+    fit(c,x+46,y+3,w/2-46,BOLD,24,WHITE,name_of(id));
+    char buf[160];
+    snprintf(buf,sizeof buf,"Live pack    %d / %d",inventory(g,id),storage_capacity(g,id));
+    right_text(c,x+w,y+6,BOLD,19,BLUE,buf);
+    int h=r.h-206;
+    flow_chart(a,(Rect){x,y+47,w/2-4,h},id,false);
+    flow_chart(a,(Rect){x+w/2+4,y+47,w-w/2-4,h},id,true);
+    trajectory(a,(Rect){x,bottom-151,w,26},id,order,status);
+    Sample *s=ago(f,0),*old=ago(f,f->age);
+    int held=0;
+    Job *largest=NULL;
+    for(int i=0;i<g->s.job_count;i++){
+        Job *job=&g->s.jobs[i];
+        held+=job->held[id];
+        if(job->held[id]&&(!largest||job->held[id]>largest->held[id]))largest=job;
+    }
+    snprintf(buf,sizeof buf,"On site   %" PRId64 "       Held by jobs   %d       Queued output   %d",
+             f->field[id],held,order_pending(g,id));
+    int link=w*39/100;
+    fit(c,x,bottom-121,largest?w-link-10:w,REG,17,MUTED,buf);
+    if(largest){
+        const char *name=name_of(recipes[largest->recipe].out.id);
+        snprintf(buf,sizeof buf,"%d held for %s  >",largest->held[id],name);
+        Rect queue={x+w-link,bottom-125,link,30};
+        if(button(a,queue,buf,BLUE,false)){
+            pick_recipe(a,largest->recipe);a->tab=4;
+            snprintf(a->search,sizeof a->search,"%s",name);
+            return;
+        }
+        if(over(a,queue))tip(a,"Largest reservation","View the queue for the job holding the most %s.",name_of(id));
+    }
+    if(id==P_BATTERY){
+        uint64_t drone=delta(s->drone_packs,old->drone_packs),ship=delta(s->shipping_packs,old->shipping_packs);
+        snprintf(buf,sizeof buf,"Spent in %d s     Drones   %" PRIu64 "     Shipping   %" PRIu64 "         Reserve   %d     Spare   %d",
+            f->age,drone,ship,g->s.p.reserve_packs,automation_stock(g,id));
+        if(over(a,(Rect){x,bottom-92,w,30}))tip(a,"Cell pack spending",
+            "Drones spent %" PRIu64 " on mining and route changes. Shipping cost %" PRIu64 ". Excludes flight, construction, ingredients and other uses.",drone,ship);
+    }else{
+        snprintf(buf,sizeof buf,"Last %d s       Mined   %" PRIu64 "       Made   %" PRIu64 "       Includes   %" PRIu64 " from automatic lines",
+            f->age,delta(s->dug[id],old->dug[id]),delta(s->made[id],old->made[id]),delta(s->line[id],old->line[id]));
+    }
+    fit(c,x,bottom-92,w,REG,17,CYAN,buf);
+    int recipe=order.target?order.recipe:recipe_for(g,id,false);
+    if(recipe<0)for(int i=0;i<recipe_count;i++)if(recipes[i].out.id==id){recipe=i;break;}
+    int d=(w+6)/5;
+    y=bottom-39;
+    if(button(a,(Rect){x,y,d-6,39},"Sources",BLUE,false))pick_item(a,id);
+    if(button(a,(Rect){x+d,y,d-6,39},"Uses",BLUE,false)){pick_item(a,id);a->sub=1;}
+    if(action(a,(Rect){x+2*d,y,d-6,39},"Recipe",CYAN,recipe>=0))pick_recipe(a,recipe);
+    if(action(a,(Rect){x+3*d,y,d-6,39},"Locate",BLUE,f->field[id]>0))locate_stock(a,id);
+    if(action(a,(Rect){x+4*d,y,w-4*d,39},order.target?"Target":"Order",GOLD,order.recipe>=0))order_stock(a,order);
+}
+static void flow_view(App *a,Rect r){
+    Fleet *f=a->fleet;Canvas *c=&a->screen;
+    int x=r.x,y=r.y,w=r.w*27/100;
+    const char *filters[]={"All","Falling","Producing"};
+    int filter=tab_buttons(a,(Rect){x,y,w,34},filters,COUNT(filters),a->filter);
+    if(filter!=a->filter){a->filter=filter;a->scroll=0;f->reveal_pin=true;}
+    int n=collect(a,0);
+    if(!f->pinned&&n)f->pinned=f->rows[0];
+    text(c,x+4,y+43,BOLD,15,MUTED,"PIN PRODUCT");
+    right_text(c,x+w-14,y+43,BOLD,15,MUTED,"PACK NET / MIN");
+    Rect list={x,y+68,w,r.h-68};int visible=list.h/42,step=list.h/visible;
+    if(f->reveal_pin){
+        for(int i=0;i<n;i++)if(f->rows[i]==f->pinned)a->scroll=i/visible*visible;
+        f->reveal_pin=false;
+    }
+    scroll_bar(a,list,n,visible,&a->scroll);
+    if(!n)center(c,list,REG,18,MUTED,"No matching products");
+    for(int i=0;i<visible&&i+a->scroll<n;i++){
+        Id id=f->rows[i+a->scroll];
+        Rect row={x,list.y+step*i,w-11,step-3};
+        if(click(a,row))f->pinned=id;
+        bool on=id==f->pinned;
+        box(c,x,row.y,row.w,row.h,on?0x373237:over(a,row)?UI_HOVER:UI_SHEET);
+        if(on)box(c,x,row.y,3,row.h,GOLD);
+        int mid=row.y+row.h/2;
+        icon(c,id,x+8,mid-14,28);
+        int64_t net=pack_rate(f,id);char buf[32];
+        if(net)snprintf(buf,sizeof buf,"%+" PRId64,net);
+        else snprintf(buf,sizeof buf,"%s",f->age?"0":"-");
+        right_text(c,x+row.w-8,mid-10,BOLD,17,net>0?GREEN:net<0?RED:DIM,buf);
+        fit(c,x+42,mid-10,row.w-58-width(BOLD,17,buf),BOLD,17,on?GOLD:WHITE,name_of(id));
+    }
+    Rect detail={x+w+19,y,r.w-w-19,r.h};
+    if(f->pinned)flow_detail(a,detail,f->pinned);
+    else center(c,detail,REG,20,MUTED,"Search for a product or collect an item to start.");
+}
 static void row_material(App *a,Rect r,int j){
     Fleet *f=a->fleet;Canvas *c=&a->screen;Game *g=a->g;
-    Sample *s=ago(f,0),*o=ago(f,RATE_SECS);int span=min_i(RATE_SECS,f->age);
+    Sample *s=ago(f,0),*old=ago(f,RATE_SECS);int span=min_i(RATE_SECS,f->age);
     int x=r.x,y=r.y+(r.h-36)/2;
     icon(c,j,x+12,y+1,34);fit(c,x+54,y+7,184,BOLD,19,WHITE,name_of(j));
-    int mined=rate(delta(s->dug[j],o->dug[j]),span),made=rate(delta(s->made[j],o->made[j]),span);
+    int mined=rate(delta(s->dug[j],old->dug[j]),span),made=rate(delta(s->made[j],old->made[j]),span);
     textf(c,x+250,y+7,BOLD,18,mined?GOLD:DIM,"%d",mined);
     textf(c,x+360,y+7,BOLD,18,made?CYAN:DIM,"%d",made);
     char field[32];snprintf(field,sizeof field,"%" PRId64,f->field[j]);
@@ -372,27 +611,18 @@ static void row_material(App *a,Rect r,int j){
     char buf[64];snprintf(buf,sizeof buf,"%d / %d",n,cap);
     fit(c,x+565,y+4,r.w-758,REG,18,color,buf);
     bar(c,(Rect){x+565,y+29,r.w-758,4},(float)n/cap,color);
-    int recipe=-1,qty=0;
-    for(int i=0;i<g->s.p.order_count;i++){
-        Order order=g->s.p.orders[i];
-        if(recipes[order.recipe].out.id==j){recipe=order.recipe;qty=order.target;break;}
+    Rect product={x,r.y,r.w-191,r.h};
+    if(over(a,product))tip(a,"Flow","Pin %s to chart its stock and output.",name_of(j));
+    if(click(a,product)){
+        f->pinned=j;f->reveal_pin=true;a->tab=FLOW;a->scroll=a->filter=0;return;
     }
-    if(recipe<0&&order_limit(g))for(int i=0;i<recipe_count;i++){
-        Recipe *q=&recipes[i];
-        if(q->out.id==j&&q->machine&&unlocked(g,q->tech)&&unlocked(g,machines[q->machine].tech)){
-            recipe=i;break;
-        }
-    }
+    Order o=stock_order(g,j,NULL);
     Rect order={x+r.w-185,y,80,36};
-    if(recipe>=0&&button(a,order,qty?"Target":"Order",GOLD,qty>0)){
-        pick_order(a,recipe,qty?qty:recipes[recipe].out.n);return;
+    if(o.recipe>=0&&button(a,order,o.target?"Target":"Order",GOLD,o.target>0)){
+        order_stock(a,o);return;
     }
-    if(recipe>=0&&over(a,order))tip(a,"Dispatch","Review a stock target for %s. Confirm in Dispatch to start production.",name_of(j));
-    if(action(a,(Rect){x+r.w-99,y,90,36},"Locate",CYAN,f->field[j]>0)){
-        f->stock_item=j;
-        snprintf(a->search,sizeof a->search,"%s",name_of(j));
-        a->tab=SITES;a->scroll=a->filter=0;
-    }
+    if(o.recipe>=0&&over(a,order))tip(a,"Dispatch","Review a stock target for %s. Confirm in Dispatch to start production.",name_of(j));
+    if(action(a,(Rect){x+r.w-99,y,90,36},"Locate",CYAN,f->field[j]>0))locate_stock(a,j);
 }
 
 static void bulk(App *a,Rect r,int total){
@@ -459,16 +689,21 @@ void fleet_panel(App *a,Rect area){
     if(!a->detail){a->detail=1;f->grid=0;f->stock_item=0;}
     dashboard(a,area);
     int x=area.x,y=area.y+79,w=area.w;
-    const char *tabs[]={"Machines","Drills","Grids","Materials","Regions"};
+    const char *tabs[]={"Machines","Drills","Grids","Materials","Regions","Flow"};
     const char *sites[]={"All","Stalled","Input","Blocked","Power","Paused","Plans","Depleted"};
     const char *areas[]={"All waypoints","With drills","Stalled","Depleted"};
     const char *grids[]={"All grids","Shortfall","With banks"};
     const char *items[]={"All","Pack 90%+","On site","Producing"};
     int t=tab_buttons(a,(Rect){x,y,w-290,36},tabs,COUNT(tabs),a->tab);
-    if(t!=a->tab){a->tab=t;a->filter=a->scroll=0;if(t>=GRIDS)f->grid=0;a->search[0]=0;}
-    search_field(a,(Rect){x+w-280,y,280,36},a->tab==GRIDS?"Grid number":a->tab==MATERIALS?"Find item":a->tab==REGIONS?"Name or number":"Machine or item");
+    if(t!=a->tab){a->tab=t;a->filter=a->scroll=0;if(t>=GRIDS)f->grid=0;f->reveal_pin=t==FLOW;a->search[0]=0;}
+    bool searching=*a->search!=0;
+    search_field(a,(Rect){x+w-280,y,280,36},a->tab==GRIDS?"Grid number":(a->tab==MATERIALS||a->tab==FLOW)?"Find item":a->tab==REGIONS?"Name or number":"Machine or item");
     if(f->stock_item&&strcmp(a->search,name_of(f->stock_item)))f->stock_item=0;
     y+=44;
+    if(a->tab==FLOW){
+        if(searching&&!*a->search)f->reveal_pin=true;
+        flow_view(a,(Rect){x,y,w,area.h-123});return;
+    }
     int grid=f->grid,extra=grid?155:0;
     if(grid){
         char s[64]="Map area   x";
@@ -531,7 +766,7 @@ void fleet_panel(App *a,Rect area){
     else textf(c,x+5,footer.y+8,REG,18,MUTED,"%d %s   /   %s",n,n==1?"match":"matches",tab==GRIDS?
         "Select Sites to manage this grid. Stored energy is held in buffer banks.":
         tab==REGIONS?"Map edits a region. Sites and Drills select every machine of that type inside its square.":
-        "Rates use the last 10 s. On site includes cargo and machine storage.");
+        "Select an item for Flow. Rates cover 10 s. On site includes cargo and machine storage.");
 }
 
 // The survey never pages chunks into the game. Live cells take precedence

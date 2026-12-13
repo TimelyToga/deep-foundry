@@ -149,6 +149,23 @@ static void route(Canvas *c,Rect r,Id ore,double progress,Color co,bool powered,
     icon(c,P_DRONE,u-23,y-23,46);
     machine_art(c,B_DEPOT,right-22,y-22,44,0,0,time,powered,0);
 }
+static double progress_of(Game *g,int i,int power,double *remaining){
+    Wing *w=&g->s.p.wings[i];
+    int ticks=(g->s.p.elapsed+MAX_MARKS-i)%MAX_MARKS;
+    *remaining=w->travel;
+    if(w->travel&&power==100)*remaining-=(double)ticks/MAX_MARKS;
+    return w->cargo&&w->flight?1.-*remaining/w->flight:0;
+}
+
+void drone_run(App *a,Rect rect,int i){
+    Game *g=a->g;
+    int dock=g->wing_dock[i];
+    int power=dock>=0&&dock<g->s.used?g->s.buildings[dock].fraction:0;
+    double remaining;
+    double f=progress_of(g,i,power,&remaining);
+    route(&a->screen,rect,g->s.p.wings[i].raw,f,signal_color(g->wing_status[i]),power>0,a->time);
+}
+
 static void telemetry(App *a,Rect r,int depot){
     Game *g=a->g;Canvas *c=&a->screen;int i=a->detail;
     Wing *w=&g->s.p.wings[i];Mark m=g->s.marks[i];
@@ -163,10 +180,8 @@ static void telemetry(App *a,Rect r,int depot){
     Color co=signal_color(state);
     int power=depot>=0?g->s.buildings[depot].fraction:0;
     // Interpolate between simulation cycles so even a single-cycle trip is visible.
-    int ticks=(g->s.p.elapsed+MAX_MARKS-i)%MAX_MARKS;
-    double remaining=w->travel;
-    if(w->travel&&power==100)remaining-=(double)ticks/MAX_MARKS;
-    double f=w->cargo&&w->flight?1.-remaining/w->flight:0;
+    double remaining;
+    double f=progress_of(g,i,power,&remaining);
     route(c,(Rect){x,y+27,r.w,r.h-94},w->drones?w->raw:a->selected,f,co,power>0,a->time);
     y+=r.h-56;
     if(w->cargo){

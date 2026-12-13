@@ -180,9 +180,15 @@ int guide_mine(Game *g,Point site,Id raw,bool create){
             if(w->drones&&w->raw==raw)return i;
             if(!w->drones&&m.x==site.x&&m.y==site.y)nearby=i;
         }
-        if(!w->drones&&(p->guide_marks&(1<<i))&&reusable<0)reusable=i;
+        if(!w->drones&&(p->guide_marks&(1<<i))&&
+           (reusable<0||(!p->wings[reusable].charge&&w->charge)))reusable=i;
     }
-    if(nearby>=0)return nearby;
+    if(nearby>=0){
+        // A named waypoint belongs to the player. Automatic pins may
+        // instead share the remaining paid cuts of an idle crew.
+        if(!(p->guide_marks&(1<<nearby))||p->wings[nearby].charge||
+           reusable<0||!p->wings[reusable].charge)return nearby;
+    }
     int i=reusable<0?available:reusable;
     if(i>=0&&create){
         g->s.marks[i]=(Mark){site.x,site.y,true};
@@ -359,7 +365,7 @@ static int sortie(Game *g,int i,int max_load){
                 continue;
             }
             if(!w->charge){
-                p->amount[P_BATTERY]--;w->charge=wing_pack(g);
+                p->amount[P_BATTERY]--;g->drone_packs++;w->charge=wing_pack(g);
             }
             w->charge--;w->scanned=roaming?w->scanned+1:0;
             w->source=(Point){x+j,y};
@@ -407,7 +413,7 @@ static int move_route(Game *g,int i,int old){
         int dock=choose_dock(g,next,0,0);
         if(dock<0||!depot_powered(g,&g->s.buildings[dock]))return W_RANGE;
         if(old==W_RANGE)return W_READY;
-        p->amount[P_BATTERY]--;
+        p->amount[P_BATTERY]--;g->drone_packs++;
         p->ground_moves[i]+=p->ground_moves[i]<0?1:-1;
         if(p->guide_marks&(1<<i)){
             p->ground_site[w->raw]=q;
@@ -429,7 +435,7 @@ static int move_route(Game *g,int i,int old){
     if(dock<0||!depot_powered(g,&g->s.buildings[dock]))return W_RANGE;
     // The idle wing did not draw power this tick. Request it first.
     if(old==W_RANGE)return W_READY;
-    p->amount[P_BATTERY]--;
+    p->amount[P_BATTERY]--;g->drone_packs++;
     char expected[24];
     snprintf(expected,sizeof expected,"%s %lld",asteroids[site].name,(long long)previous);
     if(!strcmp(p->mark_name[i],expected))

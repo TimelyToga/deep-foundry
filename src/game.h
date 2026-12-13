@@ -23,6 +23,10 @@ typedef struct {
     int paused;
 } Order;
 typedef struct {
+    int crew,moves; // max crew, signed limit per new ground run. Zero crew disables.
+    int once; // pause the order when this much stock is actually in the pack
+} MineRule;
+typedef struct {
     const char *name,*task,*reward;
     int goal,extra;
     Stack cost[2];
@@ -97,6 +101,9 @@ typedef struct {
     int ground_moves[MAX_MARKS],manifest_moves;
     Point ground_site[MAT_COUNT];
     int ground_radius[MAT_COUNT];
+    // V7. Keep the original Order layout intact for earlier expeditions.
+    _Alignas(uint64_t) MineRule mine_rules[MAX_TARGETS];
+    int mine_next;
 } Progress;
 typedef struct {
     double x,y,vx,vy; // Feet center
@@ -155,7 +162,8 @@ typedef struct {
     Id order_blocked[MAX_TARGETS];
     int supply_status,supply_recipe;
     int manifest_status,manifest_recipe;
-    const char *mining_hold;
+    const char *mining_hold,*stock_hold[MAX_TARGETS];
+    uint64_t drone_packs,shipping_packs; // session telemetry, never used to grant credit
     int crown_depot;
     int port_watts,port_capacity;
     int wing_status[MAX_MARKS],wing_dock[MAX_MARKS];

@@ -54,3 +54,9 @@ bool manifest_valid(Game *g);
 bool manifest_bill(Game *g,int kind,int id,SupplyBill *bill);
 bool select_manifest(Game *g,int kind,int id);
 void tick_manifest(Game *g);
+
+// A stock order may borrow drones in one-time batches. Pausing the order
+// stops new runs. Drones and paid jobs already in the field finish normally.
+const char *mine_order(Game *g,int index,int crew,int moves);
+void tick_mine_orders(Game *g);
+int returning_drones(const Game *g);

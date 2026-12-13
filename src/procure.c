@@ -150,7 +150,11 @@ Id check_shipment(Game *g,int jobs,int credit,const SupplyBill *bill){
         memset(j,0,sizeof *j);
         g->s.job_count=jobs;
         p->shipments_left=credit;
-        if(!credit&&!p->sandbox)p->amount[unlocked(g,T_NETWORK)?P_BATTERY:M_STEAM]++;
+        if(!credit&&!p->sandbox){
+            Id fuel=unlocked(g,T_NETWORK)?P_BATTERY:M_STEAM;
+            p->amount[fuel]++;
+            if(fuel==P_BATTERY&&g->shipping_packs)g->shipping_packs--;
+        }
         p->shipments--;
     }
     return id;
@@ -306,10 +310,25 @@ bool manifest_bill(Game *g,int kind,int id,SupplyBill *bill){
     return true;
 }
 
+// A crew draws charge when it finds its first cell. If a factory is
+// waiting on its first shipment, avoid sending multiple new crews against
+// the same remaining pack. Keep the shipping fee above the personal reserve.
+static int fresh_charges(Game *g){
+    Progress *p=&g->s.p;
+    int n=automation_stock(g,P_BATTERY);
+    if(!p->shipments_left)n--;
+    for(int i=0;i<MAX_MARKS;i++)
+        if(p->wings[i].drones&&!p->wings[i].charge&&!p->wings[i].hold&&
+           p->wing_lot[i]>0&&!p->wings[i].cargo&&g->wing_status[i]!=W_EMPTY&&
+           g->wing_status[i]!=W_RANGE&&g->wing_status[i]!=W_PORT)n--;
+    return n;
+}
+
 // An optional crew coordinator for a single paid order. It can claim an
 // idle Guide waypoint or create a new pin. Other crews and named pins stay
 // untouched. A failed assignment restores the old pin, including its name.
-static const char *order_material(Game *g,const SupplyBill *bill){
+static const char *order_material(Game *g,const SupplyBill *bill,MineRule rule){
+    bool stock=bill->order_recipe!=0;
     Progress *p=&g->s.p;
     if(!bill->online[B_ASSEMBLER])return "Power a steam assembler";
     if(!bill->online[B_DEPOT])return "Power a construction depot";
@@ -317,6 +336,15 @@ static const char *order_material(Game *g,const SupplyBill *bill){
     if(crew<=0)return "Need spare drones";
     Sourcing src;sourcing(g,bill,&src);
     const char *why=NULL;
+    // Split a small seed fleet across inputs. A single enormous initial
+    // water order must not monopolize every drone until the lake runs dry.
+    int waiting=0;
+    for(int j=0;j<src.count;j++){
+        SourceRow s=src.rows[j];
+        if(s.kind==SRC_MINE&&s.drone&&s.missing)waiting++;
+    }
+    if(stock&&waiting>1)crew=(crew+min_i(4,waiting)-1)/min_i(4,waiting);
+    crew=min_i(crew,min_i(wing_limit(g),rule.crew));
     for(int j=0;j<src.count;j++){
         SourceRow s=src.rows[j];
         if(s.kind!=SRC_MINE||!s.drone||!s.missing)continue;
@@ -324,8 +352,9 @@ static const char *order_material(Game *g,const SupplyBill *bill){
         for(int k=0;k<MAX_MARKS;k++)
             if(p->wings[k].drones&&mined(p->wings[k].raw)==s.id)working=true;
         if(working){why="Check assigned crews in Dispatch";continue;}
-        bool belt=p->manifest_kind==MAN_CROWN&&s.id==asteroids[p->manifest_id].ore;
-        int target=p->manifest_mine==2&&!belt?max_i(128,s.missing):s.missing;
+        bool belt=!stock&&p->manifest_kind==MAN_CROWN&&s.id==asteroids[p->manifest_id].ore;
+        int target=stock?min_i(max_i(32,crew*24),s.missing):
+            p->manifest_mine==2&&!belt?max_i(128,s.missing):s.missing;
         int n=min_i(target,free_space(g,s.id));
         if(n<1){why="Make room in storage";continue;}
         Point site=belt?belt_site(g->w.seed,p->manifest_id,p->belt_sector):s.site;
@@ -335,6 +364,10 @@ static const char *order_material(Game *g,const SupplyBill *bill){
         if(p->wings[i].drones||(!p->wings[i].charge&&!automation_stock(g,P_BATTERY))){
             why=p->wings[i].drones?"Crew already assigned":"Need a pack above the reserve";continue;
         }
+        if(stock&&!p->wings[i].charge&&fresh_charges(g)<1){
+            why=!p->shipments_left?"One pack held for shipping":"Waiting for a charged crew";
+            continue;
+        }
         Mark old=g->s.marks[i];
         int flags=p->guide_marks;
         Pos radius=p->mark_radius[i];
@@ -343,15 +376,15 @@ static const char *order_material(Game *g,const SupplyBill *bill){
         if(pin!=i)continue;
         // Only automatic Guide pins can travel for a milestone order.
         // Smaller squares spend less time proving a region is empty.
-        bool mobile=!belt&&p->manifest_moves&&(p->guide_marks&(1<<i))&&ground_region(g,i);
+        bool mobile=!belt&&rule.moves&&(p->guide_marks&(1<<i))&&ground_region(g,i);
         if(mobile&&p->mark_radius[i]>256&&!p->ground_radius[s.id])p->mark_radius[i]=256;
         int dock=wing_depot(g,i);
         if(dock<0||!depot_powered(g,&g->s.buildings[dock]))why="Power a depot in range of the mine";
         else{
-            int size=min_i(crew,min_i(n,min_i(wing_limit(g),32)));
+            int size=min_i(crew,n);
             why=wing_order(g,i,s.id,size,n,true);
             if(!why){
-                if(mobile)wing_roam(g,i,p->manifest_moves);
+                if(mobile)wing_roam(g,i,rule.moves);
                 notice(g,0x91e6d7,"Crew %02d   /   %d %s for this order",i+1,n,name_of(s.id));
                 return NULL;
             }
@@ -373,7 +406,7 @@ void tick_manifest(Game *g){
     if(!p->manifest_auto||!supply_unlocked(g)||p->elapsed%6)return;
     SupplyBill bill;
     if(!manifest_bill(g,kind,id,&bill))return;
-    if(p->manifest_mine&&p->elapsed%30==0)g->mining_hold=order_material(g,&bill);
+    if(p->manifest_mine&&p->elapsed%30==0)g->mining_hold=order_material(g,&bill,(MineRule){32,p->manifest_moves});
     g->manifest_recipe=-1;
     g->manifest_status=D_IDLE;
     bool ready=true;
@@ -396,5 +429,62 @@ void tick_manifest(Game *g){
         p->manifest_auto=p->manifest_mine=0;g->mining_hold=NULL;
         g->manifest_status=D_STOCKED;
         notice(g,0x95ecaa,"Materials ready. Open Supplies to review the list.");
+    }
+}
+
+int returning_drones(const Game *g){
+    const Progress *p=&g->s.p;
+    int n=0;
+    for(int i=0;i<MAX_MARKS;i++)if(p->wing_lot[i])n+=p->wings[i].drones;
+    return n;
+}
+
+const char *mine_order(Game *g,int index,int crew,int moves){
+    Progress *p=&g->s.p;
+    if(index<0||index>=p->order_count)return "Set a stock target first.";
+    if(crew){
+        if(!supply_unlocked(g)||!unlocked(g,T_QUANTUM)||g->w.terrain!=PLANET)
+            return "Research Quantum memory and Remote construction on the planet.";
+        if(p->orders[index].paused)return "Resume the stock order first.";
+        if(crew<0||crew>wing_limit(g))return "Choose a valid crew size.";
+        if(moves< -MAX_GROUND_MOVES||moves>MAX_GROUND_MOVES)return "Choose up to 64 moves per crew.";
+    }
+    p->mine_rules[index].crew=crew;
+    p->mine_rules[index].moves=crew?moves:0;
+    g->stock_hold[index]=NULL;
+    return NULL;
+}
+
+void tick_mine_orders(Game *g){
+    Progress *p=&g->s.p;
+    if(!supply_unlocked(g)||!unlocked(g,T_QUANTUM)||g->w.terrain!=PLANET)return;
+    // Only one recipe tree is visited per turn, even at the full 24
+    // active targets. Each assignment is a paid, finite mining order.
+    for(int j=0;j<p->order_count;j++){
+        int i=(p->mine_next+j)%p->order_count;
+        MineRule rule=p->mine_rules[i];
+        Order order=p->orders[i];
+        if(!rule.crew||order.paused)continue;
+        Id id=recipes[order.recipe].out.id;
+        int stock=inventory(g,id)+(id==P_DRONE?returning_drones(g):0);
+        int pending=order_pending(g,id);
+        if(stock>=order.target||pending>=order.target-stock){
+            g->stock_hold[i]=NULL;
+            continue;
+        }
+        p->mine_next=(i+1)%p->order_count;
+        SupplyBill bill;
+        // Feed a small workshop first, then keep four whole Dispatch jobs
+        // supplied. A full target can need more raw materials than there
+        // are pins and tie up every starter drone on the first few ores.
+        int fleet=inventory(g,P_DRONE)+returning_drones(g);
+        int batches=fleet<128?16:128;
+        int goal=min_i(order.target,stock+pending+batches*recipes[order.recipe].out.n);
+        if(!order_bill(g,order.recipe,goal,&bill))return;
+        bool silent=g->silent;
+        g->silent=true;
+        g->stock_hold[i]=order_material(g,&bill,rule);
+        g->silent=silent;
+        return;
     }
 }

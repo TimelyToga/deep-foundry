@@ -45,6 +45,11 @@ void pick_order(App *a,int recipe,int units){
     if(recipe<0||recipe>=recipe_count||!recipes[recipe].machine)return;
     open_panel(a,DISPATCHER);
     a->tab=0;a->sub=1;a->recipe=recipe;a->qty=units;
+    int index=find_order(a,recipe);
+    if(index>=0&&a->g->s.p.orders[index].recipe==recipe&&a->g->s.p.orders[index].target==units){
+        a->sub=0;a->editing=false;a->search[0]=0;a->scroll=max_i(0,index-2);
+        return;
+    }
     snprintf(a->search,sizeof a->search,"%s",name_of(recipes[recipe].out.id));
 }
 static void view_target(App *a,int index){
@@ -157,7 +162,16 @@ static void product_list(App *a,Rect r,bool fuel_queued){
             }else right_text(c,right,row.y+7,BOLD,16,col,status[state]);
             char sz[62];snprintf(sz,sizeof sz,"%d / %d",inventory(g,id),o->target);
             right_text(c,right,row.y+30,MONO,14,MUTED,sz);
-            bar(c,(Rect){x,row.y+34,row.w-226,5},(float)inventory(g,id)/o->target,col);
+            bool auto_mine=p->mine_rules[i].crew>0;
+            int back=auto_mine&&id==P_DRONE?returning_drones(g):0;
+            int bx=x+(auto_mine?27:0);
+            bar(c,(Rect){bx,row.y+34,row.w-226-(bx-x),5},(float)(inventory(g,id)+back)/o->target,col);
+            if(auto_mine){
+                icon(c,P_DRONE,x,row.y+25,22);
+                if(over(a,(Rect){x,row.y+23,27,26}))
+                    tip(a,"Ingredient mining","%s. Up to %d drones per crew. Select Inputs to change mining orders.",
+                        o->paused?"Paused":g->stock_hold[i]?g->stock_hold[i]:"Active",p->mine_rules[i].crew);
+            }
         }
         if(click(a,row)){
             a->modal=0;a->recipe=ri;
@@ -291,12 +305,24 @@ static void target_detail(App *a,Rect r,bool fuel_queued){
     Rect station={x,y+61,w-192,36},inputs={x+w-184,y+61,184,36};
     if(button(a,station,machines[q->machine].name,BLUE,false)){pick_building(a,q->machine);return;}
     machine_art(c,q->machine,x+9,y+66,26,0,0,a->time,false,0);
-    snprintf(buf,sizeof buf,"Inputs for %d",typing&&a->selected?a->selected:a->qty);
+    bool mining=k>=0&&p->mine_rules[k].crew;
+    bool same=mining&&p->orders[k].recipe==ri&&p->orders[k].target==a->qty;
+    if(same&&!typing)snprintf(buf,sizeof buf,"%s",p->orders[k].paused?"Mining paused":"Mining inputs");
+    else snprintf(buf,sizeof buf,"Inputs for %d",typing&&a->selected?a->selected:a->qty);
     if(button(a,inputs,buf,CYAN,true)){review_stock(a,ri,a->qty);return;}
     if(over(a,inputs))tip(a,"Estimate inputs","See materials and stations needed to reach this target. Opening the estimate leaves orders unchanged.");
-    text(c,x,y+110,BOLD,15,CYAN,"STOCK TARGET");
+    bool live=k>=0&&p->orders[k].recipe==ri&&p->orders[k].target==a->qty;
+    if(live){
+        int *once=&p->mine_rules[k].once;
+        Rect behavior={x,y+102,138,27};
+        if(button(a,behavior,*once?"Pause at target":"Keep stocked",*once?GOLD:CYAN,false))*once=!*once;
+        if(over(a,behavior))tip(a,"When the target is reached","%s",*once?
+            "Pause when all units are in the pack. Click to keep replacing items you use.":
+            "Replace items you use. Click to pause automatically when the target is in your pack.");
+    }else text(c,x,y+110,BOLD,15,CYAN,"STOCK TARGET");
     snprintf(buf,sizeof buf,"%s    /    Max %d",typing?"Enter to apply, Esc to cancel":"Click the number to type",cap);
-    right_text(c,x+w,y+110,REG,15,typing?CYAN:MUTED,buf);
+    int help_width=w-148;
+    fit(c,x+w-min_i(help_width,width(REG,15,buf)),y+110,help_width,REG,15,typing?CYAN:MUTED,buf);
     Rect sel={x,y+133,w,36};
     int increment=batch*(a->in.shift?10:1);
     if(button(a,(Rect){sel.x,sel.y,46,36},"-",WHITE,false))a->qty=max_i(1,a->qty-increment);
@@ -337,6 +363,15 @@ static void target_detail(App *a,Rect r,bool fuel_queued){
     }
     const char *hint=refuel?(pending?"Orders resume when spare fuel reaches your pack.":"Review the cost of a manual batch before crafting."):
         drones?"Drones can craft missing ingredients from stored supplies.":"Keep inputs in your pack. The station works at its normal speed.";
+    if(mining&&!refuel){
+        if(!same)hint="Changing the target turns off mining. Existing crews finish.";
+        else if(p->orders[k].paused)hint="Paused. Existing crews will finish their runs.";
+        else if(g->stock_hold[k])hint=g->stock_hold[k];
+        else if(id==P_DRONE&&returning_drones(g)){
+            snprintf(buf,sizeof buf,"%d returning drones count toward this target.",returning_drones(g));
+            hint=buf;
+        }else hint="Spare drones gather ingredients. Select Mining inputs for controls.";
+    }
     fit(c,x,info+38,w,REG,17,MUTED,hint);
     Rect accept={x,bottom-45,w,45};
     if(k>=0){
@@ -361,6 +396,7 @@ static void target_detail(App *a,Rect r,bool fuel_queued){
 }
 
 void dispatch_panel(App *a,Rect area){
+    if(a->tab==4){factory_orders_panel(a,area);return;}
     Canvas *c=&a->screen;Game *g=a->g;
     const char *names[]={"Stock orders","Projects","Signals","Drones"};
     bool planet=g->w.terrain==PLANET&&!g->s.p.sandbox;
@@ -399,7 +435,13 @@ void dispatch_panel(App *a,Rect area){
             snprintf(sum,sizeof sum,"%d drones deployed",n);
         }else snprintf(sum,sizeof sum,"%llu shipments",(unsigned long long)g->s.p.shipments);
     }
-    fit(c,start,area.y+11,end-start,BOLD,16,MUTED,sum);
+    if(!a->tab&&planet){
+        if(button(a,(Rect){start,area.y,min_i(178,end-start),38},"Factory orders",BLUE,false)){
+            stock_contracts(a,0);return;
+        }
+        start+=190;
+    }
+    if(end-start>88)fit(c,start,area.y+11,end-start,BOLD,16,MUTED,sum);
     int w=(area.w-40)/2,y=area.y+57,h=area.h-57;
     Rect l={area.x,y,w,h},r={area.x+area.w-w,y,w,h};
     box(c,area.x+w+19,y,1,h,UI_EDGE);

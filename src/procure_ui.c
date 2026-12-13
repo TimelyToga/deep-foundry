@@ -577,6 +577,10 @@ static void input_source(App *a,Rect r,const SourceRow *row,int kind,int id){
             snprintf(info,sizeof info,"Drones resume at X %lld, Y %lld.",(long long)site.x,(long long)site.y);
         else snprintf(info,sizeof info,"%s",known?"Check for ore before travelling. Veins can run dry.":"Known site depleted. Check the Guide for alternatives.");
         fit(c,x,y+106,w,REG,17,MUTED,info);
+        if(crew>=0&&go.y-y>=201){
+            int height=min_i(98,go.y-y-144);
+            drone_run(a,(Rect){x,y+137+(go.y-y-144-height)/2,w,height},crew);
+        }
         if(button(a,go,"View site",BLUE,false)){
             select_tool(a,DRILL,0);focus_camera(a,view.x,view.y);return;
         }
@@ -619,6 +623,15 @@ static void input_source(App *a,Rect r,const SourceRow *row,int kind,int id){
     }
 }
 
+static void travel_limit(App *a,Rect rect,int *moves){
+    const int choices[]={0,4,-4,16,-16,64,-64};
+    const char *labels[]={"Stay here","East 4","West 4","East 16","West 16","East 64","West 64"};
+    int selected=0;
+    for(int i=1;i<COUNT(choices);i++)if(choices[i]==*moves)selected=i;
+    if(button(a,rect,labels[selected],GOLD,*moves!=0))
+        *moves=choices[(selected+1)%COUNT(choices)];
+    if(over(a,rect))tip(a,"Ground travel per new crew","Each new Guide crew can move that many times after depletion. Moves cost one spare pack each. Active crews keep their limit. Named pins stay put.");
+}
 static void mining_option(App *a,Rect r,int kind){
     Game *g=a->g;Progress *p=&g->s.p;Canvas *c=&a->screen;
     bool enabled=kind&&p->manifest_auto&&!a->sub;
@@ -646,13 +659,7 @@ static void mining_option(App *a,Rect r,int kind){
     Rect toggle={move.x+third+6,bottom,w-2*third-12,38};
     // Set a per-crew limit before spending any packs. Existing crews keep
     // their original limits, including after the order is switched off.
-    const int choices[]={0,4,-4,16,-16,64,-64};
-    const char *labels[]={"Stay here","East 4","West 4","East 16","West 16","East 64","West 64"};
-    int selected=0;
-    for(int i=1;i<COUNT(choices);i++)if(choices[i]==p->manifest_moves)selected=i;
-    if(button(a,move,labels[selected],GOLD,p->manifest_moves!=0))
-        p->manifest_moves=choices[(selected+1)%COUNT(choices)];
-    if(over(a,move))tip(a,"Ground travel per new crew","Each new Guide crew can move that many times after depletion. Moves cost one spare pack each. Active crews keep their limit. Named pins stay put.");
+    travel_limit(a,move,&p->manifest_moves);
     if(on){
         if(button(a,mode,p->manifest_mine==2?"Min. 128":"Exact amount",BLUE,false))
             p->manifest_mine=3-p->manifest_mine;
@@ -755,10 +762,93 @@ static void age_inputs(App *a,Rect area){
     }
 }
 
+static int exact_target(const Progress *p,int recipe,int target){
+    for(int i=0;i<p->order_count;i++)
+        if(p->orders[i].recipe==recipe&&p->orders[i].target==target)return i;
+    return -1;
+}
+
 void review_stock(App *a,int recipe,int target){
     if(recipe<0||recipe>=recipe_count||!recipes[recipe].machine||target<1||target>100000000)return;
+    a->stock_back=a->panel==DISPATCHER&&a->tab==4?(a->sub?a->qty:-a->qty):0;
     open_panel(a,SUPPLIES);
     a->focus=3;a->recipe=recipe;a->qty=target;
+    int k=exact_target(&a->g->s.p,recipe,target);
+    a->stock_draft=(MineRule){min_i(32,wing_limit(a->g)),0};
+    if(k>=0&&a->g->s.p.mine_rules[k].crew)a->stock_draft=a->g->s.p.mine_rules[k];
+}
+
+void close_stock_inputs(App *a){
+    if(a->stock_back){
+        int n=a->stock_back;
+        stock_contracts(a,n>0);a->qty=abs(n);
+    }else pick_order(a,a->recipe,a->qty);
+}
+
+static void stock_mining(App *a,Rect rect,int ri,int target,const SupplyBill *bill){
+    Game *g=a->g;Progress *p=&g->s.p;Canvas *c=&a->screen;
+    Id id=recipes[ri].out.id;
+    int k=exact_target(p,ri,target);
+    bool available=unlocked(g,T_QUANTUM)&&supply_unlocked(g)&&g->w.terrain==PLANET;
+    bool on=k>=0&&p->mine_rules[k].crew,paused=k>=0&&p->orders[k].paused;
+    int x=rect.x+14,y=rect.y+10,w=rect.w-28,bottom=rect.y+rect.h-52;
+    panel_box(c,rect,UI_SHEET,on&&!paused?CYAN:UI_EDGE);
+    char s[144];
+    icon(c,id,x,y,36);
+    fit(c,x+46,y,w-174,BOLD,19,WHITE,name_of(id));
+    right_text(c,x+w,y+3,BOLD,14,on&&!paused?CYAN:DIM,paused?"PAUSED":on?"MINING ON":"STOCK TARGET");
+    int short_n=shortfall(g,bill,id);
+    snprintf(s,sizeof s,"%d stored    /    %d due    /    %d short",inventory(g,id),bill->pending[id],short_n);
+    fit(c,x+46,y+23,w-46,REG,16,MUTED,s);
+    bar(c,(Rect){x,y+50,w,5},(float)(target-short_n)/target,GREEN);
+    if(id==P_DRONE&&on&&over(a,(Rect){x,y,w,60}))
+        tip(a,"Incoming drones","Includes %d on one-time mining runs. Crews maintaining stock stay deployed.",returning_drones(g));
+    if(k<0||!available||(paused&&!on)){
+        const char *info=k<0?"Set this target in Dispatch before assigning crews.":
+            paused?"Resume the order in Dispatch to start mining.":
+            p->sandbox?"Ingredient mining requires an expedition.":"Research Quantum memory and Remote construction to auto-mine.";
+        wrap(c,x,y+70,w,REG,17,MUTED,info);
+        if(button(a,(Rect){x,bottom,w,40},k<0?"Review target":"View order",GOLD,false))pick_order(a,ri,target);
+        return;
+    }
+    int packs=automation_stock(g,P_BATTERY);
+    int fee=!p->shipments_left;
+    if(fee)snprintf(s,sizeof s,"%d spare packs    /    1 to ship    /    %d cuts per pack",packs,wing_pack(g));
+    else snprintf(s,sizeof s,"%d spare packs    /    %d shipments    /    %d cuts per pack",packs,p->shipments_left,wing_pack(g));
+    fit(c,x,y+65,w,BOLD,16,packs<=fee?GOLD:CYAN,s);
+    MineRule *rule=&a->stock_draft;
+    if(on){
+        MineRule m=p->mine_rules[k];
+        if(m.moves)snprintf(s,sizeof s,"Up to %d drones per crew    /    %d moves %s",m.crew,abs(m.moves),m.moves>0?"east":"west");
+        else snprintf(s,sizeof s,"Up to %d drones per crew    /    Stay at each deposit",m.crew);
+        const char *hold=paused?"Paused. Deployed crews finish their current runs.":g->stock_hold[k];
+        fit(c,x,y+90,w,REG,16,hold?GOLD:MUTED,hold?hold:s);
+        Rect crews={x,bottom,(w-6)/2,40},stop={x+(w-6)/2+6,bottom,w-(w-6)/2-6,40};
+        if(button(a,crews,"Dispatch",BLUE,false)){choose_wing(a,-1,0);return;}
+        if(button(a,stop,"Stop mining",CYAN,false)){
+            mine_order(g,k,0,0);
+            notice(g,CYAN,"No new crews. Existing runs and stock orders continue.");
+        }
+        if(over(a,stop))tip(a,"Stop assigning crews","Current setting is %d drones per crew and %d moves. Stop to change it. Paid flights finish.",m.crew,abs(m.moves));
+        return;
+    }
+    fit(c,x,y+90,w,REG,16,MUTED,rule->moves?"Each move costs 1 pack. Your reserve stays protected.":
+         "Crews use depot power and spare packs when stock drops.");
+    int third=(w-12)/3;
+    Rect size={x,bottom,third,40},move={x+third+6,bottom,third,40},start={x+2*third+12,bottom,w-2*third-12,40};
+    snprintf(s,sizeof s,"%d / crew",rule->crew);
+    if(button(a,size,s,BLUE,false)){
+        int cap=wing_limit(g);
+        rule->crew=rule->crew>=cap?min_i(8,cap):min_i(4*rule->crew,cap);
+    }
+    if(over(a,size))tip(a,"Crew limit","Borrow up to %d drones per run. Drones share the available fleet between materials. Each active crew adds up to %d W.",rule->crew,wing_watts(rule->crew));
+    travel_limit(a,move,&rule->moves);
+    if(action(a,start,"Start mining",GOLD,true)){
+        const char *why=mine_order(g,k,rule->crew,rule->moves);
+        if(why)notice(g,RED,"%s",why);
+        else notice(g,CYAN,"Mining on. Drones spend spare packs until stock recovers.");
+    }
+    if(over(a,start))tip(a,"Mine ingredients as needed","Use idle drones, Guide waypoints and powered depots for as long as this order is active. Changing the target stops mining. Dispatch protects your reserve of %d packs.",p->reserve_packs);
 }
 static void stock_inputs(App *a,Rect r){
     Game *g=a->g;Canvas *c=&a->screen;SupplyBill bill;Sourcing src;
@@ -767,7 +857,7 @@ static void stock_inputs(App *a,Rect r){
     const Recipe *q=&recipes[ri];Id id=q->out.id;
     sourcing(g,&bill,&src);
     char s[192];
-    if(button(a,(Rect){x,y,150,35},"<  Stock orders",CYAN,false)){pick_order(a,ri,n);return;}
+    if(button(a,(Rect){x,y,150,35},a->stock_back?"<  Factory orders":"<  Stock orders",CYAN,false)){close_stock_inputs(a);return;}
     snprintf(s,sizeof s,"%s   /   Target %d",name_of(id),n);
     fit(c,x+165,y+3,left-170,BOLD,21,WHITE,s);
     snprintf(s,sizeof s,"%s    /    %d per batch",machines[q->machine].name,q->out.n);
@@ -778,19 +868,10 @@ static void stock_inputs(App *a,Rect r){
     const SourceRow *row=src.count?&src.rows[0]:NULL;
     for(int i=0;i<src.count;i++)if(src.rows[i].id==a->detail)row=&src.rows[i];
     a->detail=row?row->id:0;
-    Rect side={x+left+15,y,w-left-15,h-186};
+    Rect side={x+left+15,y,w-left-15,h-194};
     input_source(a,side,row,0,0);
     if(a->panel!=SUPPLIES)return;
-    Rect summary={side.x,y+h-174,side.w,174};
-    panel_box(c,summary,UI_SHEET,UI_EDGE);
-    int xx=summary.x+15,yy=summary.y+14,ww=summary.w-30;
-    icon(c,id,xx,yy,36);
-    fit(c,xx+48,yy,ww-48,BOLD,20,WHITE,name_of(id));
-    snprintf(s,sizeof s,"%d stored    /    %d queued    /    %d short",inventory(g,id),bill.pending[id],shortfall(g,&bill,id));
-    fit(c,xx+48,yy+25,ww-48,REG,16,MUTED,s);
-    bar(c,(Rect){xx,yy+57,ww,6},(float)(n-shortfall(g,&bill,id))/n,GREEN);
-    fit(c,xx,yy+74,ww,REG,16,MUTED,"Review the target in Dispatch before placing an order.");
-    if(button(a,(Rect){xx,yy+105,ww,40},"Review target",GOLD,false))pick_order(a,ri,n);
+    stock_mining(a,(Rect){side.x,y+h-182,side.w,182},ri,n,&bill);
 }
 void supply_panel(App *a,Rect area){
     Game *g=a->g;Progress *p=&g->s.p;

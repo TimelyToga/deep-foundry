@@ -276,10 +276,22 @@ static bool scene(App *a,const char *name){
             tick_manifest(g);
             a->focus=1;
         }
-    }else if(!strcmp(name,"ground")||!strcmp(name,"agelot")||!strcmp(name,"stockinputs")||!strcmp(name,"jam")){
+    }else if(!strcmp(name,"refinery")||!strcmp(name,"foundry")||!strcmp(name,"millplan")||!strcmp(name,"fuelplan")){
+        drone_scene(a,"wings");
+        Game *g=a->g;
+        g->s.p.tier=TIERS-1;memset(g->s.p.tech,1,sizeof g->s.p.tech);
+        g->s.p.reserve_packs=2;
+        g->s.p.amount[P_BATTERY]=4;g->s.p.amount[P_DRONE]=24;
+        if(!strcmp(name,"millplan")||!strcmp(name,"fuelplan"))factory_blueprint(a,!strcmp(name,"millplan"));
+        else{
+            stock_contracts(a,!strcmp(name,"foundry"));
+            if(a->sub)a->qty=24576;
+        }
+        a->paused=true;
+    }else if(!strcmp(name,"ground")||!strcmp(name,"agelot")||!strcmp(name,"stockinputs")||!strcmp(name,"minestock")||!strcmp(name,"jam")){
         Game *g=a->g;
         drone_scene(a,"wings");
-        if(!strcmp(name,"stockinputs")){
+        if(!strcmp(name,"stockinputs")||!strcmp(name,"minestock")){
             g->s.p.tier=TIERS-1;
             memset(g->s.p.tech,1,sizeof g->s.p.tech);
             g->s.p.orbital[2]=16;
@@ -290,6 +302,11 @@ static bool scene(App *a,const char *name){
                 Building *b=place(g,i,x,-16,0,false);if(b)b->fraction=100;
             }
             for(int i=0;i<recipe_count;i++)if(recipes[i].out.id==P_DRONE&&recipes[i].out.n==12){
+                if(!strcmp(name,"minestock")){
+                    g->s.p.reserve_packs=2;
+                    if(order_set(g,i,24576)||mine_order(g,0,128,16))return false;
+                    if(wing_order(g,0,M_CU_ORE,16,384,true)||wing_roam(g,0,16))return false;
+                }
                 review_stock(a,i,24576);break;
             }
         }else if(!strcmp(name,"jam")){
@@ -542,6 +559,10 @@ static void tap_at(App *a,int x,int y){
 #include "../tests/experiment_input.h"
 #include "../tests/order_inputs.h"
 #include "../tests/mining_input.h"
+#include "../tests/night_shift.h"
+#include "../tests/flow_view.h"
+#include "../tests/mill_plans.h"
+#include "../tests/contract_input.h"
 static int orbit_input(App *a){
     Game *g=a->g;
     int w=bound(a->screen.w-92,984,1184),h=bound(a->screen.h-80,616,812);
@@ -854,6 +875,10 @@ static int selftest(App *a){
     VERIFY(!experiment_input(a));
     VERIFY(!order_inputs_input(a));
     VERIFY(!mining_input(a));
+    VERIFY(!night_shift_input(a));
+    VERIFY(!flow_view_input(a));
+    VERIFY(!mill_plans_input(a));
+    VERIFY(!contract_input(a));
     VERIFY(!creative_plans_input(a));
     VERIFY(!orbit_input(a));
     VERIFY(!logistics_input(a));
@@ -874,7 +899,7 @@ int game_diagnostics(App *a,const char *capture,const char *image,const char *ga
             "palette","controls","survey","mine","station","fleet","plans","night","beacon","deep","islands","projects","orders","restock",
             "lab0","lab1","lab2","lab3","lab4","lab5","lab6","lab7","lab8","lab9","scope","traces","casting","monitor","annex","belt0","belt2","belt4","belt7","port1","constellation","circuit","switches","sensor","keys","supplies","manifest","inputs","powerloss","crown","crownready","ring","shipyard",
             "lab10","lab11","lab12","lab13","lab14","lab15","lab16","lab17","lab18","lab19",
-            "workshop","lab20","lab21","lab22","lab23","lab24","lab25","lab26","lab27","lab28","lab29","district","pause","orbit","ending","ground","agelot","stockinputs","jam",
+            "workshop","lab20","lab21","lab22","lab23","lab24","lab25","lab26","lab27","lab28","lab29","district","pause","orbit","ending","ground","agelot","stockinputs","minestock","jam","refinery","foundry","millplan","fuelplan",
             "portship0","portship1ready","portship2","portship3launch","portship3fleet","outposts","ringdrop","redeploy","rain","covered","cells","workorder","fieldsite",
             "relay0","relay2","relay7","signals","relay2online","drones","wings","working","dronefield"};
         for(int j=0;j<COUNT(scenes);j++){

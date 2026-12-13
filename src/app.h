@@ -67,6 +67,8 @@ typedef struct App {
     uint64_t last_saved;
     bool pending_save, resume_started,wing_once;
     int wing_step,ground_moves,ground_original,age_lot;
+    MineRule stock_draft;
+    int stock_back; // signed target when inspecting a Factory orders recipe
     Id quoted_ore;
     uint64_t quoted_tick;
     int site_cursor;
@@ -122,6 +124,7 @@ void choose_circuit(App *a,Id id);
 void circuit_panel(App *a,Rect area);
 void supply_panel(App *a,Rect area);
 void review_stock(App *a,int recipe,int target);
+void close_stock_inputs(App *a);
 bool stock_input(App *a);
 void plan_trip(App *a,Id item,int more,Point site);
 void circuit_hud(App *a);
@@ -172,6 +175,10 @@ void draw_prospect(App *a,Rect r,int site);
 bool lab_catalog(App *a,const char *path);
 bool lab_card(App *a,int index,Rect r);
 void dispatch_panel(App *a,Rect area);
+void stock_contracts(App *a,int plan);
+void factory_orders_panel(App *a,Rect area);
+void factory_blueprint(App *a,int plan);
+void drone_run(App *a,Rect rect,int i);
 void relay_hud(App *a);
 void relay_panel(App *a,Rect l,Rect r);
 void drone_panel(App *a,Rect l,Rect r);

@@ -16,6 +16,18 @@ In **J → Stock orders**, select a recipe. Click the quantity, type a target an
 
 The list estimates a whole production run. Actual jobs can use smaller batches or different intermediate recipes as supplies change. Check the [measured factory run](foundry.md) for the materials consumed by one complete order. Allow extra fuel for shipping and drilling.
 
+## Mine inputs for a stock target
+
+Once you have **Remote construction** and **Quantum memory**, select a saved target and open **Inputs**. Choose the maximum drones per crew, whether crews can move past empty deposits, then **Start mining**. The factory uses spare drones, charged depots and cell packs above your reserve. An order stays active until you pause it, remove it, change its target or turn mining off.
+
+![A stock order borrowing drones for mining](starfall/minestock.png)
+
+- Dispatch plans up to 16 batches ahead for a fleet below 128, then up to 128 batches. The estimate on screen is for the whole target. Returning drones count toward a drone order with automatic mining enabled.
+- A new crew can use only the available drones. Dispatch splits a small fleet between materials. Each run orders at most 24 loads or 32 units, whichever is greater. A crew cannot exceed the remaining shortage or free storage.
+- An active crew keeps its assignment when you change or stop a rule. In **J → Drones**, you can pause a crew or recall it after its cargo arrives.
+- **Keep stocked** replaces items as you use them. Change it to **Pause at target** to stop new jobs when the product reaches storage. The materials for existing jobs have already been paid.
+- The [factory orders](mill-plans.md) panel can set up several targets in one step. A changed target appears in gold. Starting replaces those settings and resumes those orders. Other stock targets and your reserve stay unchanged.
+
 ## Gather for one order
 
 Open **Supplies → Inputs** for the current construction bill or selected milestone. The list estimates how much more to gather for the entire bill. If a mine already has an order for some of that amount, the remaining shortage excludes those units. A zero shortage on a mine row means assigned crews or depot cargo cover it. Check the crew if deliveries stop.

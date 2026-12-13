@@ -22,19 +22,29 @@ On a Mac with the development libraries installed, run `make app` and open `buil
 
 The first age teaches firing, smelting and casting. Steam opens the first production lines. Industrial power, chemistry and electronics lead to field construction, fusion, fold gates and the shipyard. The campaign has eight Hub deliveries, a 64-node technology tree including the starting node, 545 recipes and 52 building types. After the signal, build four sets of sixteen orbital modules, finish eight sections of the Crown and launch four classes of interstellar ships.
 
-- **G** shows the next paid step. **Plan trips** estimates what you still need for the age. When **Trip for 40** appears beside a smaller request, choose it to keep tracking that material through the next few jobs. **C** can queue an entire chain. The queue reserves inputs, uses available machines and returns unused materials on cancellation.
+- **G** shows the next paid step. **Plan trips** estimates what you still need for the age. When **Trip for 40** appears beside a smaller request, choose it to keep tracking that material through the next few jobs. **C** can queue an entire chain. The queue reserves inputs, uses available machines and returns unused materials on cancellation. The Guide can [suggest a trip while you wait](docs/night-shift.md).
 - **T** opens research. **Tunnel lights** improves storage, reach and drilling. **Courier thrusters** makes deep shafts easier to climb. Both are available before the first delivery.
-- **L** opens ten layouts plus your saved designs. Upgrades cost plates. Expedition blueprints transfer settings and start with empty tanks. Ctrl-click to [send it to a powered depot](docs/fieldwork.md). Hold Shift too to pay for excavation.
+- **L** opens twelve layouts plus your saved designs. Upgrades cost plates. Expedition blueprints transfer settings and start with empty tanks. Ctrl-click to [send it to a powered depot](docs/fieldwork.md). Hold Shift too to pay for excavation.
 - **U** opens [Supplies](docs/construction.md). Prepare one study, delivery or launch, or fill multiple building plans. With a research bench, **Craft set** combines several missing parts in one paid order. **Inputs** shows missing materials, station requirements and [mining orders](docs/sourcing.md).
-- **J** sets stock targets and tracks eight optional factory projects. Restocking needs a steam assembler, working stations, materials and shipping fuel. Click the target to type a quantity, then select **Inputs** to estimate the raw materials. See [how to build 24,576 drones](docs/foundry.md).
+- **J** sets stock targets and tracks eight optional factory projects. Restocking needs a steam assembler, working stations, materials and shipping fuel. Click the target to type a quantity, then select **Inputs** to estimate the raw materials. After Quantum memory, choose **Start mining** to let spare drones fetch ingredients from the planet.
 - When drilling fills storage, **E** selects the blocking material. Move it into production, add a field crate or choose **Discard excess** for that material. If a solar array stops, inspect its four strips with **F**. A glass cover keeps shallow rain off the array.
 - **J → Signals** tracks eight field stations. Solve a physical puzzle in each station, pay for the repair and open a return route. Every connection extends all bores.
 - **J → Drones** assigns mining crews to named regions. A crew takes cell packs and power. Drones mine real deposits and deliver to a construction depot. The largest fleet supports [2,048 drones in each of twelve regions](docs/armada.md). Set a fuel reserve in Dispatch to leave packs for personal travel. Choose **East** or **West** to [continue mining when a deposit runs out](docs/ground.md). Each move costs a spare pack.
-- **N** shows production, blocked machines and power networks. Select a region on **M** to manage part of the fleet. Set drill filters and upgrade or pause groups.
+- **N → Flow** shows a [minute of production and pack history](docs/flow.md). Find falling stock, inspect the queue and jump to stalled machines. **N** also shows blocked machines and power networks. Select a region on **M** to manage part of the fleet. Set drill filters and upgrade or pause groups.
 - **O** launches orbital modules after the Hub receives a reply. They improve solar output at night, bore reach, storage, construction range and station speed.
 - **O → Asteroid belt** opens the [Crown and Starport](docs/starport.md). Each ship needs two mines, manufactured parts and sustained grid power. Complete the Crown to open paid routes between sectors. **Starport → Mine fleet** splits the next ship’s ore order among crews and estimates the additional power and packs.
 
 - **Mine fleet → Outposts** sends up to twelve depots from one screen. Review the sites, parts and power first. A delivery spends a drone and two spare packs per site. You still pay for the machines and upgrades. See the [twelve-outpost run](docs/settlement.md) for a ship supplied by 24,576 drones.
+
+### Let the factory build its own fleet
+
+After **Remote construction** and **Quantum memory**, press **L** to [place a factory](docs/mill-plans.md). Supply the machines, upgrades and power. Use **J → Stock orders → Factory orders** to review the recipes, choose a target and start paid mining.
+
+![Reviewing the three orders for a drone foundry](docs/starfall/foundry.png)
+
+- The [Cell refinery](docs/refinery.md) mines its own ingredients. Keep at least two spare packs above your personal reserve to start it.
+- The [Drone foundry](docs/mill.md) grew from 24 to 24,576 drones in 11 minutes 58 seconds of simulation on seed 2177. The trial started with an equipped 67-site factory and 16 heliostats. It mined 58,825 cells and paid for each shipment. The drone order pauses at the target. Fuel and chips stay on order.
+- For a factory with raw materials already in storage, see [the 116-machine production run](docs/foundry.md).
 
 [First repair and production recipes](docs/economy.md) · [Machine layouts and logistics](docs/automation.md) · [Campaign balance tests](docs/balance.md) · [20,000-site test](docs/scale.md)
 
@@ -94,4 +104,4 @@ make screenshots
 
 `make verify` runs the engine tests, synthetic input checks and hidden SDL loops. `make bench` measures simulation and CPU rendering without display presentation or audio. The 20,000-site stress fixture uses real ore, steam, generation and transport with simplified machine footprints. The solar mine uses all building footprints.
 
-For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.6 loads saves from 1.0 through 1.5. It stores the route and remaining moves of each crew. Keep a copy before opening an old world if you plan to run the older app again.
+For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.7 loads saves from 1.0 through 1.6. Existing stock orders keep their settings. Ingredient mining starts off for those orders. Keep a copy before opening an old world if you plan to run the older app again.

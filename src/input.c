@@ -152,7 +152,8 @@ void controls(App *a){
         if(a->ui_off){a->ui_off=false;return;}
         if(a->panel==ORBIT&&a->sub==3)close_outposts(a);
         else if((a->panel==SUPPLIES||(a->panel==ORBIT&&a->sub==2))&&a->modal)a->modal=0;
-        else if(a->panel==SUPPLIES&&a->focus==3)pick_order(a,a->recipe,a->qty);
+        else if(a->panel==SUPPLIES&&a->focus==3)close_stock_inputs(a);
+        else if(a->panel==DISPATCHER&&a->tab==4)open_panel(a,DISPATCHER);
         else if(a->panel!=CLOSED)open_panel(a,CLOSED);
         else if(a->dragging||a->tool==BUILD||a->tool==SELECT||a->tool==PASTE||a->tool==REMOVE)
             select_tool(a,g->s.p.sandbox?PAINT:DRILL,a->material);

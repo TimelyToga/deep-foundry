@@ -1,0 +1,54 @@
+#pragma once
+
+static int contract_input(App *a){
+    Game *g=a->g;
+    int w=bound(a->screen.w-92,984,1184)-44,h=bound(a->screen.h-80,616,812)-119;
+    int x=(a->screen.w-w)/2,y=(a->screen.h-h-119)/2+74,right=x+w,bottom=y+h;
+    int side=x+w*56/100+29;
+    new_game(a,2177,false,PLANET,-1);
+    Progress *p=&g->s.p;
+    p->tier=TIERS-1;
+    memset(p->tech,1,sizeof p->tech);
+    p->orbital[2]=16;
+    p->reserve_packs=2;
+    gain(g,P_DRONE,24);gain(g,P_BATTERY,4);
+    a->paused=true;
+    tap(a,SDL_SCANCODE_J);
+    tap_at(a,x+620,y+18);
+    VERIFY(a->panel==DISPATCHER&&a->tab==4&&!a->sub&&a->qty==32);
+    tap_at(a,x+350,y+18);
+    tap_at(a,right-48,y+91);
+    VERIFY(a->sub==1&&a->qty==24576&&!p->order_count);
+    tap_at(a,right-100,y+154);
+    VERIFY(a->panel==SUPPLIES&&a->qty==64&&!p->order_count);
+    tap(a,SDL_SCANCODE_ESCAPE);
+    VERIFY(a->panel==DISPATCHER&&a->tab==4&&a->sub==1&&a->qty==24576&&!p->order_count);
+    tap_at(a,right-70,bottom-23);
+    VERIFY(a->panel==DISPATCHER&&!a->tab&&!a->sub&&a->qty==24576);
+    VERIFY(p->order_count==3&&p->orders[2].recipe==a->recipe&&p->mine_rules[2].once);
+    VERIFY(p->mine_rules[2].moves==64&&p->mine_rules[2].crew==256);
+    VERIFY(inventory(g,P_BATTERY)==4&&inventory(g,P_DRONE)==24&&!p->shipments&&!g->s.job_count);
+    int panelx=right-(w-40)/2;
+    tap_at(a,panelx+63,y+171);
+    VERIFY(!p->mine_rules[2].once);
+    tap_at(a,panelx+63,y+171);
+    VERIFY(p->mine_rules[2].once);
+    tap_at(a,right-55,y+134);
+    VERIFY(a->panel==SUPPLIES&&a->focus==3);
+    tap_at(a,right-72,bottom-34);
+    VERIFY(p->order_count==3&&!p->mine_rules[2].crew&&!p->mine_rules[2].moves&&p->mine_rules[2].once);
+    tap_at(a,side+39,bottom-34);
+    tap_at(a,(side+right)/2,bottom-34);
+    VERIFY(!p->mine_rules[2].crew&&a->stock_draft.crew==8&&a->stock_draft.moves==-64);
+    tap_at(a,right-60,bottom-34);
+    VERIFY(p->mine_rules[2].crew==8&&p->mine_rules[2].moves==-64);
+    tap(a,SDL_SCANCODE_ESCAPE);
+    VERIFY(a->panel==DISPATCHER&&!a->tab&&!a->sub&&a->qty==24576);
+    tap_at(a,right-153,bottom-27);
+    VERIFY(p->orders[2].paused);
+    VERIFY(save_slot(a,3)&&load_slot(a,3));
+    VERIFY(p->orders[2].paused&&p->mine_rules[2].crew==8&&p->mine_rules[2].moves==-64);
+    VERIFY(p->mine_rules[2].once&&p->reserve_packs==2);
+    puts("Factory orders, mining controls, automatic pause, reserve and reload passed.");
+    return 0;
+}

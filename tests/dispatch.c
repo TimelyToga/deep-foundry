@@ -208,11 +208,11 @@ static bool waste(Game *g) {
     CHECK(!p->shipments&&g->order_status[0]==D_FUEL&&!g->s.job_count);
     p->reserve_packs=1;
     play(g,20);
-    CHECK(!p->shipments&&g->order_status[0]==D_FULL&&g->order_blocked[0]==M_ASH);
+    CHECK(!p->shipments&&!g->shipping_packs&&g->order_status[0]==D_FULL&&g->order_blocked[0]==M_ASH);
     CHECK(!g->s.job_count&&inventory(g,M_CLAY)==30&&inventory(g,P_BATTERY)==2);
     p->amount[M_ASH]--;
     play(g,60);
-    CHECK(inventory(g,M_BRICK)==10&&inventory(g,P_BATTERY)==1&&p->shipments==1);
+    CHECK(inventory(g,M_BRICK)==10&&inventory(g,P_BATTERY)==1&&p->shipments==1&&g->shipping_packs==1);
     CHECK(!g->s.job_count&&g->order_status[0]==D_FULL&&p->shipments_left==31);
     CHECK(reload(g)&&p->reserve_packs==1);
     // If the bin fills while a paid order runs, identify the actual output.

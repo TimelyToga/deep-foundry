@@ -15,6 +15,8 @@ typedef struct {
     bool recursive,scout,wood_recipe;
     Id item;
     Point site,mine;
+    Stack supply;
+    bool drones;
     char title[72], hint[128], context[128];
 } Step;
 
@@ -315,6 +317,46 @@ static void inspect(App *a,Step *s,int kind,Building *b) {
     snprintf(s->hint,sizeof s->hint,"%s",hint);
 }
 
+// Only quote work the player can start here. The forecast already subtracts
+// paid jobs and deliveries. Leave room in the pack for their future outputs.
+// Keep this separate from s->site: the HUD has no target until the player opts in.
+static bool supply_during_wait(App *a,Step *s) {
+    Game *g=a->g;
+    if(a->panel!=GUIDE||!g->s.p.tier||a->age!=rank_of(g)||g->w.terrain!=PLANET)return false;
+    Sourcing forecast;
+    age_sourcing(g,&forecast);
+    bool crews=unlocked(g,T_DRONES)&&g->placed[B_DEPOT]&&inventory(g,P_DRONE);
+    int64_t cuts=(int64_t)automation_stock(g,P_BATTERY)*wing_pack(g);
+    for(int i=0;i<forecast.count;i++){
+        const SourceRow *row=&forecast.rows[i];
+        Id id=row->id;
+        if(row->missing<=s->supply.n)continue;
+        int room=free_space(g,id)-pending(g,id);
+        if(room<=row->incoming)continue;
+        int n=min_i(row->missing,room-row->incoming);
+        Point site;
+        if(n<=s->supply.n||!drill_site(g,id,row->site,&site))continue;
+        Point mine=ground_origin(g,id,site);
+        bool drones=false;
+        if(crews&&row->drone){
+            int mark=guide_mine(g,mine,id,false);
+            if(mark>=0&&!g->s.p.wings[mark].drones&&cuts+g->s.p.wings[mark].charge>=n){
+                int dock=depot_for_site(g,mine);
+                drones=dock>=0&&depot_powered(g,&g->s.buildings[dock]);
+            }
+        }
+        if(!drones&&!check_range(a,site.x,site.y))continue;
+        s->supply=(Stack){id,n};
+        s->mine=drones?mine:site;
+        s->drones=drones;
+    }
+    return s->supply.id!=0;
+}
+
+static const char *supply_hint(const Step *s){
+    return s->drones?"Preview a drone order for this age.":"Gather supplies within drill range.";
+}
+
 static void wait_job(App *a,Step *s) {
     Game *g=a->g;
     s->kind=WAIT_JOB;
@@ -347,6 +389,11 @@ static void wait_job(App *a,Step *s) {
         else if (b && b->fraction<80) {
             snprintf(s->hint,sizeof s->hint,"Power at %d%%. Place more arrays within 6 tiles or run a turbine.",b->fraction);
             s->build=B_SOLAR;
+        } else if (supply_during_wait(a,s)) {
+            if(j->count>1)
+                snprintf(s->hint,sizeof s->hint,"Step %d of %d. Making %s.\n%s",j->step+1,j->count,
+                         name_of(r->out.id),supply_hint(s));
+            else snprintf(s->hint,sizeof s->hint,"Finished goods go into your pack.\n%s",supply_hint(s));
         } else if (j->count>1)
             snprintf(s->hint,sizeof s->hint,"Step %d of %d. Making %s. Press %s to speed up.",j->step+1,j->count,
                      name_of(r->out.id),binding(a,"Faster"));
@@ -503,6 +550,8 @@ static Step instruction(App *a) {
                 snprintf(s.title, sizeof s.title, "%s", t->name);
                 if (busy && a->paused)
                     snprintf(s.hint,sizeof s.hint,"Press %s to resume research.",binding(a,"Pause time"));
+                else if (busy && supply_during_wait(a,&s))
+                    snprintf(s.hint,sizeof s.hint,"%d seconds left. %s",(p->research_left+29)/30,supply_hint(&s));
                 else if (busy && unlocked(g,T_LOGISTICS))
                     snprintf(s.hint,sizeof s.hint,"%d seconds left. Press %s to set stock targets while you wait.",
                              (p->research_left+29)/30,binding(a,"Dispatch"));
@@ -917,6 +966,17 @@ static void next_action(App *a,Rect r,int age) {
         if (over(a,second)) tip(a,"Dispatch","Set a target for %s. Each shipment uses parts and %s.",
             name_of(recipes[s.index].out.id),unlocked(g,T_NETWORK)?"cell pack charge":"steam");
         if (button(a,second,name,CYAN,false)) pick_order(a,s.index,units);
+    } else if (s.supply.id) {
+        Id id=s.supply.id;
+        int n=s.supply.n;
+        snprintf(name,sizeof name,"%s %d %s",s.drones?"Drones for":"Track",n,name_of(id));
+        if(over(a,second))tip(a,"While you wait",s.drones?
+            "Review a one-time order for %d %s in Dispatch. This can reuse an idle Guide waypoint. Confirm there to send drones.":
+            "Equip the drill and track %d more %s for this age. You can end the trip in the Guide.",n,name_of(id));
+        if(button(a,second,name,CYAN,false)){
+            if(s.drones)mine_lot(a,guide_mine(g,s.mine,id,true),id,n);
+            else plan_trip(a,id,n,s.mine);
+        }
     } else if ((s.kind==WAIT_JOB || s.kind==WAIT_TECH || (s.kind==GATHER && s.amount>=24)) && g->s.p.tier>0) {
         if (button(a,second,"Dispatch",CYAN,false)) open_panel(a,DISPATCHER);
     } else if (s.kind==STUDY && can_research(g,s.index)) {
