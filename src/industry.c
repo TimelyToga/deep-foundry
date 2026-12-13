@@ -147,6 +147,7 @@ static void shortcuts(App *a,Rect r,int tool,int id){
         int x=r.x+i*r.w/POINTS,w=r.w/POINTS-3;
         Rect cell={x,r.y+21,w,36};
         bool active=s.tool==tool&&s.id==id;
+        if(active&&tool==PAINT&&circuit_modes(id))active=s.mode==a->paint_mode[id]&&s.turn==a->paint_turn[id];
         if(tile(a,cell,active))assign_shortcut(a,i,tool,id);
         int left=x+w-24;
         if(s.tool==PAINT)icon(c,s.id,left,cell.y+7,22);
@@ -412,7 +413,13 @@ static void item_detail(App *a,Rect r,Id id){
             if(button(a,toggle,waste?"Discard excess":"Keep excess",waste?RED:CYAN,waste))g->s.p.discard_excess[id]=!waste;
             if(over(a,toggle))tip(a,"When storage is full",waste?"Drilling destroys excess %s. Click to leave it in the ground.":"More %s stays in the world. Click to discard excess when drilling.",name_of(id));
         }
-        if(action(a,(Rect){r.x,bottom-40,brush_w,40},paint?"Equip brush":"No stock to paint with",GOLD,paint)){
+        if(circuit_modes(id)){
+            brush_w-=116;
+            if(button(a,(Rect){r.x+brush_w+8,bottom-40,108,40},"Configure",CYAN,false)){
+                choose_circuit(a,id);return;
+            }
+        }
+        if(action(a,(Rect){r.x,bottom-40,brush_w,40},paint?"Equip brush":"No stock",GOLD,paint)){
             select_tool(a,PAINT,id);return;
         }
     }
@@ -597,7 +604,9 @@ static void queue_list(App *a,Rect r){
         }
         if(over(a,cancel))tip(a,"Cancel order","Returns unused ingredients and completed parts to storage.");
         card.w-=92;
+        Id full=job->ticks==1?blocked_output(g,step):0;
         if(tile(a,card,a->recipe==job->recipe)){
+            if(full){pick_item(a,full);return;}
             a->recipe=job->recipe;a->qty=1;a->industry->until=0;
         }
         int x=card.x+55,y=card.y+card.h/2;
@@ -616,9 +625,11 @@ static void queue_list(App *a,Rect r){
         }
         snprintf(s,sizeof s,"%d/%d   %s   /   %s",job->step+1,job->count,name_of(step->out.id),
             hand_wait?"Waiting for handwork":wait?b?status_name[b->status]:"Waiting for station":machines[step->machine].name);
-        fit(c,x,y-3,card.w-64,REG,16,wait||hand_wait?GOLD:CYAN,s);
+        if(full)snprintf(s,sizeof s,"%s full   /   Open pack  >",name_of(full));
+        fit(c,x,y-3,card.w-64,REG,16,full||wait||hand_wait?GOLD:CYAN,s);
         bar(c,(Rect){x,y+20,card.w-68,4},(float)(ticks-job->ticks)/max_i(1,ticks),CYAN);
-        if(over(a,card))tip(a,name_of(final->out.id),"Step %d of %d. %d batches of %s left in this step.",
+        if(full&&over(a,card))tip(a,"No room for output","Make space for %s or build another crate. The job will resume automatically.",name_of(full));
+        else if(over(a,card))tip(a,name_of(final->out.id),"Step %d of %d. %d batches of %s left in this step.",
             job->step+1,job->count,job->steps[job->step].batches,name_of(step->out.id));
     }
 }
@@ -1039,11 +1050,18 @@ static void overview(App *a,Rect r,Building *b){
     text(c,r.x,y,BOLD,16,GOLD,"OPERATION");
     y+=26+wrap(c,r.x,y+26,r.w,REG,19,WHITE,machines[k].help)+16;
     int job=station_job(g,b);
+    char signal[168];
+    if(k==B_SENSOR||k==B_SWITCH){
+        int back=b->dir^2;
+        Pos u=b->x+8+dx[back]*(dx[back]<0?9:8),v=b->y+8+dy[back]*(dy[back]<0?9:8);
+        snprintf(signal,sizeof signal,"%s. Connect trace wire at %lld, %lld. %s",b->signal?"Signal high":"Signal low",
+                 (long long)u,(long long)v,k==B_SWITCH?"One pulse keeps the switch on for 20 ticks.":"Use Z to route pulses through a gate.");
+    }
     const char *details=job>=0?"A queued order is using this station. It draws from your pack and returns products there.":
         k>=B_KILN_ROOM?"Use the controller as one wall. Enclose 4 to 1024 cells at its front face. Keep every wall within 32 cells.":
         processor(k)?"Pick a recipe or leave it on automatic. Supply the input slots by hand or from a belt. Collect products from the last four slots.":
         k==B_DRILL?"Each unit of steam mines eight cells. An upgraded bore with electric power can also run without steam.":
-        k==B_SENSOR||k==B_SWITCH?(b->signal?"Signal high":"Signal low"):
+        k==B_SENSOR||k==B_SWITCH?signal:
         k==B_CRATE?"Each field crate adds 256 units of base capacity per item, in addition to its local slots.":
         k==B_SUPPLY?"Set a filter to select the item. Put a belt or receiving machine in front of the terminal.":
         k==B_WARP?"The filter selects both the channel and the item sent. Clear it to send any cargo to an unfiltered gate.":

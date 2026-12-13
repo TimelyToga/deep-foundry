@@ -1,4 +1,4 @@
-#include "world.h"
+#include "circuit.h"
 
 // A step freezes its work list first. Writes feed the NEXT list. The moved
 // mask prevents a particle receiving another turn on crossing a chunk edge.
@@ -137,8 +137,13 @@ static void field(Grid *g, int x, int y, Cell *p) {
     uint32_t time = w->tick;
     // Solid fields are local. Only edge pixels of a painted mass do work.
     if (frozen(g, x, y)) return;
-    if (ref(g, x + 1, y)->id == id && ref(g, x - 1, y)->id == id && ref(g, x, y - 1)->id == id &&
-        ref(g, x, y + 1)->id == id)
+    if (id == M_SUNSTONE && circuit_setting(*p)) {
+        // Pulses arrive in the particle pass, after every field has run.
+        if (!p->vy) return;
+        p->vy = 0;
+        mark(g, x, y, false);
+    } else if (ref(g, x + 1, y)->id == id && ref(g, x - 1, y)->id == id &&
+               ref(g, x, y - 1)->id == id && ref(g, x, y + 1)->id == id)
         return;
     schedule(g, x, y);
     switch (id) {
@@ -166,7 +171,7 @@ static void field(Grid *g, int x, int y, Cell *p) {
                 if (ref(g,x,y-1)->id != M_STARDUST || frozen(g,x,y-1)) break;
                 change(g,x,y-1,cell(M_AIR));
             }
-            sample.vx = 2;
+            if (sample.vx < 64 || !circuit_modes(sample.id)) sample.vx = 2;
             change(g, x + 1, y, sample);
         }
         break;
@@ -179,13 +184,17 @@ static void field(Grid *g, int x, int y, Cell *p) {
             change(g, x, y - 1, a);
         }
         break;
-    case M_SUNSTONE:
-        if (!ref(g, x + 1, y)->id && time % 6 == 0) {
+    case M_SUNSTONE: {
+        int k = circuit_turn(*p);
+        int u = x + xstep[k], v = y + ystep[k];
+        if ((time % 6 == 0 || circuit_setting(*p)) && !ref(g, u, v)->id) {
             Cell a = cell(M_BEAM);
-            a.vx = 1;
-            change(g, x + 1, y, a);
+            a.vx = xstep[k];
+            a.vy = ystep[k];
+            change(g, u, v, a);
         }
         break;
+    }
     case M_FLOAT:
     case M_MAGNET:
     case M_REPULSOR:
@@ -228,34 +237,96 @@ static void field(Grid *g, int x, int y, Cell *p) {
     }
 }
 
-static void energize(Grid *g, int x, int y, Id source, int t) {
+// k is the direction the pulse is travelling, east first, clockwise.
+// Passive wires retain their 12 tick refractory period. Logic ports collect
+// independent arrivals without marking the gate moved or losing other inputs.
+static void receive(Grid *g, int x, int y, Cell *q, int k, bool light) {
+    if (q->id == M_DIODE) {
+        int port = (k + 4 - circuit_turn(*q)) & 3;
+        if (circuit_setting(*q)) {
+            if (port < 2) {
+                q->vy |= 1 << port;
+                mark(g, x, y, false);
+            }
+            return;
+        }
+        if (port) return;
+    } else if (q->id == M_SOLAR && circuit_setting(*q)) {
+        if (!light || circuit_setting(*q) != 1 || k != circuit_turn(*q)) return;
+    } else if (q->id == M_SUNSTONE) {
+        if (circuit_setting(*q) && k == circuit_turn(*q)) {
+            q->vy = 1;
+            mark(g, x, y, false);
+        }
+        return;
+    }
+    if (q->aux) return;
+    q->aux = 12;
+    mark(g, x, y, true);
+    if (!light && (q->id == M_NEON || q->id == M_ARGON)) q->t = 220;
+}
+
+static void energize(Grid *g, int x, int y, Id source, int output) {
     for (int k = 0; k < 4; k++) {
-        if (source == M_DIODE && k != 0) continue;
+        if (output >= 0 && k != output) continue;
         int u = x + xstep[k], v = y + ystep[k];
         Cell *q = ref(g, u, v);
         if (busy(g, u, v) || q->id == M_FRAME) continue;
-        if (has(q->id, WIRE) && q->aux == 0 && (q->id != M_DIODE || k == 0)) {
-            q->aux = 12;
-            mark(g, u, v, true);
-            if (q->id == M_NEON || q->id == M_ARGON) q->t = 220;
-        }
+        if (has(q->id, WIRE) || q->id == M_SUNSTONE) receive(g, u, v, q, k, false);
         if (source == M_HEATER || source == M_COOLER) {
             if (q->id && !has(q->id, WIRE | PROOF)) {
                 q->t = cap_temp(q->t + (source == M_HEATER ? 550 : -100));
                 mark(g, u, v, false);
             }
         }
-        if (has(q->id, FLASH) && t > 0) {
+        if (has(q->id, FLASH)) {
             change(g, u, v, cell(M_FIRE));
             impulse(g->w, g->x0 + u, g->y0 + v, 7, 7);
             burst(g->w, g->x0 + u, g->y0 + v, 7, 0xffbd62);
         }
     }
-    if (source == M_PUMP && mat[ref(g, x, y + 1)->id].state == LIQUID && !ref(g, x, y - 1)->id &&
-        !frozen(g, x, y + 1)) {
-        Cell c = *ref(g, x, y + 1);
-        c.vy = -5;
-        exchange(g, x, y + 1, x, y - 1, c);
+    if (source == M_PUMP) {
+        int out = (circuit_turn(*ref(g, x, y)) + 3) & 3;
+        int dx = xstep[out], dy = ystep[out];
+        Cell c = *ref(g, x - dx, y - dy);
+        if (mat[c.id].state == LIQUID && !ref(g, x + dx, y + dy)->id && !frozen(g, x - dx, y - dy)) {
+            if (dx) c.vx = dx * 5;
+            else c.vy = dy * 5;
+            exchange(g, x - dx, y - dy, x + dx, y + dy, c);
+        }
+    }
+}
+
+static void logic(Grid *g, int x, int y, Cell *p) {
+    int inputs = (p->vy >> 2) & 3;
+    int mode = circuit_setting(*p);
+    bool timed = mode == GATE_DELAY8 || mode == GATE_TOGGLE || mode == GATE_LATCH;
+    if (!inputs && !p->aux && !(timed && p->age)) return;
+    p->vy &= 3;
+    int outputs = circuit_logic(p, inputs);
+    if (outputs) {
+        p->aux = 12;
+        int k = circuit_turn(*p);
+        if (outputs & 1) energize(g, x, y, M_DIODE, k);
+        if (outputs & 2) energize(g, x, y, M_DIODE, (k + 1) & 3);
+    } else if (p->aux) --p->aux;
+    mark(g, x, y, false);
+}
+
+static void sensor(Grid *g, int x, int y, Cell *p) {
+    int k = circuit_turn(*p);
+    bool fire = false;
+    if (circuit_setting(*p) == 1) {
+        fire = p->aux == 12;
+    } else if (circuit_senses(*p, ref(g, x - xstep[k], y - ystep[k])->id)) {
+        schedule(g, x, y);
+        fire = g->w->tick % 16 == 0;
+        if (fire) p->aux = 12;
+    }
+    if (fire) energize(g, x, y, M_SOLAR, k);
+    if (p->aux) {
+        --p->aux;
+        mark(g, x, y, false);
     }
 }
 static bool photon(Grid *g, int x, int y, Cell a, uint32_t rand) {
@@ -289,10 +360,8 @@ static bool photon(Grid *g, int x, int y, Cell a, uint32_t rand) {
                 change(g, u - vx, v - vy, b);
             }
         } else if (has(q->id, WIRE)) {
-            if (!q->aux && (q->id != M_DIODE || vx == 1)) {
-                q->aux = 12;
-                mark(g, u, v, true);
-            }
+            int k = vx ? (vx == 1 ? 0 : 2) : (vy == 1 ? 1 : 3);
+            receive(g, u, v, q, k, true);
             return true;
         } else if (q->id && q->id != M_BEAM && !has(q->id, WINDOW | WET) && mat[q->id].state != GAS) {
             if (!has(q->id, PROOF)) {
@@ -840,12 +909,15 @@ static void update(Grid *g, int x, int y) {
     uint32_t r = hash2(g->x0 + x, g->y0 + y, w->tick * 374761393u + w->seed);
     if (has(a, FADES) && update_lifetime(g, x, y, p, r)) return;
     if (has(a, LIFE) && grow(g, x, y, p, r)) return;
-    if (a == M_CELL || a == M_THERMAL || has(a, PULSE)) {
-        bool enabled = a == M_CELL || (a == M_THERMAL && p->t >= 85);
-        if ((enabled && w->tick % 16 == 0) || (has(a, PULSE) && a != M_CELL)) energize(g, x, y, a, 1);
-    }
-    if (has(a, WIRE) && p->aux) {
-        if (p->aux == 12) energize(g, x, y, a, 1);
+    if (a == M_CELL) {
+        if (w->tick % circuit_period(*p) == 0) energize(g, x, y, a, -1);
+    } else if (a == M_THERMAL) {
+        if (w->tick % 16 == 0 && circuit_senses(*p, M_AIR)) energize(g, x, y, a, -1);
+    } else if (has(a, PULSE)) energize(g, x, y, a, -1);
+    if (a == M_DIODE && circuit_setting(*p)) logic(g, x, y, p);
+    else if (a == M_SOLAR && circuit_setting(*p)) sensor(g, x, y, p);
+    else if (has(a, WIRE) && p->aux) {
+        if (p->aux == 12) energize(g, x, y, a, a == M_DIODE ? circuit_turn(*p) : -1);
         --p->aux;
         mark(g, x, y, false);
     }
@@ -907,6 +979,11 @@ static bool process(World *w, Chunk *c, enum Pass pass) {
                     Cell *p = &c->c[y * CH + x];
                     if (p->id == M_STASIS) {
                         if (pass == SUSPEND) suspend(&g, x, y);
+                    } else if (p->id == M_DIODE && (p->vy & 3) && circuit_setting(*p)) {
+                        // Snapshot both ports before the first pulse can travel.
+                        // Reuse the field pass; sleeping gates need no work.
+                        fields = true;
+                        if (pass == FIELDS && !frozen(&g, x, y)) p->vy = (p->vy & 3) << 2;
                     } else if (has(p->id, FIELD)) {
                         fields = true;
                         if (pass == FIELDS) field(&g, x, y, p);

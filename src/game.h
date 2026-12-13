@@ -36,6 +36,13 @@ typedef struct {
     Point source; // last launch location
     uint64_t recovered;
 } Wing;
+enum { SHIP_TYPES=4, SHIP_RANKS=8 };
+typedef struct {
+    int commissioned[SHIP_TYPES];
+    int cargo[SHIP_TYPES][4],freight[SHIP_TYPES];
+    int64_t work[SHIP_TYPES];
+    int active,flight,launch_left;
+} Starport;
 typedef struct {
     int amount[ITEM_COUNT];
     bool seen[ITEM_COUNT],tech[TECH_COUNT];
@@ -52,7 +59,7 @@ typedef struct {
     int orbital[4]; // orbital infrastructure paid for after the signal
     uint64_t cargo_sent;
     int launch, launch_left, transport_cooldown, drill_charge;
-    int scenario; // -1 open world, 0..7 labs, 8 campus, 9 mining field
+    int scenario; // -1 open world, otherwise a stable laboratory index
     int64_t cam_x,cam_y;
     int cam_zoom;
     int hot_type[10],hot_id[10];
@@ -68,6 +75,21 @@ typedef struct {
     uint64_t cleared_sites;
     Wing wings[MAX_MARKS];
     uint64_t drone_ore;
+    // V3. Every ore counter is credited at extraction, before transport.
+    uint64_t belt_ore[8];
+    Pos belt_sector,crown_sector;
+    int belt_target,crown_mask,crown_project,crown_left;
+    uint64_t belt_flights;
+    int auto_supply,supply_cursor;
+    int manifest_kind,manifest_id,manifest_level,manifest_auto;
+    int manifest_mine; // 0 off, 1 estimated shortages, 2 at least 128 per ground run
+    // Zero maintains stock, positive counts the units still to be delivered,
+    // -1 waits for pack space to return the crew after a one-time order.
+    int wing_lot[MAX_MARKS];
+    int wing_step[MAX_MARKS]; // opt-in belt route, -1 west or +1 east
+    int guide_marks;
+    int reserve_packs;
+    Starport port;
 } Progress;
 typedef struct {
     double x,y,vx,vy; // Feet center
@@ -94,7 +116,7 @@ typedef struct {
     int target_item, target_tech;
     uint64_t achievements;
 } State;
-typedef struct { int generated, demand, battery, capacity, percent; } Network;
+typedef struct { int generated, demand, battery, capacity, percent, port; } Network;
 typedef struct {
     double x,y;
     float vx,vy,life,total;
@@ -121,6 +143,12 @@ typedef struct {
     int victory, new_tier, last_sound;
     int focus_rx,focus_ry;
     int order_status[MAX_TARGETS];
+    Id order_blocked[MAX_TARGETS];
+    int supply_status,supply_recipe;
+    int manifest_status,manifest_recipe;
+    const char *mining_hold;
+    int crown_depot;
+    int port_watts,port_capacity;
     int wing_status[MAX_MARKS],wing_dock[MAX_MARKS],wing_power[MAX_MARKS];
 } Game;
 extern const int dx[4],dy[4];
@@ -131,6 +159,8 @@ int shipment_size(Game *g);
 int order_pending(Game *g,Id item);
 const char *order_set(Game *g,int recipe,int target);
 void order_clear(Game *g,int index);
+int dispatch_issue(Game *g,Order o);
+int dispatch_protected(Game *g,Order o,int held_packs);
 void tick_dispatch(Game *g);
 bool dispatch_valid(Game *g);
 int project_amount(Game *g,int i);
@@ -138,6 +168,9 @@ int project_extra(Game *g,int i);
 bool commission(Game *g,int project);
 extern const char *status_name[];
 static inline int inventory(Game *g,Id id){return g->s.p.amount[id];}
+static inline int automation_stock(const Game *g,Id id){
+    return max_i(0,g->s.p.amount[id]-(id==P_BATTERY?g->s.p.reserve_packs:0));
+}
 static inline bool unlocked(Game *g,int t){return !t||g->s.p.tech[t]||g->s.p.sandbox;}
 static inline int rank_of(Game *g){return g->s.p.sandbox?TIERS-1:g->s.p.tier;}
 static inline Pos snap(Pos p){return div_floor(p,TILE)*TILE;}
@@ -161,6 +194,8 @@ float sky_daylight(uint32_t tick);
 Building *first_machine(Game *g,int kind);
 const char *can_build(Game *g,int kind,Pos x,Pos y); // NULL = valid
 Building *place(Game *g,int kind,Pos x,Pos y,int dir,bool allow_ghost);
+const char *check_plan_site(Game *g,int kind,Pos x,Pos y,bool allow_cut,bool *needs_dig);
+Building *queue_plan_site(Game *g,int kind,Pos x,Pos y,int dir,int level,bool needs_dig);
 const char *can_excavate(Game *g,int kind,Pos x,Pos y);
 Building *plan_excavation(Game *g,int kind,Pos x,Pos y,int dir,int level);
 uint32_t excavation_cost(Game *g,int sites);
@@ -179,6 +214,7 @@ int launch_cost(Game *g,int module,Stack out[4]);
 int dig(Game *g,Pos x,Pos y,int radius);
 int cut_with_drill(Game *g,Pos x,Pos y,int radius,bool boost);
 bool spray(Game *g,Pos x,Pos y,int radius,Id id);
+bool spray_configured(Game *g,Pos x,Pos y,int radius,Id id,int mode,int turn);
 void warp(Game *g,Pos x,Pos y);
 int research_cost(Game *g,int tech);
 bool can_research(Game *g,int tech);
@@ -187,6 +223,7 @@ bool deliver(Game *g);
 const char *queue_job(Game *g,int recipe,int n);
 void cancel_job(Game *g,int idx);
 bool valid_job(const Game *g,const Job *job);
+Id blocked_output(Game *g,const Recipe *r);
 int recipe_for(Game *g,Id output,bool available);
 int craftable(Game *g,int recipe);
 bool reserved(Game *g,Building *b);

@@ -1,5 +1,6 @@
 #include "world.h"
 #include "relay.h"
+#include "belt_world.h"
 
 const int depths[TIERS] = {0, 180, 420, 760, 1160, 1660, 2240, 2880};
 const char *strata[TIERS] = {"VERDANT REACH", "SILT CANYONS", "FROSTGLASS",  "THE FEN",
@@ -1039,7 +1040,8 @@ void generate(World *w, Chunk *c) {
         for (int i = 0; i < COUNT(landmarks); i++) lode(&p, landmarks[i], scramble(p.seed + i), true);
     }
     if (touches(&p, 149, 0, 30, 27)) pond(&p);
-    if (p.y <= -64) orbit(&p);
+    if (p.y >= BELT_TOP && p.y < BELT_BOTTOM) belt_generate(w,c);
+    else if (p.y <= -64) orbit(&p);
     signals(&p);
     for (int y = 0; y < CH; y++) {
         bool buried = p.y + y >= depths[1];

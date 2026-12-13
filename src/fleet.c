@@ -483,6 +483,12 @@ void fleet_panel(App *a,Rect area){
             open_panel(a,SURVEY);return;
         }
     }
+    if(!grid && !a->g->s.p.sandbox && (a->tab==SITES||a->tab==MINES)){
+        extra=138;
+        if(button(a,(Rect){x+w-130,y,130,34},"U   Supplies",CYAN,false)){
+            open_panel(a,SUPPLIES);a->tab=1;return;
+        }
+    }
     int filter=tab_buttons(a,(Rect){x,y,w-extra,34},
         a->tab==GRIDS?grids:a->tab==MATERIALS?items:a->tab==REGIONS?areas:sites,
         a->tab==GRIDS?COUNT(grids):a->tab==MATERIALS?COUNT(items):a->tab==REGIONS?COUNT(areas):COUNT(sites),a->filter);
@@ -861,6 +867,8 @@ static void mark_settings(App *a,Rect r){
         notice(a->g,GOLD,"Recall drones in Dispatch before removing a region.");
     }
     if(radius!=p->mark_radius[i]){
+        p->guide_marks&=~(1<<i);
+        if(radius<512)p->wing_step[i]=0;
         p->mark_radius[i]=radius;wing_rescan(a->g,i);show_mark(a,i);
     }
     snprintf(buf,sizeof buf,"%d cells",2*radius);
@@ -902,6 +910,7 @@ static void marks(App *a,Rect r){
             choose_wing(a,f->mark,0);
             notice(g,GOLD,"Recall drones before removing this region.");return;
         }
+        g->s.p.guide_marks&=~(1<<f->mark);
         g->s.p.mark_name[f->mark][0]=0;g->s.p.mark_radius[f->mark]=0;
         *m=(Mark){0};f->mark=-1;selected=false;
     }
@@ -939,6 +948,7 @@ void survey_panel(App *a,Rect area){
         f->zoom=1;f->mark=-1;f->dragging=false;a->detail=1;
     }
     if(a->editing&&f->mark>=0){
+        g->s.p.guide_marks&=~(1<<f->mark);
         a->search[sizeof g->s.p.mark_name[0]-1]=0;
         snprintf(g->s.p.mark_name[f->mark],sizeof g->s.p.mark_name[0],"%s",a->search);
     }

@@ -8,18 +8,19 @@
 
 typedef struct {
     int w,h,frames,lab;
-    bool mute,play,sandbox,hidden,bench,selftest;
+    bool mute,play,sandbox,hidden,bench,selftest,tutorial;
     uint32_t seed;
     const char *capture,*image,*gallery,*audio,*assets;
 } Options;
 
+int tutorial_trial(App *a);
 int game_diagnostics(App *a,const char *capture,const char *image,const char *gallery,bool bench,bool selftest);
 
 static void usage(void){
     puts("TimTech • Starfall\n"
-         "    --play | --sandbox | --lab 0..9     Start immediately\n"
+         "    --play | --sandbox | --lab 0..29    Start immediately\n"
          "    --seed N   --size 1440x810   --mute\n"
-         "    --bench   --selftest   --hidden --frames N\n"
+         "    --bench   --selftest   --tutorial-test   --hidden --frames N\n"
          "    --capture SCENE PATH.png   --gallery DIR   --sound PATH.wav\n"
          "    --assets DIR");
 }
@@ -32,6 +33,7 @@ static bool parse(int argc,char **argv,Options *opt){
         else if(!strcmp(arg,"--sandbox"))opt->play=opt->sandbox=true;
         else if(!strcmp(arg,"--hidden"))opt->hidden=true;
         else if(!strcmp(arg,"--selftest"))opt->selftest=true;
+        else if(!strcmp(arg,"--tutorial-test"))opt->tutorial=true;
         else if(!strcmp(arg,"--bench"))opt->bench=true;
         else if(!strcmp(arg,"--mute"))opt->mute=true;
         else if(!strcmp(arg,"--help")||!strcmp(arg,"-h")){usage();exit(0);}
@@ -41,8 +43,10 @@ static bool parse(int argc,char **argv,Options *opt){
         else if(!strcmp(arg,"--size")){
             if(sscanf(argv[++i],"%dx%d",&opt->w,&opt->h)!=2||opt->w<1100||opt->h<700||opt->w>4096||opt->h>2304)return false;
         }else if(!strcmp(arg,"--lab")){
-            opt->lab=atoi(argv[++i]);
-            if(opt->lab<0||opt->lab>9)return false;
+            char *end=NULL;
+            long index=strtol(argv[++i],&end,10);
+            if(end==argv[i]||*end||index<0||index>=LAB_COUNT)return false;
+            opt->lab=(int)index;
             opt->play=opt->sandbox=true;
         }else if(!strcmp(arg,"--frames"))opt->frames=bound(atoi(argv[++i]),1,1000000);
         else if(!strcmp(arg,"--assets"))opt->assets=argv[++i];
@@ -181,7 +185,7 @@ int main(int argc,char **argv){
     if(!parse(argc,argv,&opt)){usage();return 2;}
     SDL_SetMainReady();
     if(opt.audio)return sound_preview(opt.audio);
-    bool diagnostics=opt.capture||opt.gallery||opt.bench||opt.selftest;
+    bool diagnostics=opt.capture||opt.gallery||opt.bench||opt.selftest||opt.tutorial;
     bool isolated=diagnostics||opt.hidden||opt.frames;
     if(opt.hidden){
         SDL_setenv("SDL_VIDEODRIVER","dummy",1);SDL_setenv("SDL_AUDIODRIVER","dummy",1);
@@ -204,8 +208,8 @@ int main(int argc,char **argv){
     a->headless=diagnostics;
     setup(a,assets,folder,opt.w,opt.h);
     a->seed=opt.seed;
-    if(opt.play)new_game(a,opt.seed,opt.sandbox,opt.lab>=8?FLAT:opt.lab>=0?EMPTY:PLANET,opt.lab);
-    int status=diagnostics?game_diagnostics(a,opt.capture,opt.image,opt.gallery,opt.bench,opt.selftest):run(a,&opt);
+    if(opt.play&&!opt.tutorial)new_game(a,opt.seed,opt.sandbox,lab_terrain(opt.lab),opt.lab);
+    int status=opt.tutorial?tutorial_trial(a):diagnostics?game_diagnostics(a,opt.capture,opt.image,opt.gallery,opt.bench,opt.selftest):run(a,&opt);
     if(status&&!diagnostics)fprintf(stderr,"Display failed. %s\n",SDL_GetError());
     if(!isolated)write_config(a);
     teardown(a);free(a);

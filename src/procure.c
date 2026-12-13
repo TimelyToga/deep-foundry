@@ -1,0 +1,377 @@
+#include "procure.h"
+#include "crown.h"
+#include "port.h"
+#include "sourcing.h"
+#include "drones.h"
+
+enum { FIRST_SITES=8 };
+
+static void add(SupplyBill *bill,Id id,int n,bool priority){
+    if(!n)return;
+    if(!bill->need[id])bill->ids[bill->count++]=id;
+    bill->need[id]+=n;
+    if(priority)bill->priority[id]+=n;
+}
+
+static void incoming(SupplyBill *bill,Stack s,int batches,int keep){
+    int64_t n=bill->pending[s.id]+(int64_t)batches*s.n-keep;
+    bill->pending[s.id]=n>INT_MAX?INT_MAX:(int)n;
+}
+
+static void queued(Game *g,SupplyBill *bill,int jobs){
+    // Include excess from intermediate batches and byproducts. A chain
+    // keeps its own ingredients, even if their icons also appear in the bill.
+    for(int i=0;i<jobs;i++){
+        const Job *j=&g->s.jobs[i];
+        for(int k=j->step;k<j->count;k++){
+            const Recipe *r=&recipes[j->steps[k].recipe];
+            incoming(bill,r->out,j->steps[k].batches,j->steps[k].keep_out);
+            incoming(bill,r->by,j->steps[k].batches,j->steps[k].keep_by);
+        }
+    }
+}
+
+void supply_bill(Game *g,SupplyBill *bill){
+    memset(bill,0,sizeof *bill);
+    if(g->s.p.sandbox||(!g->plans&&!g->upgrades))return;
+    int sites=0,credit=g->s.p.excavation_credit,age=rank_of(g);
+    for(int i=0;i<g->s.used;i++){
+        Building *b=&g->s.buildings[i];
+        if(!b->kind)continue;
+        if(b->ghost){
+            bool first=sites++<FIRST_SITES;
+            const Machine *m=&machines[b->kind];
+            for(int j=0;j<COUNT(m->cost);j++)
+                add(bill,m->cost[j].id,m->cost[j].n,first);
+            if(excavating(b)){
+                if(!credit){
+                    credit=excavation_batch(g);
+                    add(bill,P_BATTERY,1,first);
+                    bill->fuel++;
+                }
+                credit--;
+            }
+        }else if(!b->disabled&&b->fraction>0)bill->online[b->kind]=true;
+        if(g->upgrades){
+            int level=target_level(g,b);
+            for(int k=b->level;k<level;k++){
+                int price=2*(k+1);
+                bill->plates+=price;
+                if(age<1+2*k)bill->locked_plates+=price;
+            }
+        }
+    }
+    add(bill,P_PLATE,bill->plates,false);
+    queued(g,bill,g->s.job_count);
+}
+
+// Consider real storage, including refund space and surplus from other
+// orders, before setting aside construction parts for the planner.
+static int room(Game *g,const SupplyBill *bill,Stack s){
+    return max_i(0,free_space(g,s.id)-bill->pending[s.id])/s.n;
+}
+
+// A chain can also fill a bin before its final step. Held parts already
+// occupy storage for refunds. Replay each step's net change to that usage.
+static Id overflow(Game *g,const SupplyBill *bill,const Job *job){
+    int64_t change[ITEM_COUNT]={0};
+    for(int i=0;i<job->count;i++){
+        const Recipe *r=&recipes[job->steps[i].recipe];
+        int64_t n=job->steps[i].batches;
+        for(int k=0;k<COUNT(r->in);k++)change[r->in[k].id]-=r->in[k].n*n;
+        change[r->out.id]+=r->out.n*n;
+        change[r->by.id]+=r->by.n*n;
+        Id out=r->out.id,by=r->by.id;
+        if(change[out]+bill->pending[out]>free_space(g,out))return out;
+        if(by&&change[by]+bill->pending[by]>free_space(g,by))return by;
+    }
+    return 0;
+}
+
+static int request(Game *g,const SupplyBill *bill,int ri,int missing){
+    const Recipe *r=&recipes[ri];
+    Id id=r->out.id;
+    int batches=room(g,bill,r->out);
+    if(r->by.n)batches=min_i(batches,room(g,bill,r->by));
+    if(!batches)return D_FULL;
+
+    Progress *p=&g->s.p;
+    int keep[ITEM_COUNT];
+    memcpy(keep,bill->priority,sizeof keep);
+    // Never recycle a finished product back into its own ingredients
+    // (for example, crushing existing glass to make glass dust).
+    keep[id]=inventory(g,id);
+    // One available pack can pay for a dispatch refill, even when we
+    // are preparing more packs. A failed job restores that charge. The
+    // personal reserve and explicit Dispatch stock goals still take priority.
+    if(!p->shipments_left&&automation_stock(g,P_BATTERY))
+        keep[P_BATTERY]=min_i(keep[P_BATTERY],inventory(g,P_BATTERY)-1);
+    for(int i=0;i<p->order_count;i++){
+        Order o=p->orders[i];
+        Id item=recipes[o.recipe].out.id;
+        if(!o.paused)keep[item]=max_i(keep[item],o.target);
+    }
+    // Dispatch is synchronous. Hide the protected amounts only for
+    // the duration of planning, and restore them on every result.
+    for(int i=1;i<ITEM_COUNT;i++){
+        keep[i]=min_i(keep[i],p->amount[i]);
+        p->amount[i]-=keep[i];
+    }
+    // Dispatch subtracts the remaining final products itself. Our deficit
+    // already discounts those and the excess from intermediate steps.
+    int target=inventory(g,id)+order_pending(g,id)+min_i(missing,batches*r->out.n);
+    int jobs=g->s.job_count,credit=p->shipments_left;
+    int status=dispatch_protected(g,(Order){ri,target,0},keep[P_BATTERY]);
+    for(int i=1;i<ITEM_COUNT;i++)p->amount[i]+=keep[i];
+    return check_shipment(g,jobs,credit,bill)?D_FULL:status;
+}
+
+Id check_shipment(Game *g,int jobs,int credit,const SupplyBill *bill){
+    if(g->s.job_count<=jobs)return 0;
+    Progress *p=&g->s.p;
+    SupplyBill pending;
+    if(!bill){
+        memset(&pending,0,sizeof pending);
+        queued(g,&pending,jobs);
+        bill=&pending;
+    }
+    Id id=overflow(g,bill,&g->s.jobs[jobs]);
+    if(id){
+        // No ticks have run. Undo this unstarted order and its fee as a
+        // single transaction, without changing any station's idle state.
+        Job *j=&g->s.jobs[jobs];
+        for(int i=1;i<ITEM_COUNT;i++)p->amount[i]+=j->held[i];
+        memset(j,0,sizeof *j);
+        g->s.job_count=jobs;
+        p->shipments_left=credit;
+        if(!credit&&!p->sandbox)p->amount[unlocked(g,T_NETWORK)?P_BATTERY:M_STEAM]++;
+        p->shipments--;
+    }
+    return id;
+}
+
+static bool try_product(Game *g,const SupplyBill *bill,Id id,int missing){
+    int *choice=bill->manifest?&g->manifest_recipe:&g->supply_recipe;
+    int *result=bill->manifest?&g->manifest_status:&g->supply_status;
+    int best=-1;
+    // Prefer a direct batch before paying to synthesize ingredients for
+    // an alternate route. Use the catalog order to break ties.
+    for(int pass=0;pass<2;pass++)for(int i=0;i<recipe_count;i++){
+        const Recipe *r=&recipes[i];
+        if(r->out.id!=id||!r->machine||!unlocked(g,r->tech)||
+           !unlocked(g,machines[r->machine].tech))continue;
+        bool direct=bill->online[r->machine]&&afford(g,r->in,COUNT(r->in),1);
+        if(direct!=(pass==0))continue;
+        int status=request(g,bill,i,missing);
+        if(status==D_FULL&&missing>r->out.n)status=request(g,bill,i,1);
+        if(best<0||bill->online[r->machine]||status==D_ASSEMBLER){
+            best=i;*choice=i;*result=status;
+        }
+        if(status==D_RUNNING||status==D_ASSEMBLER||status==D_FUEL)return true;
+    }
+    return best>=0;
+}
+
+void tick_supply(Game *g){
+    Progress *p=&g->s.p;
+    if(!p->auto_supply||!supply_unlocked(g)||p->elapsed%6)return;
+    SupplyBill bill;
+    supply_bill(g,&bill);
+    g->supply_recipe=-1;g->supply_status=D_IDLE;
+    if(!bill.count){p->supply_cursor=0;return;}
+    // Visit unmet parts for the first few sites before stockpiling the
+    // rest. Rotate past failed routes so a blocked site cannot starve others.
+    Id ids[ITEM_COUNT];int n=0;
+    for(int pass=0;pass<2;pass++)for(int i=0;i<bill.count;i++){
+        Id id=bill.ids[i];
+        bool first=bill.priority[id]-supply_stock(g,&bill,id)>supply_pending(g,&bill,id);
+        if(first==(pass==0))ids[n++]=id;
+    }
+    for(int i=0;i<n;i++){
+        int k=(p->supply_cursor+i)%n;
+        Id id=ids[k];
+        int missing=shortfall(g,&bill,id)-(id==P_PLATE?bill.locked_plates:0);
+        if(missing<=0)continue;
+        int first=bill.priority[id]-supply_stock(g,&bill,id)-supply_pending(g,&bill,id);
+        if(first>0)missing=first;
+        if(!try_product(g,&bill,id,missing)){g->supply_status=D_HOLD;continue;}
+        p->supply_cursor=g->supply_status==D_RUNNING?0:(k+1)%n;
+        return;
+    }
+}
+
+// The price always comes from the same source as the final payment.
+// A preview is saved, but only an explicit one-time order can spend stock.
+static bool valid_target(int kind,int id,int level){
+    if(kind!=MAN_MODULE&&kind!=MAN_SHIP&&level)return false;
+    switch(kind){
+    case MAN_NONE:return !id;
+    case MAN_STUDY:return id>T_FREE&&id<TECH_COUNT;
+    case MAN_HUB:return id>=0&&id<TIERS;
+    case MAN_MODULE:return id>=0&&id<4&&level>=0&&level<16;
+    case MAN_CROWN:return id>=0&&id<BELT_COUNT;
+    case MAN_SHIP:return id>=0&&id<SHIP_TYPES&&level>=0&&level<=1000000;
+    default:return false;
+    }
+}
+
+bool manifest_valid(Game *g){
+    Progress *p=&g->s.p;
+    // A paused game can save between paying the cargo and the next tick.
+    if(!valid_target(p->manifest_kind,p->manifest_id,p->manifest_level))return false;
+    if(p->manifest_mine&&((p->manifest_mine!=1&&p->manifest_mine!=2)||!p->manifest_auto||!p->tech[T_QUANTUM]||g->w.terrain!=PLANET))return false;
+    if(!p->manifest_kind)return !p->manifest_auto;
+    return !p->sandbox&&(!p->manifest_auto||(p->manifest_auto==1&&supply_unlocked(g)));
+}
+
+static bool outstanding(Game *g,int kind,int id){
+    Progress *p=&g->s.p;
+    if(p->sandbox||!valid_target(kind,id,0))return false;
+    switch(kind){
+    case MAN_STUDY:return !p->tech[id]&&p->research!=id;
+    case MAN_HUB:return !p->won&&p->tier<=id;
+    case MAN_MODULE:return p->won&&p->launch!=id+1&&p->orbital[id]<16;
+    case MAN_CROWN:return belt_unlocked(g)&&!installed(g,id)&&p->crown_project!=id+1;
+    case MAN_SHIP:{
+        if(!port_open(g))return false;
+        Stack bill[4];ship_bill(g,id,bill);
+        return p->port.cargo[id][2]<bill[2].n||p->port.cargo[id][3]<bill[3].n;
+    }
+    default:return false;
+    }
+}
+
+bool select_manifest(Game *g,int kind,int id){
+    Progress *p=&g->s.p;
+    if(kind!=MAN_NONE&&!outstanding(g,kind,id))return false;
+    int level=kind==MAN_MODULE?p->orbital[id]:kind==MAN_SHIP?p->port.commissioned[id]:0;
+    if(kind==p->manifest_kind&&id==p->manifest_id&&level==p->manifest_level)return true;
+    p->manifest_kind=kind;
+    p->manifest_id=kind?id:0;
+    p->manifest_level=level;
+    p->manifest_auto=p->manifest_mine=0;g->mining_hold=NULL;
+    g->manifest_recipe=-1;
+    g->manifest_status=D_IDLE;
+    return true;
+}
+
+bool manifest_bill(Game *g,int kind,int id,SupplyBill *bill){
+    memset(bill,0,sizeof *bill);
+    if(!outstanding(g,kind,id))return false;
+    Stack cargo[4]={0};
+    switch(kind){
+    case MAN_STUDY:memcpy(cargo,techs[id].cost,sizeof techs[id].cost);break;
+    case MAN_HUB:memcpy(cargo,stages[id].cost,sizeof stages[id].cost);break;
+    case MAN_MODULE:if(!launch_cost(g,id,cargo))return false;break;
+    case MAN_CROWN:crown_bill(id,cargo);break;
+    case MAN_SHIP:
+        ship_bill(g,id,cargo);
+        // The mining crews handle the ore. Request only the two components
+        // still outstanding. The dock can load them while this order runs.
+        for(int i=0;i<4;i++)cargo[i].n=i<2?0:cargo[i].n-g->s.p.port.cargo[id][i];
+        break;
+    }
+    // Protect every cargo stack, including raw ore, from sibling recipes.
+    bill->manifest=true;
+    for(int i=0;i<COUNT(cargo);i++)add(bill,cargo[i].id,cargo[i].n,true);
+    for(int i=0;i<g->s.used;i++){
+        Building *b=&g->s.buildings[i];
+        if(b->kind&&!b->ghost&&!b->disabled&&b->fraction>0)bill->online[b->kind]=true;
+    }
+    queued(g,bill,g->s.job_count);
+    // Finite crews come home after unloading. Do not manufacture replacements
+    // for drones temporarily out gathering the other parts of this order.
+    for(int i=0;i<MAX_MARKS;i++){
+        const Wing *w=&g->s.p.wings[i];
+        if(g->s.p.wing_lot[i]&&!w->hold&&g->wing_status[i]!=W_EMPTY)
+            bill->pending[P_DRONE]+=w->drones;
+    }
+    return true;
+}
+
+// An optional crew coordinator for a single paid order. It can claim an
+// idle Guide waypoint or create a new pin. Other crews and named pins stay
+// untouched. A failed assignment restores the old pin, including its name.
+static const char *order_material(Game *g,const SupplyBill *bill){
+    Progress *p=&g->s.p;
+    if(!bill->online[B_ASSEMBLER])return "Power a steam assembler";
+    if(!bill->online[B_DEPOT])return "Power a construction depot";
+    int crew=inventory(g,P_DRONE);
+    if(crew<=0)return "Need spare drones";
+    Sourcing src;sourcing(g,bill,&src);
+    const char *why=NULL;
+    for(int j=0;j<src.count;j++){
+        SourceRow s=src.rows[j];
+        if(s.kind!=SRC_MINE||!s.drone||!s.missing)continue;
+        bool working=false;
+        for(int k=0;k<MAX_MARKS;k++)
+            if(p->wings[k].drones&&mined(p->wings[k].raw)==s.id)working=true;
+        if(working){why="Check assigned crews in Dispatch";continue;}
+        bool belt=p->manifest_kind==MAN_CROWN&&s.id==asteroids[p->manifest_id].ore;
+        int target=p->manifest_mine==2&&!belt?max_i(128,s.missing):s.missing;
+        int n=min_i(target,free_space(g,s.id));
+        if(n<1){why="Make room in storage";continue;}
+        Point site=belt?belt_site(g->w.seed,p->manifest_id,p->belt_sector):s.site;
+        int i=belt?belt_mark(g,p->manifest_id,false):guide_mine(g,site,s.id,false);
+        if(belt&&i<0)for(int k=0;k<MAX_MARKS;k++)if(!g->s.marks[k].active){i=k;break;}
+        if(i<0){why="No free waypoint";continue;}
+        if(p->wings[i].drones||(!p->wings[i].charge&&!automation_stock(g,P_BATTERY))){
+            why=p->wings[i].drones?"Crew already assigned":"Need a pack above the reserve";continue;
+        }
+        Mark old=g->s.marks[i];
+        int flags=p->guide_marks;
+        Pos radius=p->mark_radius[i];
+        char name[sizeof p->mark_name[0]];memcpy(name,p->mark_name[i],sizeof name);
+        int pin=belt?belt_mark(g,p->manifest_id,true):guide_mine(g,site,s.id,true);
+        if(pin!=i)continue;
+        int dock=wing_depot(g,i);
+        if(dock<0||!g->s.buildings[dock].fraction)why="Power a depot in range of the mine";
+        else{
+            int size=min_i(crew,min_i(n,min_i(wing_limit(g),32)));
+            why=wing_order(g,i,s.id,size,n,true);
+            if(!why){
+                notice(g,0x91e6d7,"Crew %02d   /   %d %s for this order",i+1,n,name_of(s.id));
+                return NULL;
+            }
+        }
+        g->s.marks[i]=old;p->guide_marks=flags;p->mark_radius[i]=radius;
+        memcpy(p->mark_name[i],name,sizeof name);
+    }
+    return why;
+}
+void tick_manifest(Game *g){
+    Progress *p=&g->s.p;
+    int kind=p->manifest_kind,id=p->manifest_id;
+    if(!kind)return;
+    if(!outstanding(g,kind,id)||(kind==MAN_MODULE&&p->orbital[id]!=p->manifest_level)||
+       (kind==MAN_SHIP&&p->port.commissioned[id]!=p->manifest_level)){
+        select_manifest(g,MAN_NONE,0);
+        return;
+    }
+    if(!p->manifest_auto||!supply_unlocked(g)||p->elapsed%6)return;
+    SupplyBill bill;
+    if(!manifest_bill(g,kind,id,&bill))return;
+    if(p->manifest_mine&&p->elapsed%30==0)g->mining_hold=order_material(g,&bill);
+    g->manifest_recipe=-1;
+    g->manifest_status=D_IDLE;
+    bool ready=true;
+    for(int i=0;i<bill.count;i++){
+        Id item=bill.ids[i];
+        if(inventory(g,item)>=bill.need[item])continue;
+        ready=false;
+        int n=shortfall(g,&bill,item);
+        if(!n)continue;
+        if(!try_product(g,&bill,item,n)){
+            if(g->manifest_recipe<0)g->manifest_status=D_HOLD;
+            continue;
+        }
+        // A missing input or station must not block independent cargo.
+        int status=g->manifest_status;
+        if(status==D_RUNNING||status==D_FUEL||status==D_ASSEMBLER)return;
+    }
+    if(ready){
+        p->manifest_auto=p->manifest_mine=0;g->mining_hold=NULL;
+        g->manifest_status=D_STOCKED;
+        notice(g,0x95ecaa,"Materials ready. Open Supplies to review the list.");
+    }
+}

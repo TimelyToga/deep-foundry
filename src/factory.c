@@ -1,6 +1,8 @@
 #include "game.h"
 #include "relay.h"
 #include "drones.h"
+#include "crown.h"
+#include "port.h"
 
 const int dx[4] = {1, 0, -1, 0}, dy[4] = {0, 1, 0, -1};
 const char *status_name[] = {"Standby", "Running",   "Needs input", "Output full",   "No power",
@@ -126,7 +128,7 @@ int watts_used(const Building *b) {
 }
 int recipe_ticks(Game *g, Building *b, int ri) {
     if (ri < 0 || ri >= recipe_count) return 1;
-    int scale = b ? speed(b)*(4+g->s.p.orbital[3]) : 4;
+    int scale = b ? speed(b)*(4+g->s.p.orbital[3]+4*ship_rank(g,FORGE)) : 4;
     return max_i(1, (4*recipes[ri].ticks + scale - 1) / scale);
 }
 
@@ -306,7 +308,7 @@ static bool electrical(Building *b) {
     return live(b) && (hub(b->kind) || machines[b->kind].watts || (b->kind == B_DRILL && b->level));
 }
 int drill_depth(Game *g, Building *b) {
-    return 64 * speed(b) * (1 + g->s.p.orbital[1]) + 8 * link_count(g);
+    return 64 * speed(b) * (1 + g->s.p.orbital[1]) + 8 * link_count(g) + 128 * ship_rank(g,PROSPECTOR);
 }
 // A new building can seal a shaft behind the drill's cursor. Footprints
 // cover whole tiles, so recheck the site index only when rebuilding grids.
@@ -410,7 +412,8 @@ static int generate_power(Game *g, Building *b, int need) {
             Id id = b->slots[i].id;
             int ticks = burn_time(k, id);
             if (!ticks || (b->filter && b->filter != id)) continue;
-            if (stock_take(b, id, 1)) b->fuel = ticks * machines[k].watts;
+            if (stock_take(b, id, 1))
+                b->fuel = ticks * machines[k].watts * (installed(g,C_HEAT) && k!=B_GEO ? 2 : 1);
             break;
         }
     int n = min_i(rate, b->fuel);
@@ -430,6 +433,7 @@ static void power(Game *g) {
     memset(g->networks, 0, (g->network_count + 1) * sizeof(Network));
     memset(f->balance, 0, (g->network_count + 1) * sizeof(*f->balance));
     float light = fmaxf(sky_daylight(g->w.tick),.0625f*g->s.p.orbital[0]);
+    if(installed(g,C_SUN))light *= 2;
     for (int i = 0; i < g->s.used; i++) {
         Building *b = &g->s.buildings[i];
         if (!active(g, b)) {
@@ -454,9 +458,12 @@ static void power(Game *g) {
             net->capacity = sat_add(net->capacity, bank_size(b));
             f->balance[b->network] += min_i(bank_rate(b), max_i(0, bank_size(b) - b->energy));
         } else if (b->kind == B_POLE) b->status = WORKING;
+        if (b->kind == B_DEPOT && g->s.p.port.active) net->port += 256 * speed(b);
         net->demand += w;
     }
+    if (g->s.p.port.active) port_load(g);
     power_wings(g);
+    if(g->s.p.crown_project)crown_power(g);
     // Dispatch fuel only against real loads and available charging room.
     for (int i = 0; i < g->s.used; i++) {
         Building *b = &g->s.buildings[i];
@@ -506,10 +513,10 @@ static void power(Game *g) {
 // Belts have an in-flight packet and one waiting place. A tick spends credit
 // only on the old packet. Even a long chain built in order cannot move cargo
 // through multiple lifts in one tick.
-static int packet(Building *b) {
+static int packet(Game *g,Building *b) {
     int k = b->kind;
     int n = k == B_LIFT || k == B_PIPE ? 16 : k == B_ARM || k == B_SUPPLY ? 8 : 4;
-    return n * speed(b);
+    return n * speed(b) * (installed(g,C_FREIGHT) ? 4 : 1);
 }
 bool station_accepts(Game *g, Building *b, Id id) {
     if (!g || !b || b->ghost) return false;
@@ -543,7 +550,7 @@ static int receive(Game *g, Building *dst, Id id, int n) {
     if (lane(dst->kind)) {
         Stack *q = !dst->cargo.id ? &dst->cargo : &dst->slots[0];
         if (q->id) return 0;
-        return add(q, 1, id, min_i(n, packet(dst)));
+        return add(q, 1, id, min_i(n, packet(g, dst)));
     }
     // Reserve separate input bins for the other ingredients. This is a
     // routing limit; quick-loading from the inspector still uses stock_add.
@@ -591,10 +598,10 @@ static void belt_step(Game *g, Building *b) {
     int d = b->dir, side = (d + 1) & 3;
     bool split = b->kind == B_SPLITTER;
     if ((split && b->counter) || (b->kind == B_SORTER && b->cargo.id == b->filter)) d = side;
-    int n = move_packet(g, &b->cargo, adjacent(g, b, d), packet(b));
+    int n = move_packet(g, &b->cargo, adjacent(g, b, d), packet(g, b));
     if (!n && split) {
         d = d == side ? b->dir : side;
-        n = move_packet(g, &b->cargo, adjacent(g, b, d), packet(b));
+        n = move_packet(g, &b->cargo, adjacent(g, b, d), packet(g, b));
     }
     if (n) {
         if (b->kind == B_BELT) record_units(&g->s.p.conveyed, n);
@@ -608,7 +615,7 @@ static void belt_step(Game *g, Building *b) {
     flow_status(b, n ? n : -1);
 }
 static void depot(Game *g, Building *b) {
-    int left = 16 * speed(b), moved = 0;
+    int left = 16 * speed(b) * (1 + ship_rank(g,CARRIER)), moved = 0;
     bool any = false;
     for (int i = 0; i < STOCK && left; i++) {
         Stack *s = &b->slots[i];
@@ -631,7 +638,7 @@ static void supply(Game *g, Building *b) {
         b->status = WRONG_MATERIAL;
         return;
     }
-    int n = min_i(packet(b), inventory(g, b->filter));
+    int n = min_i(packet(g, b), automation_stock(g, b->filter));
     if (!n) {
         b->status = NO_INPUT;
         return;
@@ -656,12 +663,12 @@ static void dispatch(Game *g, Building *b) {
         }
     }
     Building *dst = adjacent(g, out, out->dir);
-    int n = transfer(g, b, dst, b->filter, warp ? 32 * speed(b) : packet(b));
+    int n = transfer(g, b, dst, b->filter, warp ? 32 * speed(b) : packet(g, b));
     if (!n && !warp) {
         Building *src = adjacent(g, b, b->dir ^ 2);
-        if (src && source(src->kind)) n = transfer(g, src, dst, b->filter, packet(b));
+        if (src && source(src->kind)) n = transfer(g, src, dst, b->filter, packet(g, b));
         else if (active(g, src) && lane(src->kind) && (!b->filter || b->filter == src->cargo.id)) {
-            n = move_packet(g, &src->cargo, dst, packet(b));
+            n = move_packet(g, &src->cargo, dst, packet(g, b));
             if (!src->cargo.id) {
                 src->progress = 0;
                 node(g, src)->ready = false;
@@ -676,12 +683,12 @@ static void dispatch(Game *g, Building *b) {
 }
 static void outlet(Game *g, Building *b) {
     Building *behind = adjacent(g, b, b->dir ^ 2);
-    if (behind && source(behind->kind)) transfer(g, behind, b, b->filter, packet(b));
+    if (behind && source(behind->kind)) transfer(g, behind, b, b->filter, packet(g, b));
     for (int i = 0; i < STOCK; i++) {
         Stack *s = &b->slots[i];
         if (!s->id || s->id >= MAT_COUNT || s->id == M_FRAME) continue;
         int n = 0;
-        for (int j = 0; j < TILE && s->id && n < packet(b); j++) {
+        for (int j = 0; j < TILE && s->id && n < packet(g, b); j++) {
             Point p = face(b, b->dir, (j + 8) % TILE, 0);
             if (matter(&g->w, p.x, p.y)) continue;
             put(&g->w, p.x, p.y, cell(s->id));
@@ -699,7 +706,10 @@ static bool capture(Game *g, Building *b, Point p, Id raw) {
     if (done != 1) return false;
     put(&g->w, p.x, p.y, cell(M_AIR));
     b->made++;
-    if (b->kind == B_DRILL) record_units(&g->s.p.drilled, 1);
+    if (b->kind == B_DRILL) {
+        record_units(&g->s.p.drilled, 1);
+        if(p.y<=BELT_BOTTOM)crown_extract(g,p.x,p.y,raw);
+    }
     g->s.p.harvested[id]++;
     discover(g, id);
     return true;
@@ -709,8 +719,8 @@ static void gather(Game *g, Building *b) {
     int depth = k == B_MAGNET ? 16 : 1;
     int n = 0;
     b->status = NO_INPUT;
-    for (int r = 0; r < depth && n < packet(b); r++)
-        for (int j = 0; j < TILE && n < packet(b); j++) {
+    for (int r = 0; r < depth && n < packet(g, b); r++)
+        for (int j = 0; j < TILE && n < packet(g, b); j++) {
             Point p = face(b, d, (j + g->w.tick) % TILE, r);
             Id id = matter(&g->w, p.x, p.y);
             if (!id || (b->filter && b->filter != id)) continue;
@@ -725,7 +735,7 @@ static void gather(Game *g, Building *b) {
         }
     if (k != B_MAGNET) {
         Building *to = adjacent(g, b, b->dir);
-        if (to && transfer(g, b, to, b->filter, packet(b)) > 0) b->status = WORKING;
+        if (to && transfer(g, b, to, b->filter, packet(g, b)) > 0) b->status = WORKING;
     }
 }
 static void drill(Game *g, Building *b) {
@@ -834,6 +844,37 @@ static bool sense(Game *g, Building *b) {
     }
     return false;
 }
+// Only the middle pixel just outside the rear face connects to the circuit.
+// An attached wire keeps its own chunk active off screen. Never generate a
+// page to look for one, or follow a wire through distant sleeping chunks.
+static bool circuit_port(World *w, Building *b, bool emit) {
+    Point p = face(b, b->dir ^ 2, TILE / 2, 0);
+    const Chunk *c = world_probe(w, div_floor(p.x, CH), div_floor(p.y, CH));
+    if (!c) return false;
+    if (!c->c) {
+        if (!emit && !c->awake && !c->pending) return false;
+        c = chunk_at(w, c->x, c->y);
+        if (!c) return false;
+    }
+    Cell pin = c->c[index_in(p.x, p.y)];
+    if (pin.id != M_WIRE && pin.id != M_LAMP) return false;
+    sim_anchor(w, p.x, p.y);
+    if (emit && !pin.aux) {
+        pin.aux = 12;
+        put(w, p.x, p.y, pin);
+    }
+    return pin.aux == 12;
+}
+static bool switch_input(Game *g, Building *b) {
+    // Both fields are saved. On a switch, energy remembers the previous
+    // leading edge so a single frozen pulse cannot keep restarting the timer.
+    bool pulse = circuit_port(&g->w, b, false);
+    if (!b->fraction) b->counter = 0;
+    else if (pulse && !b->energy) b->counter = 20;
+    else if (b->counter) b->counter--;
+    b->energy = pulse;
+    return b->counter > 0;
+}
 static void prepare(Game *g) {
     Factory *f = g->factory;
     int first[ITEM_COUNT] = {0}, last[ITEM_COUNT] = {0};
@@ -842,6 +883,7 @@ static void prepare(Game *g) {
         Node *p = &f->nodes[i];
         p->blocked = p->held = p->ready = false;
         if (!live(b)) {
+            if (b->kind == B_SWITCH) b->counter = 0;
             b->signal = 0;
             continue;
         }
@@ -863,7 +905,7 @@ static void prepare(Game *g) {
         for (int i = 0; i < g->s.used; i++) {
             Building *b = &g->s.buildings[i];
             if (b->kind != B_SWITCH || !live(b)) continue;
-            b->signal = 0;
+            b->signal = switch_input(g, b);
             for (int d = 0; d < 4; d++) {
                 Building *s = adjacent(g, b, d);
                 if (live(s) && s->kind == B_SENSOR && s->signal && b->fraction) b->signal = 1;
@@ -879,6 +921,7 @@ static void prepare(Game *g) {
 static void advance(Game *g, Building *b) {
     int k = b->kind;
     if (k == B_SENSOR || k == B_SWITCH) {
+        if (k == B_SENSOR) circuit_port(&g->w, b, b->signal && g->w.tick % 16 == 0);
         b->status = b->signal ? WORKING : IDLE;
         return;
     }
@@ -898,7 +941,7 @@ static void advance(Game *g, Building *b) {
             b->slots[0] = (Stack){0};
         } else {
             Building *src = adjacent(g, b, b->dir ^ 2);
-            if (src && source(src->kind)) transfer(g, src, b, k == B_SORTER ? 0 : b->filter, packet(b));
+            if (src && source(src->kind)) transfer(g, src, b, k == B_SORTER ? 0 : b->filter, packet(g, b));
         }
         if (!b->cargo.id) {
             b->status = IDLE;

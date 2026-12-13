@@ -1,8 +1,10 @@
 #include "drones.h"
+#include "crown.h"
+#include "port.h"
 #include "sound.h"
 
 const char *wing_states[]={"Ready","No power","Exhausted","Stocked","Paused","Need packs",
-                           "Low power","Need depot","In flight","Mining","Searching","Full"};
+                           "Low power","Need depot","In flight","Mining","Searching","Full","Route blocked"};
 bool wing_material(const Game *g,Id raw){
     if(!raw||raw>=MAT_COUNT||!diggable(raw,g->s.p.tier))return false;
     if(has(raw,VEIN))return true;
@@ -19,12 +21,14 @@ bool wing_material(const Game *g,Id raw){
 }
 int wing_limit(const Game *g){
     const Progress *p=&g->s.p;
-    return !p->tech[T_DRONES]?0:p->tech[T_FOLD]?256+p->orbital[1]*16:
+    int n=!p->tech[T_DRONES]?0:p->tech[T_FOLD]?256+p->orbital[1]*16:
         p->tech[T_GRAVITY]?96:p->tech[T_TELEPORT]?32:8;
+    return n*(installed(g,C_SWARM)?4:1);
 }
 int wing_reach(const Game *g){
     const Progress *p=&g->s.p;
-    return p->tech[T_FOLD]?32768:p->tech[T_GRAVITY]?8192:p->tech[T_TELEPORT]?4096:768;
+    int range=p->tech[T_FOLD]?32768:p->tech[T_GRAVITY]?8192:p->tech[T_TELEPORT]?4096:768;
+    return range*(installed(g,C_CORRIDOR)?4:1)+131072*ship_rank(g,SAILSHIP);
 }
 int wing_radius(const Game *g,int i){
     const Progress *p=&g->s.p;
@@ -33,7 +37,8 @@ int wing_radius(const Game *g,int i){
 }
 int wing_pack(const Game *g){
     const Progress *p=&g->s.p;
-    return p->tech[T_FOLD]?1536:p->tech[T_GRAVITY]?768:p->tech[T_TELEPORT]?384:96;
+    int n=p->tech[T_FOLD]?1536:p->tech[T_GRAVITY]?768:p->tech[T_TELEPORT]?384:96;
+    return n*(installed(g,C_RECYCLE)?4:1);
 }
 int wing_watts(int n){return n>0?4+2*n:0;}
 static bool viable(const Game *g,int i,int k){
@@ -43,17 +48,31 @@ static bool viable(const Game *g,int i,int k){
     return b->kind==B_DEPOT&&!b->disabled&&!b->ghost&&
            hypot((double)(b->x+8-m.x),(double)(b->y+8-m.y))<=wing_reach(g);
 }
-int wing_depot(Game *g,int i){
-    if(i<0||i>=MAX_MARKS||!g->s.marks[i].active||!g->placed[B_DEPOT])return -1;
-    Mark m=g->s.marks[i];
+static int nearest_dock(Game *g,Mark m){
+    if(!m.active||!g->placed[B_DEPOT])return -1;
     int dock=-1;double best=wing_reach(g)+.001;
+    bool live=false;
     for(int j=0;j<g->s.used;j++){
         Building *b=&g->s.buildings[j];
         if(b->kind!=B_DEPOT||b->ghost||b->disabled)continue;
         double d=hypot((double)(b->x+8-m.x),(double)(b->y+8-m.y));
-        if(d<best){best=d;dock=j;}
+        if(d>wing_reach(g))continue;
+        bool power=b->network>0&&b->fraction>0;
+        if((power&&!live)||(power==live&&d<best)){best=d;dock=j;live=power;}
     }
     return dock;
+}
+int wing_depot(Game *g,int i){
+    return i<0||i>=MAX_MARKS?-1:nearest_dock(g,g->s.marks[i]);
+}
+int wing_belt(const Game *g,int i,Id raw,Pos *sector){
+    if(!port_open(g)||i<0||i>=MAX_MARKS||g->s.p.mark_radius[i]<512)return -1;
+    Mark m=g->s.marks[i];
+    if(!m.active||m.x< -LIMIT+4096||m.x>LIMIT-4096)return -1;
+    int site=belt_at(g->w.seed,m.x,m.y,sector);
+    if(site<0||asteroids[site].ore!=raw)return -1;
+    Point q=belt_site(g->w.seed,site,*sector);
+    return q.x==m.x&&q.y==m.y?site:-1;
 }
 void wing_rescan(Game *g,int i){
     if(i>=0&&i<MAX_MARKS){
@@ -62,7 +81,41 @@ void wing_rescan(Game *g,int i){
         if(!w->cargo)g->wing_status[i]=W_READY;
     }
 }
+// Reuse Guide pins after delivery. Manually placed or renamed waypoints
+// and active crews are never moved. A lookup alone leaves the world untouched.
+int guide_mine(Game *g,Point site,Id raw,bool create){
+    Progress *p=&g->s.p;
+    if(p->sandbox||g->w.terrain!=PLANET||!unlocked(g,T_DRONES)||!wing_material(g,raw)||
+       site.x< -LIMIT+4096||site.x>LIMIT-4096||site.y< -LIMIT+4096||site.y>LIMIT-4096)return -1;
+    int reusable=-1,available=-1,nearby=-1;
+    for(int i=0;i<MAX_MARKS;i++){
+        Mark m=g->s.marks[i];
+        if(!m.active){
+            if(available<0)available=i;
+            continue;
+        }
+        int r=wing_radius(g,i);
+        Wing *w=&p->wings[i];
+        if(llabs(m.x-site.x)<r&&llabs(m.y-site.y)<r){
+            if(w->drones&&w->raw==raw)return i;
+            if(!w->drones&&m.x==site.x&&m.y==site.y)nearby=i;
+        }
+        if(!w->drones&&(p->guide_marks&(1<<i))&&reusable<0)reusable=i;
+    }
+    if(nearby>=0)return nearby;
+    int i=reusable<0?available:reusable;
+    if(i>=0&&create){
+        g->s.marks[i]=(Mark){site.x,site.y,true};
+        p->mark_radius[i]=512;
+        p->guide_marks|=1<<i;
+        snprintf(p->mark_name[i],sizeof p->mark_name[i],"Guide  %.16s",name_of(raw));
+    }
+    return i;
+}
 const char *wing_assign(Game *g,int i,Id raw,int drones,int goal){
+    return wing_order(g,i,raw,drones,goal,false);
+}
+const char *wing_order(Game *g,int i,Id raw,int drones,int goal,bool once){
     if(g->s.p.sandbox||!unlocked(g,T_DRONES))return "Research Remote construction first.";
     if(i<0||i>=MAX_MARKS||!g->s.marks[i].active||!wing_radius(g,i))
         return "Set a region width in Survey.";
@@ -70,9 +123,12 @@ const char *wing_assign(Game *g,int i,Id raw,int drones,int goal){
     if(llabs(m.x)>LIMIT-4096||llabs(m.y)>LIMIT-4096)return "Out of survey range.";
     if(!wing_material(g,raw))return "Choose a deposit within your drill grade.";
     if(drones<1||drones>wing_limit(g))return "Choose an available fleet size.";
-    if(goal<0||goal>storage_capacity(g,mined(raw)))return "That target exceeds pack capacity.";
+    if((once&&!goal)||goal<0||goal>storage_capacity(g,mined(raw)))return "That target exceeds pack capacity.";
     Wing *w=&g->s.p.wings[i];
-    if(w->cargo&&raw!=w->raw)return "Wait for the loaded drones to return.";
+    if(w->cargo&&(raw!=w->raw||drones<w->cargo))return "Wait for the loaded drones to return.";
+    int lot=g->s.p.wing_lot[i];
+    bool same=once&&lot&&raw==w->raw&&goal==w->goal;
+    if(once&&!same&&w->cargo)return "Unload the current flight before starting a batch.";
     int n=drones-w->drones;
     if(n>inventory(g,P_DRONE))return "Fabricate more survey drones.";
     if(n<0&&-n>free_space(g,P_DRONE))return "Make room for the returning drones.";
@@ -83,7 +139,9 @@ const char *wing_assign(Game *g,int i,Id raw,int drones,int goal){
         wing_rescan(g,i);
         w->recovered=0;
         w->raw=raw;
+        g->s.p.wing_step[i]=0;
     }
+    g->s.p.wing_lot[i]=once?(same?lot:goal):0;
     w->goal=goal;w->drones=drones;
     g->wing_dock[i]=dock;
     if(!w->cargo)g->wing_status[i]=W_READY;
@@ -97,14 +155,22 @@ const char *wing_recall(Game *g,int i){
     if(free_space(g,P_DRONE)<w->drones)return "Make room for the returning drones.";
     gain(g,P_DRONE,w->drones);
     *w=(Wing){.charge=w->charge};
+    g->s.p.wing_lot[i]=0;
+    g->s.p.wing_step[i]=0;
     g->wing_dock[i]=-1;g->wing_status[i]=W_READY;g->wing_power[i]=0;
     chime(g,SND_REMOVE);
     return NULL;
 }
 bool wings_valid(Game *g){
+    if(g->s.p.guide_marks<0||g->s.p.guide_marks>=(1<<MAX_MARKS))return false;
     for(int i=0;i<MAX_MARKS;i++){
         const Wing *w=&g->s.p.wings[i];Mark m=g->s.marks[i];
-        if(w->charge<0||w->charge>=1536||w->drones<0||w->drones>wing_limit(g))return false;
+        int lot=g->s.p.wing_lot[i];
+        int step=g->s.p.wing_step[i];Pos sector;
+        if(step&&((step!=1&&step!=-1)||!w->drones||wing_belt(g,i,w->raw,&sector)<0))return false;
+        if((g->s.p.guide_marks&(1<<i))&&(!m.active||g->s.p.sandbox||!g->s.p.tech[T_DRONES]))return false;
+        if(lot&&(!w->drones||w->goal<1||lot< -1||lot>w->goal||w->cargo>max_i(0,lot)))return false;
+        if(w->charge<0||w->charge>=wing_pack(g)||w->drones<0||w->drones>wing_limit(g))return false;
         if(!w->drones){
             if(w->raw||w->cargo||w->flight||w->travel||w->hold||w->goal||w->cursor||w->scanned)return false;
             continue;
@@ -114,7 +180,7 @@ bool wings_valid(Game *g){
            llabs(m.x)>LIMIT-4096||llabs(m.y)>LIMIT-4096||
            w->goal<0||w->goal>100000000||w->hold<0||w->hold>1||
            w->cursor<0||w->cursor>=area||w->scanned<0||w->scanned>area||
-           w->cargo<0||w->cargo>512||w->flight<0||w->flight>16||w->travel<0||w->travel>w->flight||
+           w->cargo<0||w->cargo>wing_limit(g)||w->flight<0||w->flight>16+32*ship_rank(g,SAILSHIP)||w->travel<0||w->travel>w->flight||
            (!!w->flight!=!!w->cargo)||w->source.x<=-LIMIT||w->source.x>=LIMIT||
            w->source.y<=-LIMIT||w->source.y>=LIMIT)return false;
     }
@@ -126,11 +192,11 @@ void power_wings(Game *g){
         Wing *w=&g->s.p.wings[i];
         if(!w->drones)continue;
         int k=g->wing_dock[i];
-        if(!viable(g,i,k)||g->w.tick%60==(unsigned)i)k=g->wing_dock[i]=wing_depot(g,i);
+        if(!viable(g,i,k))k=g->wing_dock[i]=wing_depot(g,i);
         if(k<0||(!w->cargo&&(w->hold||g->wing_status[i]==W_EMPTY||g->wing_status[i]==W_STOCK||
-                            g->wing_status[i]==W_FUEL||g->wing_status[i]==W_FULL)))continue;
+                            g->wing_status[i]==W_FUEL||g->wing_status[i]==W_FULL||g->wing_status[i]==W_RANGE)))continue;
         Building *b=&g->s.buildings[k];
-        if(b->network>0 && b->fraction)g->networks[b->network].demand+=wing_watts(w->drones);
+        if(b->network>0 && b->fraction)g->networks[b->network].demand+=wing_watts(max_i(w->drones,w->cargo)); // Older saves may have recalled loaded carriers.
     }
 }
 // Search one 32-cell tile at a time, spiralling from the survey pin. Every
@@ -166,9 +232,10 @@ static int sortie(Game *g,int i,int max_load){
     Progress *p=&g->s.p;Wing *w=&p->wings[i];
     int r=wing_radius(g,i),area=4*r*r;
     Mark mark=g->s.marks[i];
-    int budget=min_i(area-w->scanned,2048+min_i(w->drones,128)*64);
+    int scan=2048+min_i(w->drones,128)*64;
+    int budget=min_i(area-w->scanned,scan*(2+ship_rank(g,PROSPECTOR))/2);
     while(budget>0&&w->cargo<max_load&&w->scanned<area){
-        if(!w->charge&&!inventory(g,P_BATTERY))break;
+        if(!w->charge&&!automation_stock(g,P_BATTERY))break;
         Point tile=scan_tile(w->cursor/1024);
         Pos x=mark.x+tile.x*32+(w->cursor&31);
         Pos y=mark.y+tile.y*32+((w->cursor>>5)&31);
@@ -177,7 +244,7 @@ static int sortie(Game *g,int i,int max_load){
         Cell *row=page->c+index_in(x,y);
         int count=min_i(budget,min_i(32-(w->cursor&31),CH-((int)x&63)));
         for(int j=0;j<count&&w->cargo<max_load;j++){
-            if(!w->charge&&!inventory(g,P_BATTERY))break;
+            if(!w->charge&&!automation_stock(g,P_BATTERY))break;
             w->cursor=(w->cursor+1)%area;budget--;
             Id id=row[j].id;
             if(id!=w->raw && !(w->raw==M_COAL&&id==M_COAL_SEAM)){
@@ -191,6 +258,7 @@ static int sortie(Game *g,int i,int max_load){
             w->source=(Point){x+j,y};
             put(&g->w,x+j,y,cell(M_AIR));w->cargo++;p->drone_ore++;
             p->harvested[mined(id)]++;
+            if(y<=BELT_BOTTOM)crown_extract(g,x+j,y,id);
             if(w->cargo<=4)effect(g,x+j,y,0,-.6f,24,mat[id].color,1);
         }
     }
@@ -198,24 +266,66 @@ static int sortie(Game *g,int i,int max_load){
     Building *dock=&g->s.buildings[g->wing_dock[i]];
     double distance=hypot(w->source.x-dock->x-8,w->source.y-dock->y-8);
     int speed=p->tech[T_FOLD]?4096:p->tech[T_GRAVITY]?1536:p->tech[T_TELEPORT]?640:280;
+    if(installed(g,C_CORRIDOR))speed*=4;
     w->flight=w->travel=1+(int)(distance/speed);
     return W_MINING;
+}
+// Move the pin only after a complete survey, with an empty hold and a
+// paid fold. Never take a body already claimed by another waypoint.
+static int move_route(Game *g,int i,int old){
+    Progress *p=&g->s.p;Wing *w=&p->wings[i];
+    Pos sector;
+    int step=p->wing_step[i],site=wing_belt(g,i,w->raw,&sector);
+    if(!step||site<0)return W_EMPTY;
+    if(!automation_stock(g,P_BATTERY))return W_FUEL;
+    Pos previous=sector;
+    for(int attempt=0;attempt<MAX_MARKS;attempt++){
+        sector+=step;
+        if(sector< -BELT_SECTORS||sector>BELT_SECTORS)return W_RANGE;
+        Point q=belt_site(g->w.seed,site,sector);
+        bool busy=false;
+        for(int j=0;j<MAX_MARKS;j++){
+            Mark m=g->s.marks[j];
+            if(m.active&&m.x==q.x&&m.y==q.y){busy=true;break;}
+        }
+        if(busy)continue;
+        Mark next={q.x,q.y,true};
+        int dock=nearest_dock(g,next);
+        if(dock<0||!g->s.buildings[dock].network||!g->s.buildings[dock].fraction)return W_RANGE;
+        // The idle wing did not draw power this tick. Request it first.
+        if(old==W_RANGE)return W_READY;
+        p->amount[P_BATTERY]--;
+        char expected[24];
+        snprintf(expected,sizeof expected,"%s %lld",asteroids[site].name,(long long)previous);
+        if(!strcmp(p->mark_name[i],expected))
+            snprintf(p->mark_name[i],sizeof p->mark_name[i],"%s %lld",asteroids[site].name,(long long)sector);
+        g->s.marks[i]=next;
+        wing_rescan(g,i);g->wing_dock[i]=dock;
+        notice(g,asteroids[site].tint,"Mine %02d   /   %s sector %lld   /   1 pack",i+1,asteroids[site].name,(long long)sector);
+        return W_READY;
+    }
+    return W_RANGE;
 }
 static int cycle(Game *g,int i){
     Wing *w=&g->s.p.wings[i];
     int k=g->wing_dock[i],n=w->drones;Id item=mined(w->raw);
     int cap=0;
+    bool move=false;
+    int *lot=&g->s.p.wing_lot[i];
+    if(*lot<0)return wing_recall(g,i)?W_FULL:W_READY;
     if(!w->cargo){
         if(w->hold)return W_PAUSED;
         int r=wing_radius(g,i);
-        if(w->scanned>=4*r*r)return W_EMPTY;
+        move=w->scanned>=4*r*r;
+        if(move&&!g->s.p.wing_step[i])return W_EMPTY;
         int incoming=pending(g,item);
-        if(w->goal)cap=min_i(n,w->goal-inventory(g,item)-incoming);
+        if(*lot>0)cap=min_i(n,*lot);
+        else if(w->goal)cap=min_i(n,w->goal-inventory(g,item)-incoming);
         else cap=n;
         if(cap<=0)return W_STOCK;
         cap=min_i(cap,free_space(g,item)-incoming);
         if(cap<=0)return W_FULL;
-        if(!w->charge&&!inventory(g,P_BATTERY))return W_FUEL;
+        if(!w->charge&&!automation_stock(g,P_BATTERY))return W_FUEL;
         int old=g->wing_status[i];
         if(old==W_STOCK||old==W_EMPTY||old==W_PAUSED||old==W_FUEL||old==W_FULL)return W_READY;
     }
@@ -225,17 +335,29 @@ static int cycle(Game *g,int i){
     g->wing_power[i]+=b->fraction;
     if(g->wing_power[i]<100)return W_GRID;
     g->wing_power[i]-=100;
+    if(move)return move_route(g,i,g->wing_status[i]);
     if(!w->cargo)return sortie(g,i,cap);
     if(w->travel>0&&--w->travel)return W_FLY;
     int delivered=stock_add(b,item,w->cargo);
     w->cargo-=delivered;w->recovered+=delivered;
+    if(*lot>0&&(*lot-=delivered)==0){
+        *lot=-1;
+        notice(g,0x82e4d5,"Mine %02d   /   %d %s delivered",i+1,w->goal,name_of(item));
+    }
     if(w->cargo)return W_FULL;
     w->flight=0;
     effect(g,b->x+8,b->y+4,0,-.4f,20,0x7efed8,2);
+    if(*lot<0)return wing_recall(g,i)?W_FULL:W_READY;
     return w->hold?W_PAUSED:W_READY;
 }
 void tick_wings(Game *g){
     if(g->s.p.sandbox||!unlocked(g,T_DRONES))return;
     int i=g->s.p.elapsed%MAX_MARKS;
-    if(g->s.p.wings[i].drones)g->wing_status[i]=cycle(g,i);
+    if(g->s.p.wings[i].drones){
+        g->wing_status[i]=cycle(g,i);
+        // After grid allocation we know which depots have power. Reroute
+        // for the next tick only, so this flight pays on the correct grid.
+        if(g->s.p.wings[i].drones&&(g->s.p.elapsed/MAX_MARKS)%5==0)
+            g->wing_dock[i]=wing_depot(g,i);
+    }
 }

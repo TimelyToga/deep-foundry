@@ -1,0 +1,578 @@
+#include "app.h"
+#include "procure.h"
+#include "crown.h"
+#include "port.h"
+#include "sourcing.h"
+#include "drones.h"
+
+static const char *supply_states[]={"Checking","Gather or handcraft","Stocked","Ordered","Queue or station busy",
+    "Station required","Check inputs and reserves","Need a spare cell pack","Need a steam assembler",
+    "Make room in Pack","Check station power"};
+
+static void automatic(App *a,Rect r,const SupplyBill *bill,int shortages){
+    Game *g=a->g;Progress *p=&g->s.p;Canvas *c=&a->screen;
+    bool on=p->auto_supply,ready=supply_unlocked(g);
+    int x=r.x+16,y=r.y+11,w=r.w-32;
+    panel_box(c,r,UI_SHEET,UI_EDGE);
+    char title[112],info[152];
+    snprintf(title,sizeof title,"Automatic supply  /  %s",on?"On":"Off");
+    snprintf(info,sizeof info,"Fabricate missing parts at your stations. One cell pack pays for %d shipments.",shipment_size(g));
+    Color col=on?CYAN:WHITE;
+    int go=CLOSED;
+    if(p->sandbox)snprintf(info,sizeof info,"Sandbox construction uses no parts.");
+    else if(!ready)snprintf(info,sizeof info,"Research Remote construction to order parts automatically from your stations.");
+    else if(on){
+        int ri=g->supply_recipe;
+        snprintf(info,sizeof info,"%d shipments left    /    %d per cell pack    /    %d cell packs stored",
+                 p->shipments_left,shipment_size(g),inventory(g,P_BATTERY));
+        const char *state=NULL;
+        if(!bill->count)state="Waiting for plans";
+        else if(!shortages)state="All parts stored or queued";
+        else if(shortages==1&&bill->locked_plates&&shortfall(g,bill,P_PLATE)>0&&
+                shortfall(g,bill,P_PLATE)<=bill->locked_plates)state="Upgrade requires a later age";
+        else if(g->supply_status==D_HOLD)state="Gather or handcraft the remaining items";
+        else if(!bill->online[B_ASSEMBLER]){state="Build or enable a steam assembler";go=CONSTRUCT;}
+        else if(!p->shipments_left&&!automation_stock(g,P_BATTERY)){state="Add a spare cell pack for shipping";go=PACK;}
+        else if(g->supply_status==D_IDLE||ri<0)state="Checking station recipes";
+        else{
+            snprintf(title,sizeof title,"Auto  /  %s  /  %s",name_of(recipes[ri].out.id),supply_states[g->supply_status]);
+            if(g->supply_status!=D_RUNNING)col=GOLD;
+        }
+        if(state)snprintf(title,sizeof title,"Auto  /  %s",state);
+        if(go!=CLOSED)col=GOLD;
+    }
+    fit(c,x,y,w-336,BOLD,20,col,title);
+    fit(c,x,y+29,w-336,REG,17,MUTED,info);
+    Rect link={x+w-319,y+4,142,40},switcher={x+w-169,y+4,169,40};
+    if(button(a,link,go==CONSTRUCT?"Assembler":go==PACK?"Cell pack":"View queue",BLUE,false)){
+        if(go==CONSTRUCT)pick_building(a,B_ASSEMBLER);
+        else if(go==PACK)pick_item(a,P_BATTERY);
+        else{open_panel(a,FABRICATE);a->tab=4;}
+        return;
+    }
+    if(!ready&&!p->sandbox){
+        if(button(a,switcher,"View research",GOLD,false))pick_tech(a,T_DRONES);
+    }else if(action(a,switcher,on?"Stop auto supply":"Start auto supply",on?CYAN:GOLD,ready)){
+        p->auto_supply=!on;p->supply_cursor=0;
+        g->supply_status=D_IDLE;g->supply_recipe=-1;
+        notice(g,CYAN,"%s",on?"Automatic supply off. Paid jobs will finish.":"Automatic supply on. Orders spend pack materials and cell packs.");
+    }
+    if(ready&&over(a,switcher))tip(a,"Automatic supply","%s",on?
+        "Stop new supply orders. Cancel paid jobs in Fabrication to recover unused ingredients.":
+        "Spend pack materials and dispatch charges to supply all placed plans. Hand recipes and gathering stay manual.");
+}
+
+static void table(App *a,Rect r,const SupplyBill *bill){
+    Game *g=a->g;Canvas *c=&a->screen;
+    Id ids[ITEM_COUNT];int n=0;
+    for(int i=0;i<bill->count;i++){
+        Id id=bill->ids[i];
+        if(!a->filter||shortfall(g,bill,id))ids[n++]=id;
+    }
+    int col=(r.w-24)/7,right=r.x+r.w-23;
+    static const char *head[]={"Need","Pack","Queued","Short"};
+    text(c,r.x+10,r.y,BOLD,16,MUTED,"MATERIAL");
+    for(int j=0;j<4;j++)right_text(c,right-(3-j)*col,r.y,BOLD,16,j==3?GOLD:MUTED,head[j]);
+    r.y+=29;r.h-=29;
+    if(!n){
+        center(c,r,REG,19,MUTED,"All parts stored or queued.");
+        return;
+    }
+    int height=bound(r.h/(bill->manifest?4:9),45,55),rows=r.h/height;
+    scroll_bar(a,r,n,rows,&a->scroll);
+    if(!a->detail||!bill->need[a->detail]||(a->filter&&!shortfall(g,bill,a->detail))){
+        a->detail=ids[0];
+        for(int i=0;i<n;i++)if(shortfall(g,bill,ids[i])){a->detail=ids[i];break;}
+    }
+    for(int i=a->scroll;i<min_i(n,a->scroll+rows);i++){
+        Id id=ids[i];
+        int pack=supply_stock(g,bill,id),shortage=shortfall(g,bill,id),need=bill->need[id],queued=supply_pending(g,bill,id);
+        Rect row={r.x,r.y+(i-a->scroll)*height,r.w-11,height-4};
+        bool selected=a->detail==id;
+        panel_box(c,row,selected?0x203b49:over(a,row)?UI_HOVER:UI_DARK,selected?CYAN:UI_EDGE);
+        int mid=row.y+row.h/2;
+        icon(c,id,row.x+9,mid-15,30);
+        fit(c,row.x+48,mid-11,row.w-60-4*col,BOLD,18,selected?CYAN:WHITE,name_of(id));
+        int values[]={need,pack,queued,shortage};
+        Color colors[]={WHITE,pack>=need?GREEN:MUTED,queued?CYAN:DIM,shortage?GOLD:GREEN};
+        for(int j=0;j<4;j++){
+            char num[24];count_text(num,sizeof num,values[j]);
+            right_text(c,right-(3-j)*col,mid-10,MONO,16,colors[j],num);
+        }
+        if(over(a,row))tip(a,name_of(id),"%d needed, %d available, %d due from the queue. Still short by %d.",
+            need,pack,queued,shortage);
+        if(click(a,row))a->detail=id;
+    }
+}
+
+// Choose an unlocked route with the station and materials at hand. The
+// item record links every alternate route, including locked technologies.
+static int route(Game *g,const SupplyBill *bill,Id id){
+    int best=-1,score=-1;
+    for(int i=0;i<recipe_count;i++){
+        Recipe *r=&recipes[i];
+        if(r->out.id!=id||!unlocked(g,r->tech)||!unlocked(g,machines[r->machine].tech))continue;
+        int rank=0;
+        if(!r->machine||bill->online[r->machine])rank=2+afford(g,r->in,COUNT(r->in),1);
+        else if(g->placed[r->machine])rank=1;
+        if(rank>score){best=i;score=rank;}
+    }
+    return best;
+}
+
+static void detail(App *a,Rect r,const SupplyBill *bill){
+    Game *g=a->g;Canvas *c=&a->screen;Id id=a->detail;
+    int x=r.x+15,w=r.w-30,y=r.y+13,bottom=r.y+r.h-14;
+    int missing=shortfall(g,bill,id);
+    panel_box(c,r,UI_DARK,UI_EDGE);
+    icon(c,id,x,y,51);
+    fit(c,x+63,y,w-152,BOLD,25,WHITE,name_of(id));
+    char s[120];
+    if(missing)snprintf(s,sizeof s,"%d more needed",missing);
+    else snprintf(s,sizeof s,"%s",supply_stock(g,bill,id)>=bill->need[id]?"In stock":"Covered by queue");
+    fit(c,x+64,y+31,w-154,BOLD,17,missing?GOLD:GREEN,s);
+    if(button(a,(Rect){x+w-88,y+6,88,35},"Sources",BLUE,false)){pick_item(a,id);return;}
+    int ri=route(g,bill,id);
+    if(!bill->manifest&&id==P_BATTERY)snprintf(s,sizeof s,"%d for machines    /    %d for sites    /    %d reserved",bill->need[id]-bill->fuel,bill->fuel,g->s.p.reserve_packs);
+    else if(!bill->manifest&&id==P_PLATE)snprintf(s,sizeof s,"%d for machines    /    %d for upgrades",bill->need[id]-bill->plates,bill->plates);
+    else snprintf(s,sizeof s,"%d required    /    %d stored    /    %d queued",bill->need[id],inventory(g,id),bill->pending[id]);
+    fit(c,x,y+60,w,REG,17,MUTED,s);
+    box(c,x,y+89,w,1,UI_EDGE);
+    int batches=1;
+    if(ri>=0){
+        Recipe *q=&recipes[ri];int k=q->machine;
+        batches=bound((missing+q->out.n-1)/q->out.n,1,BATCH);
+        Rect station={x,y+102,w,36};
+        if(k){
+            if(button(a,station,machines[k].name,bill->online[k]?CYAN:GOLD,false)){pick_building(a,k);return;}
+            machine_art(c,k,x+8,y+107,26,0,0,a->time,false,0);
+        }else if(id<MAT_COUNT){
+            if(button(a,station,"Survey and mark a site",CYAN,false)){open_panel(a,SURVEY);return;}
+        }else center(c,station,BOLD,18,CYAN,"Handwork");
+        textf(c,x,y+150,BOLD,15,MUTED,"INPUTS FOR %d",q->out.n);
+        right_text(c,x+w,y+150,BOLD,15,MUTED,"PACK / NEED");
+        for(int i=0;i<COUNT(q->in);i++){
+            stack_row(a,(Rect){x,y+174+31*i,w,30},q->in[i],true);
+            if(a->panel!=SUPPLIES)return;
+        }
+        const char *hint=!k?(id<MAT_COUNT?"Craft by hand or gather in the field.":"Craft by hand in Fabrication."):
+            !g->placed[k]?"Build this station first.":!bill->online[k]?"Enable and power this station.":
+            !afford(g,q->in,COUNT(q->in),1)?"Check inputs or use Craft chain.":"One batch can use stored ingredients.";
+        if(id==P_PLATE&&bill->locked_plates){
+            snprintf(s,sizeof s,"%d upgrade plates require a later age.",bill->locked_plates);hint=s;
+        }
+        fit(c,x,bottom-69,w,REG,17,MUTED,hint);
+    }else wrap(c,x,y+116,w,REG,18,MUTED,id<MAT_COUNT?
+        "Gather this material or check Sources for other ways to obtain it.":
+        "No unlocked recipe. Open Sources to check the research requirements.");
+    int half=(w-9)/2;
+    if(button(a,(Rect){x,bottom-41,half,41},id<MAT_COUNT?"Track in guide":"Track item",BLUE,false)){
+        g->s.target_item=id;open_panel(a,GUIDE);return;
+    }
+    Rect next={x+half+9,bottom-41,w-half-9,41};
+    if(ri>=0){
+        snprintf(s,sizeof s,"Recipe  /  %d units",batches*recipes[ri].out.n);
+        if(action(a,next,s,GOLD,true)){pick_recipe(a,ri);a->qty=batches;return;}
+        if(over(a,next))tip(a,"Fabrication","Open %d batches in Fabrication. Adjust the quantity before confirming Craft or Craft chain.",batches);
+    }else if(id<MAT_COUNT){
+        if(action(a,next,"Survey",GOLD,true))open_panel(a,SURVEY);
+    }else if(action(a,next,"View research",GOLD,true)){
+        for(int i=0;i<recipe_count;i++)if(recipes[i].out.id==id){
+            const Recipe *q=&recipes[i];
+            pick_tech(a,!unlocked(g,q->tech)?q->tech:machines[q->machine].tech);
+            return;
+        }
+        pick_item(a,id);
+    }
+}
+
+static void construction(App *a,Rect area){
+    Game *g=a->g;Canvas *c=&a->screen;
+    SupplyBill bill;supply_bill(g,&bill);
+    int shortages=0;
+    for(int i=0;i<bill.count;i++)shortages+=shortfall(g,&bill,bill.ids[i])>0;
+    int x=area.x,y=area.y,w=area.w,h=area.h-92;
+    automatic(a,(Rect){x,y+h+14,w,78},&bill,shortages);
+    if(a->panel!=SUPPLIES)return;
+    if(!bill.count){
+        int mid=y+h/2;
+        machine_art(c,B_DEPOT,x+w/2-36,mid-102,72,0,0,a->time,true,0);
+        center(c,(Rect){x,mid-16,w,32},BOLD,24,WHITE,g->s.p.sandbox?"Free construction":"No outstanding plans");
+        center(c,(Rect){x,mid+20,w,26},REG,18,MUTED,g->s.p.sandbox?"Machines and upgrades are free in the sandbox.":
+            "Place a blueprint or a machine you cannot afford to see its materials here.");
+        if(button(a,(Rect){x+w/2-84,mid+66,168,42},"Blueprints",CYAN,false))open_panel(a,SCHEMATICS);
+        return;
+    }
+    int left=w*56/100;
+    char s[100];
+    snprintf(s,sizeof s,"%d plans    /    %d upgrades    /    %d sites to clear",g->plans,g->upgrades,g->excavations);
+    fit(c,x,y+45,left,BOLD,17,MUTED,s);
+    snprintf(s,sizeof s,"Shortages (%d)",shortages);
+    if(button(a,(Rect){x+left-139,y,139,35},s,GOLD,a->filter)){
+        a->filter=!a->filter;a->scroll=0;
+    }
+    table(a,(Rect){x,y+80,left,h-80},&bill);
+    Rect pane={x+left+15,y,w-left-15,h};
+    if(a->filter&&!shortages)center(c,pane,REG,18,GREEN,"No shortages.");
+    else detail(a,pane,&bill);
+}
+
+// A second preview must never silently replace an order already spending
+// materials. In that case sub/selected hold only the candidate until chosen.
+void prepare_manifest(App *a,int kind,int id){
+    Game *g=a->g;Progress *p=&g->s.p;
+    SupplyBill bill;
+    if(!manifest_bill(g,kind,id,&bill)){
+        notice(g,GOLD,"No outstanding cargo for this project.");
+        return;
+    }
+    open_panel(a,SUPPLIES);
+    if(p->manifest_auto&&(p->manifest_kind!=kind||p->manifest_id!=id)){
+        a->sub=kind;
+        a->selected=id;
+    }else select_manifest(g,kind,id);
+}
+
+static void destination(App *a,int kind,int id){
+    switch(kind){
+    case MAN_STUDY:pick_tech(a,id);break;
+    case MAN_HUB:open_panel(a,GUIDE);a->age=id;break;
+    case MAN_MODULE:open_panel(a,ORBIT);a->tab=id;break;
+    case MAN_CROWN:crown_view(a,id);break;
+    case MAN_SHIP:port_view(a,id);break;
+    }
+}
+
+static void order_bar(App *a,Rect r,int kind,int id,int missing,bool ready){
+    Game *g=a->g;Progress *p=&g->s.p;Canvas *c=&a->screen;
+    int x=r.x+16,y=r.y+11,w=r.w-32;
+    panel_box(c,r,UI_SHEET,UI_EDGE);
+    char headline[128],info[152];
+    bool on=p->manifest_auto,replace=a->sub!=0;
+    bool unlocked=supply_unlocked(g);
+    const char *label=on?"Stop order":"Order once";
+    Color col=WHITE;
+    snprintf(headline,sizeof headline,"Prepare one set of materials");
+    snprintf(info,sizeof info,"Uses pack ingredients and 1 shipment per job. Each cell pack covers %d jobs.",shipment_size(g));
+    if(replace){
+        snprintf(headline,sizeof headline,"Preview only");
+        snprintf(info,sizeof info,"%s",on?"Your previous order is active. Replacing it stops new jobs for that order.":
+            "Select this list before ordering parts.");
+        label="Use this list";
+    }else if(ready){
+        snprintf(headline,sizeof headline,"Materials ready");
+        snprintf(info,sizeof info,"Review the requirements and confirm the final payment yourself.");
+        col=GREEN;
+        label="In stock";
+    }else if(!unlocked){
+        snprintf(headline,sizeof headline,"Select a part to find its recipe or source");
+        snprintf(info,sizeof info,"Research Remote construction to order parts from your stations.");
+        label="View research";
+    }else if(on){
+        int ri=g->manifest_recipe;
+        const char *state=supply_states[g->manifest_status];
+        if(!missing)state="Waiting for queued parts";
+        if(ri>=0&&missing&&g->manifest_status!=D_IDLE)
+            snprintf(headline,sizeof headline,"%s   /   %s",name_of(recipes[ri].out.id),state);
+        else snprintf(headline,sizeof headline,"Order active   /   %s",state);
+        snprintf(info,sizeof info,"%d shipments left    /    %d cell packs stored    /    %d reserved",
+                 p->shipments_left,inventory(g,P_BATTERY),p->reserve_packs);
+        if(p->manifest_mine)snprintf(info,sizeof info,"Mining on    /    %s    /    %d spare packs",
+                g->mining_hold?g->mining_hold:p->manifest_mine==2?"128 minimum on land":"Estimated shortages",
+                automation_stock(g,P_BATTERY));
+        col=missing&&g->manifest_status!=D_RUNNING?GOLD:CYAN;
+    }else if(!missing){
+        snprintf(headline,sizeof headline,"Waiting for queued parts");
+        snprintf(info,sizeof info,"The current queue covers all shortages.");
+        label="Queued";
+    }
+    fit(c,x,y,w-336,BOLD,20,col,headline);
+    fit(c,x,y+29,w-336,REG,17,MUTED,info);
+    Rect queue={x+w-319,y+4,142,40},order={x+w-169,y+4,169,40};
+    bool assembler=on&&!replace&&missing&&g->manifest_status==D_ASSEMBLER;
+    bool fuel=on&&!replace&&missing&&g->manifest_status==D_FUEL;
+    if(button(a,queue,assembler?"Assembler":fuel?"Cell pack":"View queue",BLUE,false)){
+        if(assembler)pick_building(a,B_ASSEMBLER);
+        else if(fuel)pick_item(a,P_BATTERY);
+        else{open_panel(a,FABRICATE);a->tab=4;}
+        return;
+    }
+    if(action(a,order,label,on&&!replace?CYAN:GOLD,replace||(!ready&&(on||missing||!unlocked)))){
+        if(replace){
+            select_manifest(g,kind,id);a->sub=0;
+            notice(g,CYAN,"List selected. Any paid jobs will finish.");
+        }else if(!unlocked)pick_tech(a,T_DRONES);
+        else{
+            p->manifest_auto=!on;p->manifest_mine=0;g->mining_hold=NULL;
+            g->manifest_recipe=-1;g->manifest_status=D_IDLE;
+            notice(g,CYAN,"%s",on?"Order stopped. Paid jobs will finish.":"Stations will prepare this list once. Confirm the final payment yourself.");
+        }
+        return;
+    }
+    if(over(a,order)&&!replace&&!ready&&unlocked)tip(a,"One-time order","%s",on?
+        "Stop new jobs. Cancel paid jobs in Fabrication to recover their unused materials.":
+        "Orders spend ingredients and shipping charges. Use Inputs to request mining. Orders stop when parts arrive.");
+}
+
+static void milestone(App *a,Rect area,int kind,int id,const SupplyBill *bill){
+    Game *g=a->g;Canvas *c=&a->screen;
+    int x=area.x,y=area.y,w=area.w,h=area.h-92,left=w*56/100;
+    int missing=0,stored=0;
+    for(int i=0;i<bill->count;i++){
+        Id part=bill->ids[i];
+        missing+=shortfall(g,bill,part)>0;
+        stored+=inventory(g,part)>=bill->need[part];
+    }
+    bool ready=stored==bill->count;
+    static const char *links[]={"","View study","View Hub","View orbit","View Crown","View ship"};
+    if(button(a,(Rect){x+left-133,y,133,35},links[kind],ready?GREEN:BLUE,false)){
+        destination(a,kind,id);return;
+    }
+    Rect clear={x+left-225,y,84,35};
+    if(!a->sub&&over(a,clear))tip(a,"Clear list","Stop new jobs and remove this list. Paid jobs stay in Fabrication.");
+    if(button(a,clear,a->sub?"Back":"Clear",MUTED,false)){
+        if(!a->sub){
+            if(g->s.p.manifest_auto)notice(g,CYAN,"List cleared. Paid jobs will finish.");
+            select_manifest(g,MAN_NONE,0);
+        }
+        open_panel(a,SUPPLIES);return;
+    }
+    char title[112];
+    switch(kind){
+    case MAN_STUDY:snprintf(title,sizeof title,"Research   /   %s",techs[id].name);break;
+    case MAN_HUB:snprintf(title,sizeof title,"Hub   /   %s",stages[id].name);break;
+    case MAN_MODULE:snprintf(title,sizeof title,"%s   /   Module %d",module_name[id],g->s.p.orbital[id]+1);break;
+    case MAN_SHIP:snprintf(title,sizeof title,"Starport   /   %s",ships[id].name);break;
+    default:snprintf(title,sizeof title,"Crown   /   %s",crown[id].name);break;
+    }
+    fit(c,x,y+50,left,BOLD,23,WHITE,title);
+    table(a,(Rect){x,y+94,left,h-161},bill);
+    int base=y+h-61;
+    bar(c,(Rect){x,base,left-10,5},stored/(float)bill->count,CYAN);
+    textf(c,x,base+15,BOLD,17,ready?GREEN:CYAN,"%d of %d stacks in pack",stored,bill->count);
+    if(kind==MAN_CROWN){
+        int cuts=g->s.p.belt_ore[id]<(uint64_t)crown[id].ore?(int)g->s.p.belt_ore[id]:crown[id].ore;
+        snprintf(title,sizeof title,"Mine cuts   %d / %d",cuts,crown[id].ore);
+        right_text(c,x+left-10,base+15,BOLD,17,cuts<crown[id].ore?GOLD:GREEN,title);
+    }
+    fit(c,x,base+40,left-10,REG,16,MUTED,kind==MAN_CROWN?
+        "Only bores and drones at this asteroid count toward mine cuts.":kind==MAN_SHIP?
+        "The dock takes parts as they arrive. Order ore from the ship screen.":
+        "You can still use these parts for other projects.");
+    order_bar(a,(Rect){x,y+h+14,w,78},kind,id,missing,ready);
+    if(a->panel!=SUPPLIES)return;
+    detail(a,(Rect){x+left+15,y,w-left-15,h},bill);
+}
+
+static const char *source_kind[]={"Mine","Station","Study","Craft","Sources"};
+
+static void input_table(App *a,Rect r,const Sourcing *s){
+    Canvas *c=&a->screen;
+    int x=r.x,y=r.y,right=x+r.w-21;
+    text(c,x+10,y,BOLD,16,MUTED,"MATERIAL");
+    text(c,right-230,y,BOLD,16,MUTED,"ACTION");
+    right_text(c,right-82,y,BOLD,16,MUTED,"Ordered");
+    right_text(c,right,y,BOLD,16,GOLD,"Short");
+    r.y+=26;r.h-=26;
+    if(!s->count){
+        center(c,r,REG,18,MUTED,"No extra inputs needed right now.");
+        return;
+    }
+    int pitch=bound(r.h/7,40,53),rows=r.h/pitch;
+    scroll_bar(a,r,s->count,rows,&a->scroll);
+    for(int j=a->scroll;j<min_i(s->count,a->scroll+rows);j++){
+        const SourceRow *v=&s->rows[j];
+        Rect row={x,r.y+(j-a->scroll)*pitch,r.w-11,pitch-3};
+        bool selected=a->detail==v->id;
+        panel_box(c,row,selected?0x203b49:over(a,row)?UI_HOVER:UI_DARK,selected?CYAN:UI_EDGE);
+        int mid=row.y+row.h/2;
+        icon(c,v->id,x+9,mid-14,28);
+        fit(c,x+46,mid-11,right-285-x,BOLD,18,selected?CYAN:WHITE,name_of(v->id));
+        text(c,right-230,mid-10,BOLD,16,v->kind==SRC_MINE?BLUE:LILAC,source_kind[v->kind]);
+        char buf[32];count_text(buf,sizeof buf,v->incoming);
+        right_text(c,right-82,mid-10,MONO,16,v->incoming?CYAN:DIM,buf);
+        count_text(buf,sizeof buf,v->missing);
+        right_text(c,right,mid-10,MONO,16,v->missing?GOLD:GREEN,buf);
+        if(click(a,row))a->detail=v->id;
+        if(over(a,row))tip(a,name_of(v->id),"%d more needed. %d covered by crews and depot loads. Check Dispatch if deliveries stop.",v->missing,v->incoming);
+    }
+}
+
+static void input_source(App *a,Rect r,const SourceRow *row,int kind,int id){
+    Game *g=a->g;Canvas *c=&a->screen;
+    int x=r.x+15,y=r.y+14,w=r.w-30,half=(w-8)/2;
+    panel_box(c,r,UI_DARK,UI_EDGE);
+    if(!row){
+        center(c,(Rect){x,y,w,r.h/2-5},BOLD,21,GREEN,"No outstanding inputs");
+        wrap(c,x,y+r.h/2-4,w,REG,17,MUTED,"Check the order for parts still in fabrication. This estimate excludes power, shipping and travel costs.");
+        return;
+    }
+    char info[160];
+    Id part=row->id;
+    icon(c,part,x,y,48);
+    fit(c,x+59,y,w-151,BOLD,24,WHITE,name_of(part));
+    snprintf(info,sizeof info,"%d short   /   %d ordered",row->missing,row->incoming);
+    fit(c,x+59,y+31,w-151,BOLD,17,row->missing?GOLD:GREEN,info);
+    if(button(a,(Rect){x+w-84,y+5,84,36},"Sources",BLUE,false)){pick_item(a,part);return;}
+    box(c,x,y+63,w,1,UI_EDGE);
+    Rect go={x,r.y+r.h-54,half,40},next={x+half+8,go.y,w-half-8,40};
+    if(row->kind==SRC_MINE){
+        bool belt=kind==MAN_CROWN&&part==asteroids[id].ore;
+        Point site=belt?belt_site(g->w.seed,id,g->s.p.belt_sector):row->site;
+        int crew=-1;
+        for(int i=0;i<MAX_MARKS;i++)
+            if(g->s.p.wings[i].drones&&mined(g->s.p.wings[i].raw)==part){crew=i;break;}
+        snprintf(info,sizeof info,"%s    /    %lld, %lld",belt?asteroids[id].name:"Known deposit",(long long)site.x,(long long)site.y);
+        fit(c,x,y+77,w,BOLD,19,CYAN,info);
+        if(crew>=0)snprintf(info,sizeof info,"Crew %02d    /    %s    /    %d drones",crew+1,wing_states[g->wing_status[crew]],g->s.p.wings[crew].drones);
+        else if(row->incoming&&!row->missing)snprintf(info,sizeof info,"Check the depot for the incoming load.");
+        else snprintf(info,sizeof info,"Check for ore before travelling. Veins can run dry.");
+        fit(c,x,y+106,w,REG,17,MUTED,info);
+        if(button(a,go,"View site",BLUE,false)){
+            select_tool(a,DRILL,0);focus_camera(a,site.x,site.y);return;
+        }
+        if(crew>=0){
+            if(action(a,next,"View crew",CYAN,true))choose_wing(a,crew,0);
+        }else if(row->missing&&row->drone&&unlocked(g,T_DRONES)){
+            if(action(a,next,"Send drones",GOLD,true)){
+                int mark=belt?belt_mark(g,id,true):guide_mine(g,site,part,true);
+                if(mark<0){open_panel(a,SURVEY);notice(g,GOLD,"Free a waypoint to mark this mine.");}
+                else mine_lot(a,mark,part,row->missing);
+            }
+            if(over(a,next))tip(a,"Mine once","Preview %d units. This can reuse an idle Guide waypoint. Confirm the crew and costs in Dispatch.",row->missing);
+        }else if(button(a,next,"Track in guide",CYAN,false)){
+            g->s.target_item=part;open_panel(a,GUIDE);
+        }
+        return;
+    }
+    int recipe=row->recipe;
+    const char *step=row->kind==SRC_STATION?"Build or power this station":row->kind==SRC_TECH?"Research required":
+        row->kind==SRC_HAND?"Order this batch yourself":"Check alternate recipes";
+    fit(c,x,y+77,w,BOLD,19,LILAC,step);
+    if(row->kind==SRC_STATION)snprintf(info,sizeof info,"%s",machines[row->machine].name);
+    else if(row->kind==SRC_TECH)snprintf(info,sizeof info,"%s",techs[row->tech].name);
+    else if(recipe>=0)snprintf(info,sizeof info,"%s    /    %s",name_of(recipes[recipe].out.id),row->machine?machines[row->machine].name:"Handwork");
+    else snprintf(info,sizeof info,"The estimate stops here.");
+    fit(c,x,y+106,w,REG,17,WHITE,info);
+    if(button(a,go,"Track in guide",BLUE,false)){
+        g->s.target_item=part;open_panel(a,GUIDE);return;
+    }
+    const char *label=row->kind==SRC_STATION?"View station":row->kind==SRC_TECH?"View research":recipe>=0?"View recipe":"Item record";
+    if(action(a,next,label,GOLD,true)){
+        if(row->kind==SRC_STATION)pick_building(a,row->machine);
+        else if(row->kind==SRC_TECH)pick_tech(a,row->tech);
+        else if(recipe>=0){
+            Recipe *q=&recipes[recipe];
+            int n=q->out.id==part?q->out.n:q->by.n;
+            pick_recipe(a,recipe);a->qty=bound(1+(row->missing-1)/n,1,BATCH);
+        }else pick_item(a,part);
+    }
+}
+
+static void mining_option(App *a,Rect r,int kind){
+    Game *g=a->g;Progress *p=&g->s.p;Canvas *c=&a->screen;
+    bool enabled=kind&&p->manifest_auto&&!a->sub;
+    bool unlocked_now=unlocked(g,T_QUANTUM)&&supply_unlocked(g)&&g->w.terrain==PLANET;
+    bool on=enabled&&p->manifest_mine;
+    int x=r.x+15,y=r.y+12,w=r.w-30;
+    panel_box(c,r,UI_SHEET,UI_EDGE);
+    fit(c,x,y,w,BOLD,20,on?CYAN:WHITE,on?"Automatic mining   /   On":"Automatic mining");
+    if(!kind||!unlocked_now||!enabled){
+        const char *note=!kind?"Send individual crews for building materials. Automatic mining runs with one-time milestone orders.":
+            !unlocked_now?"Research Quantum memory and Remote construction to let crews mine for a paid order.":
+            a->sub?"Use this list and start a one-time order before assigning crews.":
+            "Start a one-time order below to let spare drones mine for this list. Mining stays off until you enable it.";
+        wrap(c,x,y+33,w,REG,17,MUTED,note);
+        if(kind&&!unlocked_now&&button(a,(Rect){x,r.y+r.h-48,w,36},"View research",BLUE,false))
+            pick_tech(a,!supply_unlocked(g)?T_DRONES:T_QUANTUM);
+        return;
+    }
+    char info[124];
+    snprintf(info,sizeof info,"Up to %d drones per crew. One cell pack pays for %d cuts.",min_i(32,wing_limit(g)),wing_pack(g));
+    fit(c,x,y+32,w,REG,17,MUTED,info);
+    fit(c,x,y+55,w,REG,17,on&&g->mining_hold?GOLD:MUTED,on&&g->mining_hold?g->mining_hold:"Crews use depot power and return after delivery.");
+    int half=(w-8)/2,bottom=r.y+r.h-50;
+    Rect mode={x,bottom,half,38},toggle={x+half+8,bottom,w-half-8,38};
+    if(on){
+        if(button(a,mode,p->manifest_mine==2?"Min. 128":"Exact amount",BLUE,false))
+            p->manifest_mine=3-p->manifest_mine;
+        if(over(a,mode))tip(a,"Order size","Switch between the estimated shortage and a minimum of 128 per ground run. Larger runs use more power, packs and storage. Active crews finish their current run.");
+    }else if(button(a,mode,"Fuel reserve",BLUE,false))choose_wing(a,-1,0);
+    if(action(a,toggle,on?"Stop mining":"Start mining",on?CYAN:GOLD,true)){
+        p->manifest_mine=!on;g->mining_hold=NULL;
+        notice(g,CYAN,"%s",on?"Mining off. Assigned crews will finish.":"Mining on. Spare drones will spend power and cell packs for this order.");
+    }
+    if(over(a,toggle))tip(a,"Automatic mining","%s",on?"Stop new runs. Recall existing crews in Dispatch.":
+        "Uses available drones, reusable Guide marks and charged depots. The reserve set in Dispatch is protected. Change batch size after starting.");
+}
+
+static void inputs(App *a,Rect area,int kind,int id,const SupplyBill *bill){
+    Game *g=a->g;Canvas *c=&a->screen;
+    int x=area.x,y=area.y,w=area.w,h=area.h-92,left=w*56/100;
+    int missing=0,stored=0;
+    for(int i=0;i<bill->count;i++){
+        Id part=bill->ids[i];
+        missing+=shortfall(g,bill,part)>0;
+        stored+=supply_stock(g,bill,part)>=bill->need[part];
+    }
+    Sourcing s;sourcing(g,bill,&s);
+    char buf[140];
+    snprintf(buf,sizeof buf,"%s    /    %d %s",kind?"Milestone inputs":"Construction inputs",s.count,s.count==1?"material":"materials");
+    fit(c,x,y+47,left,BOLD,21,WHITE,buf);
+    fit(c,x,y+75,left-6,REG,16,s.partial?GOLD:MUTED,s.partial?
+        "Partial estimate. Check Sources for alternate recipes.":"Estimated from available recipes. Shipping and fuel cost extra.");
+    input_table(a,(Rect){x,y+109,left,h-109},&s);
+    const SourceRow *row=s.count?&s.rows[0]:NULL;
+    for(int i=0;i<s.count;i++)if(s.rows[i].id==a->detail)row=&s.rows[i];
+    a->detail=row?row->id:0;
+    Rect side={x+left+15,y,w-left-15,h-163};
+    input_source(a,side,row,kind,id);
+    if(a->panel!=SUPPLIES)return;
+    mining_option(a,(Rect){side.x,y+h-150,side.w,150},kind);
+    if(a->panel!=SUPPLIES)return;
+    Rect strip={x,y+h+14,w,78};
+    if(kind)order_bar(a,strip,kind,id,missing,stored==bill->count);
+    else automatic(a,strip,bill,missing);
+}
+
+void supply_panel(App *a,Rect area){
+    Game *g=a->g;Progress *p=&g->s.p;
+    if(p->sandbox){construction(a,area);return;}
+    int kind=a->sub?a->sub:p->manifest_kind,id=a->sub?a->selected:p->manifest_id;
+    bool showing=kind&&!a->tab;
+    const char *plans=p->auto_supply?"Plans  On":"Plans";
+    const char *list=kind?(p->manifest_auto&&!a->sub?"Order active":"Milestone"):p->won?"Orbit":"Hub delivery";
+    int x=area.x,y=area.y;
+    if(button(a,(Rect){x,y,82,35},plans,CYAN,!showing&&!a->focus)&&(showing||a->focus)){
+        a->tab=1;a->focus=a->detail=a->scroll=a->filter=0;
+        return;
+    }
+    if(button(a,(Rect){x+88,y,116,35},list,CYAN,showing&&!a->focus)&&(!showing||a->focus)){
+        if(!kind){
+            if(p->won)open_panel(a,ORBIT);
+            else prepare_manifest(a,MAN_HUB,p->tier);
+            return;
+        }
+        a->tab=0;a->focus=a->detail=a->scroll=a->filter=0;
+        return;
+    }
+    Rect link={x+210,y,84,35};
+    if(button(a,link,"Inputs",GOLD,a->focus)){
+        a->focus=!a->focus;a->detail=a->scroll=a->filter=0;
+        return;
+    }
+    if(over(a,link))tip(a,"Raw inputs","Estimate missing ore, research and stations. Send mining crews for the selected materials.");
+    SupplyBill bill;
+    if(!showing){
+        if(a->focus){supply_bill(g,&bill);inputs(a,area,0,0,&bill);}
+        else construction(a,area);
+        return;
+    }
+    if(manifest_bill(g,kind,id,&bill)){
+        if(a->focus)inputs(a,area,kind,id,&bill);
+        else milestone(a,area,kind,id,&bill);
+    }else{
+        if(!a->sub)select_manifest(g,MAN_NONE,0);
+        open_panel(a,SUPPLIES);
+    }
+}

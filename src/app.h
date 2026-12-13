@@ -3,11 +3,12 @@
 #include "draw.h"
 #include "sound.h"
 #include "labs.h"
+#include "circuit.h"
 #include <SDL.h>
 
 // Game simulation never depends on UI state, input hardware or frame timing.
 typedef enum { START, CHOOSE, EXPERIMENTS, RUNNING, PAUSE, SAVES, SETTINGS, ENDING, CONFIRM } Page;
-typedef enum { CLOSED, PACK, FABRICATE, CONSTRUCT, PALETTE, RESEARCH, GUIDE, STATION, SURVEY, HELP, FLEET, SCHEMATICS, ORBIT, DISPATCHER } Panel;
+typedef enum { CLOSED, PACK, FABRICATE, CONSTRUCT, PALETTE, RESEARCH, GUIDE, STATION, SURVEY, HELP, FLEET, SCHEMATICS, ORBIT, DISPATCHER, CIRCUITS, SUPPLIES } Panel;
 typedef enum { DRILL, PAINT, BUILD, REMOVE, SCAN, HEAT, CHILL, WIND, SELECT, PASTE, TOOL_COUNT } Tool;
 enum { ROUND, SEGMENT, FILL_RECT, OUTLINE, FLOOD, SHAPES };
 enum { NORMAL, TEMP, ELECTRIC, GEOLOGY, BLOCKS, OVERLAYS };
@@ -15,7 +16,7 @@ enum { POINTS=10, LAB_AUTO=6, SLOTS=7 };
 enum { UI_BG=0x0d1828,UI_EDGE=0x394959,UI_SHEET=0x152335,UI_DARK=0x0a1422,UI_HOVER=0x263e50,
     WHITE=0xf3f6f5,MUTED=0xa4b5c7,DIM=0x8194a8,GOLD=0xffc373,CYAN=0x65ebe0,RED=0xff8d77,
     BLUE=0x91befa, GREEN=0x95ecaa, LILAC=0xc4adff };
-typedef struct {int tool,id;} Shortcut;
+typedef struct {int tool,id,mode,turn;} Shortcut;
 typedef struct {
     int mx,my,px,py,scroll;
     bool left,right,middle,lc,rc,mc,lu,ru,mu;
@@ -46,6 +47,10 @@ typedef struct {
 typedef struct App {
     Game *g;
     Canvas screen,view;
+    Canvas postcards,prospect;
+    Pos prospect_sector;
+    int prospect_site,prospect_mask;
+    uint32_t prospect_seed;
     Input in;
     Camera cam;
     Settings prefs;
@@ -54,10 +59,12 @@ typedef struct App {
     Tool tool;
     int shape,radius,material,kind,dir,overlay;
     bool grid,paused,step,quit,hidden,headless,ui_off,started,moved;
-    int speed,lab,slot,choose,hotkey,bind,confirm,slot_action;
+    int speed,lab,lab_page,slot,choose,hotkey,bind,confirm,slot_action;
+    uint8_t paint_mode[MAT_COUNT],paint_turn[MAT_COUNT];
     int last_slot,selection,mode,settings_tab,boot;
     uint64_t last_saved;
-    bool pending_save, resume_started;
+    bool pending_save, resume_started,wing_once;
+    int wing_step;
     double time,fps,accum,ms;
     uint32_t seed;
     Slot slots[SLOTS];
@@ -95,6 +102,17 @@ void pick_tech(App *a,int tech);
 void pick_building(App *a,int kind);
 void select_tool(App *a,int tool,int id);
 void assign_shortcut(App *a,int slot,int tool,int id);
+void activate_shortcut(App *a,int slot);
+void choose_circuit(App *a,Id id);
+void circuit_panel(App *a,Rect area);
+void supply_panel(App *a,Rect area);
+void circuit_hud(App *a);
+void circuit_tweak(App *a,Id id,bool mode);
+void circuit_caption(Cell v,char *buf,int size);
+int circuit_facing(Cell v);
+static inline Cell brush_sample(App *a){
+    return circuit_cell(a->material,a->paint_mode[a->material],a->paint_turn[a->material]);
+}
 void industry_reset(App *a);
 void industry_destroy(App *a);
 void focus_camera(App *a,Pos x,Pos y);
@@ -119,12 +137,22 @@ void schematic_panel(App *a,Rect area);
 void fleet_panel(App *a,Rect area);
 void survey_panel(App *a,Rect area);
 void orbit_sky(App *a);
+extern const char *module_name[4];
 void orbit_panel(App *a,Rect area);
+void crown_panel(App *a,Rect area);
+void port_panel(App *a,Rect area);
+void port_view(App *a,int type);
+void crown_view(App *a,int section);
+void draw_prospect(App *a,Rect r,int site);
+bool lab_catalog(App *a,const char *path);
+bool lab_card(App *a,int index,Rect r);
 void dispatch_panel(App *a,Rect area);
 void relay_hud(App *a);
 void relay_panel(App *a,Rect l,Rect r);
 void drone_panel(App *a,Rect l,Rect r);
 void choose_wing(App *a,int mark,Id suggested);
+void prepare_manifest(App *a,int kind,int id);
+void mine_lot(App *a,int mark,Id raw,int amount);
 void pick_order(App *a,int recipe,int units);
 void fleet_tick(App *a);
 void fleet_destroy(App *a);

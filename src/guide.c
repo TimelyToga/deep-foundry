@@ -1,4 +1,6 @@
 #include "app.h"
+#include "drones.h"
+#include "procure.h"
 
 // The HUD and the field guide use the same instruction. Recompute it from
 // stock on hand, so trade, refunds, automation and different build orders
@@ -145,7 +147,10 @@ static void gather(App *a, Step *s, Point origin) {
     default: break;
     }
     if (llabs(site.x-origin.x)>36 || llabs(site.y-origin.y)>36) line=NULL;
-    if (line) snprintf(s->hint, sizeof s->hint, "%s", line);
+    if (unlocked(g,T_DRONES)&&!g->s.p.sandbox&&wing_material(g,s->item))
+        snprintf(s->hint,sizeof s->hint,"Drill at X %lld, Y %lld or send drones from the Guide. They need a depot and cell packs.",
+                 (long long)site.x,(long long)site.y);
+    else if (line) snprintf(s->hint, sizeof s->hint, "%s", line);
     else if (!g->s.target_item && unlocked(g,T_BORE) && s->amount>=24)
         snprintf(s->hint,sizeof s->hint,"Mine at X %lld, Y %lld. Press %s to plan supplies or use a bore.",
                  (long long)site.x,(long long)site.y,binding(a,"Dispatch"));
@@ -274,14 +279,17 @@ static void inspect(App *a,Step *s,int kind,Building *b) {
             snprintf(s->title,sizeof s->title,"Resume %s",machines[paused->kind].name);
             hint="Open the generator and select Resume to restore power.";
         } else if (solar && sky_daylight(g->w.tick)<.02f) {
-            snprintf(s->title,sizeof s->title,"Waiting for daylight");
-            snprintf(s->hint,sizeof s->hint,"Press %s to speed up time or load steam into a turbine.",binding(a,"Faster"));
-            s->build=B_TURBINE;
+            int backup=unlocked(g,T_FUSION)?B_FUSION:unlocked(g,T_ORGANIC)?B_GENERATOR:B_TURBINE;
+            const char *fuel=backup==B_FUSION?"heavy water":backup==B_GENERATOR?"crude oil":"steam";
+            snprintf(s->title,sizeof s->title,"Restore night power");
+            snprintf(s->hint,sizeof s->hint,"Build a %s within 6 tiles. Load %s. Press %s to speed up time.",
+                     machines[backup].name,fuel,binding(a,"Faster"));
+            s->build=backup;
             return;
         } else if (solar) {
             s->focus=(int)(solar-g->s.buildings);
             hint=solar->y>64 ? "Build a surface array and connect it with grid poles." :
-                "Clear 32 cells above the array. Add more arrays for heavy loads.";
+                "Clear 32 cells above the array. Add fuel generation for the night shift.";
             s->build=B_SOLAR;
         } else {
             hint="Place an array within 6 tiles or link to one with grid poles.";
@@ -308,7 +316,12 @@ static void wait_job(App *a,Step *s) {
             inspect(a,s,r->machine,b);
             return;
         }
-        if (a->paused) snprintf(s->hint,sizeof s->hint,"Press %s to resume production.",binding(a,"Pause time"));
+        Id full=j->ticks==1?blocked_output(g,r):0;
+        if(full){
+            snprintf(s->title,sizeof s->title,"%s storage full",name_of(full));
+            snprintf(s->hint,sizeof s->hint,"Use the excess or build another crate. This order will resume when the output fits.");
+            s->build=B_CRATE;
+        }else if (a->paused) snprintf(s->hint,sizeof s->hint,"Press %s to resume production.",binding(a,"Pause time"));
         else if (b && b->fraction<80) {
             snprintf(s->hint,sizeof s->hint,"Power at %d%%. Place more arrays within 6 tiles or run a turbine.",b->fraction);
             s->build=B_SOLAR;
@@ -639,6 +652,12 @@ static void delivery(App *a,Rect r,int age) {
     const char *reward=age<TIERS-1?ages[age+1]:"Orbital program";
     textf(c,x,bottom-bh-32,BOLD,18,CYAN,"%s  /  %s",past?"Unlocked":"Unlocks",reward);
     Rect submit={x,bottom-bh,w,bh};
+    if(now&&!ready){
+        Rect prepare={x,submit.y,w*44/100,bh};
+        submit.x+=prepare.w+7;submit.w-=prepare.w+7;
+        if(button(a,prepare,"Prepare cargo",CYAN,false)){prepare_manifest(a,MAN_HUB,age);return;}
+        if(over(a,prepare))tip(a,"Supplies","Review the bill and order missing cargo. Delivery stays manual.");
+    }
     const char *caption=g->s.p.sandbox?"Sandbox  /  all ages open":past?"Delivered":
                         now?"Deliver cargo to Hub":"Complete earlier deliveries";
     if (over(a,submit) && now) tip(a,"Hub delivery","%s",ready ?
@@ -748,7 +767,7 @@ static void next_action(App *a,Rect r,int age) {
         }
         break;
     case WAIT_JOB:
-        if (action(a,first,"View production",GOLD,true)) open_panel(a,FABRICATE);
+        if (action(a,first,"View queue",GOLD,true)) { open_panel(a,FABRICATE); a->tab=4; }
         break;
     case ORBITAL:
         if (action(a,first,g->s.p.sandbox?"Palette":"Orbital program",GOLD,true))
@@ -766,6 +785,15 @@ static void next_action(App *a,Rect r,int age) {
         if (button(a,second,"Stop tracking",MUTED,false)) g->s.target_item=0;
     } else if (!current) {
         if (button(a,second,"Current age",CYAN,false)) a->age=rank_of(g);
+    } else if (s.kind==GATHER&&unlocked(g,T_DRONES)&&!g->s.p.sandbox&&wing_material(g,s.item)) {
+        int m=guide_mine(g,s.site,s.item,false);
+        bool active=m>=0&&g->s.p.wings[m].drones;
+        snprintf(name,sizeof name,"%s",m<0?"Manage waypoints":active?"View mining crew":"Send drones");
+        if(over(a,second))tip(a,"Mine once","Preview a batch of %d %s. Inactive Guide waypoints are reused. Rename one in Survey to keep it.",s.amount,name_of(s.item));
+        if(button(a,second,name,CYAN,false)){
+            if(m<0)open_panel(a,SURVEY);
+            else mine_lot(a,guide_mine(g,s.site,s.item,true),s.item,s.amount);
+        }
     } else if (s.build || s.kind==BUILD_STATION) {
         int k=s.build?s.build:s.index;
         if (button(a,second,s.build?machines[k].name:"Build costs",CYAN,false)) pick_building(a,k);
@@ -817,7 +845,20 @@ void guide_panel(App *a,Rect area) {
     if (a->panel!=GUIDE) return;
     y=r.y+hero+task+22;
     text(c,r.x,y,BOLD,16,MUTED,"WORKSHOP");
-    right_text(c,r.x+w,y,BOLD,16,CYAN,"View build costs");
+    int edge=r.x+w;
+    if(age==rank_of(a->g)&&!a->g->s.p.sandbox){
+        const int tech[]={T_JETS,T_HARVEST};
+        for(int i=0;i<2;i++){
+            int t=tech[i];
+            if(unlocked(a->g,t)||!unlocked(a->g,techs[t].requires[0])||a->g->s.p.research==t)continue;
+            int width=i?115:156;
+            Rect button_rect={edge-width,y-4,width,25};
+            if(button(a,button_rect,techs[t].name,BLUE,false)){pick_tech(a,t);return;}
+            if(over(a,button_rect))tip(a,"Optional study","%s",techs[t].info);
+            edge-=width+7;
+        }
+    }
+    if(edge==r.x+w)right_text(c,edge,y,BOLD,16,CYAN,"View build costs");
     y+=25;
     int h=r.y+r.h-y;
     for (int i=0;i<4;i++) {
@@ -847,7 +888,7 @@ static const char *benefit(int tech) {
     case T_NETWORK: return "Gain 45 cells of reach, more storage and six Dispatch targets. Cell packs replace steam.";
     case T_SUIT: return "Raise the heat limit from 175 to 700 C and resist toxic gases and cold.";
     case T_DRONES: return "Gain 170 cells of reach and more storage. Drones build at a distance and make missing parts in Dispatch.";
-    case T_QUANTUM: return "Expand storage and Dispatch capacity. Use echo glass to make processors and phase cubes.";
+    case T_QUANTUM: return "Expand storage and Dispatch capacity. Let drones collect missing materials in Supplies.";
     case T_FIELD: return "Extend your reach by 340 cells and build a plasma crucible.";
     case T_GRAVITY: return "Hover when idle, fly farther and move faster. Hold Descend to land.";
     default: return techs[tech].info;
@@ -993,7 +1034,10 @@ static void research_action(App *a,Rect r,int t) {
     } else if (!afford(g,node->cost,3,1)) {
         Stack need=missing(g,node->cost,3,1);
         snprintf(title,sizeof title,"Find  /  %s",name_of(need.id));
+        Rect prep={r.x+r.w/2+4,r.y,r.w-r.w/2-4,r.h};
+        r.w=r.w/2-4;
         if (button(a,r,title,GOLD,false)) pick_item(a,need.id);
+        if (button(a,prep,"Prepare parts",CYAN,false)) prepare_manifest(a,MAN_STUDY,t);
     } else if (!can_research(g,t)) {
         if (button(a,r,"Research bench busy  /  View fleet",MUTED,false)) open_panel(a,FLEET);
     } else {

@@ -2,6 +2,9 @@
 #include "app.h"
 #include "relay.h"
 #include "drones.h"
+#include "crown.h"
+#include "procure.h"
+#include "port.h"
 #include <sys/stat.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -64,16 +67,20 @@ static void drone_scene(App *a,const char *name){
 static bool scene(App *a,const char *name){
     uint32_t seed=a->seed;
     a->time=3.2;a->in.mx=a->screen.w-14;a->in.my=a->screen.h/2;
-    if(!strcmp(name,"title")||!strcmp(name,"choose")||!strcmp(name,"settings")||!strcmp(name,"labs")){
+    if(!strcmp(name,"title")||!strcmp(name,"choose")||!strcmp(name,"settings")||!strcmp(name,"labs")||!strcmp(name,"annex")||!strcmp(name,"workshop")){
         if(a->page!=START)exit_to_title(a);
         if(!strcmp(name,"choose")){
             push_page(a,CHOOSE);a->mode=0;snprintf(a->seed_edit,sizeof a->seed_edit,"%u",seed);
         }
         if(!strcmp(name,"settings"))push_page(a,SETTINGS);
-        if(!strcmp(name,"labs"))push_page(a,EXPERIMENTS);
+        if(!strcmp(name,"labs")||!strcmp(name,"annex")||!strcmp(name,"workshop")){
+            push_page(a,EXPERIMENTS);a->lab_page=!strcmp(name,"workshop")?2:!strcmp(name,"annex");
+        }
     }else if(!strncmp(name,"lab",3)&&name[3]>='0'&&name[3]<='9'){
-        int lab_id=name[3]-'0';
-        new_game(a,seed,true,lab_id>=8?FLAT:EMPTY,lab_id);simulate(a,lab_id>=8?287:76);
+        char *end=NULL;long lab_id=strtol(name+3,&end,10);
+        if(*end||lab_id<0||lab_id>=LAB_COUNT)return false;
+        int terrain=lab_terrain((int)lab_id);
+        new_game(a,seed,true,terrain,(int)lab_id);simulate(a,terrain==FLAT?287:76);
     }else if(!strcmp(name,"drones")||!strcmp(name,"wings")||!strcmp(name,"working")||!strcmp(name,"dronefield")){
         drone_scene(a,name);
     }else if(!strncmp(name,"relay",5)&&name[5]>='0'&&name[5]<='7'){
@@ -92,6 +99,146 @@ static bool scene(App *a,const char *name){
             warp(g,38,0);a->cam.x=24;a->cam.y=-13;
             open_panel(a,DISPATCHER);a->tab=2;a->detail=k;
         }
+    }else if(!strcmp(name,"crown")||!strcmp(name,"ring")||!strcmp(name,"crownready")||!strcmp(name,"shipyard")){
+        new_game(a,seed,false,PLANET,-1);
+        Game *g=a->g;Progress *p=&g->s.p;
+        p->won=true;p->tier=TIERS-1;p->elapsed=3800;memset(p->tech,1,sizeof p->tech);
+        for(int j=0;j<4;j++)p->orbital[j]=j+1;
+        p->crown_mask=!strcmp(name,"ring")?255:7;
+        for(int j=0;j<8;j++)if(installed(g,j))p->belt_ore[j]=crown[j].ore;
+        int i=!strcmp(name,"ring")?7:!strcmp(name,"crownready")?5:4;
+        gain(g,P_BATTERY,13);gain(g,P_DRONE,48);
+        if(!strcmp(name,"crownready")){
+            Point q=belt_site(seed,i,0);Stack bill[4];crown_bill(i,bill);
+            for(int j=0;j<4;j++)gain(g,bill[j].id,bill[j].n);
+            p->belt_ore[i]=crown[i].ore;
+            int list[]={B_DEPOT,B_SOLAR,B_SOLAR};
+            for(int j=0;j<COUNT(list);j++){
+                int kind=list[j];
+                for(int k=0;k<3;k++){Stack s=machines[kind].cost[k];if(s.id)gain(g,s.id,s.n);}
+                place(g,kind,q.x+16*(j+1),q.y-16,0,false);
+            }
+            simulate(a,1);
+        }else p->belt_ore[i]+=768;
+        if(!strcmp(name,"shipyard"))open_panel(a,ORBIT);
+        else crown_view(a,i);
+    }else if(!strncmp(name,"portship",8)&&name[8]>='0'&&name[8]<='3'){
+        int t=name[8]-'0';bool ready=strstr(name,"ready")!=NULL,launch=strstr(name,"launch")!=NULL;
+        new_game(a,seed,false,PLANET,-1);
+        Game *g=a->g;Progress *p=&g->s.p;
+        p->won=true;p->tier=TIERS-1;p->elapsed=3800;memset(p->tech,1,sizeof p->tech);
+        for(int j=0;j<4;j++)p->orbital[j]=j+1;
+        p->crown_mask=255;
+        for(int j=0;j<8;j++)p->belt_ore[j]=crown[j].ore;
+        for(int j=0;j<3;j++){
+            int k=j?B_SOLAR:B_DEPOT;
+            for(int i=0;i<3;i++){Stack s=machines[k].cost[i];if(s.id)gain(g,s.id,s.n);}
+            place(g,k,48+16*j,-16,0,false);
+        }
+        gain(g,P_DRONE,64);gain(g,P_BATTERY,16);
+        Stack bill[4];ship_bill(g,t,bill);
+        for(int j=0;j<4;j++){
+            int n=ready||launch?bill[j].n:(j==0?bill[j].n*3/4:j==2?bill[j].n/3:0);
+            p->port.cargo[t][j]=n;
+            if(j<2)p->belt_ore[ships[t].site[j]]+=n;
+        }
+        if(ready||launch){
+            p->port.work[t]=ship_energy(g,t);
+            if(launch)ship_launch(g,t);
+        }
+        simulate(a,launch?60:2);
+        port_view(a,t);
+    }else if(!strcmp(name,"powerloss")){
+        new_game(a,seed,false,PLANET,-1);
+        Game *g=a->g;g->s.p.tier=3;g->s.p.elapsed=900;memset(g->s.p.tech,1,T_ORGANIC+1);
+        for(int i=0;i<2;i++){
+            int kind=i?B_WIREMILL:B_SOLAR;
+            for(int j=0;j<3;j++){Stack s=machines[kind].cost[j];if(s.id)gain(g,s.id,s.n);}
+            place(g,kind,48+16*i,-16,0,false);
+        }
+        g->w.tick=5200;simulate(a,4);
+    }else if(!strncmp(name,"belt",4)||!strncmp(name,"port",4)||!strcmp(name,"constellation")){
+        bool crown=!strcmp(name,"constellation"),close=!strncmp(name,"port",4);
+        if(!crown&&(name[4]<'0'||name[4]>='0'+BELT_COUNT||name[5]))return false;
+        int i=crown?7:name[4]-'0';
+        new_game(a,seed,false,PLANET,-1);
+        Progress *p=&a->g->s.p;
+        p->won=true;p->tier=TIERS-1;p->elapsed=1200;
+        memset(p->tech,1,sizeof p->tech);p->crown_mask=crown?255:0;
+        Point q=belt_site(seed,i,0);
+        a->g->s.bot.x=q.x;a->g->s.bot.y=q.y;
+        a->cam.x=q.x;a->cam.y=q.y+(close?-28:crown?-140:148);
+        a->cam.zoom=close?4:1;a->ui_off=!close;
+        simulate(a,22);
+    }else if(!strcmp(name,"circuit")||!strcmp(name,"switches")||!strcmp(name,"sensor")){
+        new_game(a,seed,true,EMPTY,14);simulate(a,76);
+        a->paint_mode[M_DIODE]=GATE_LATCH;
+        a->paint_mode[M_SOLAR]=2;
+        select_tool(a,PAINT,M_DIODE);
+        if(!strcmp(name,"circuit"))choose_circuit(a,M_DIODE);
+        if(!strcmp(name,"sensor"))choose_circuit(a,M_SOLAR);
+    }else if(!strcmp(name,"keys")){
+        if(a->page!=START)exit_to_title(a);
+        push_page(a,SETTINGS);a->settings_tab=1;
+    }else if(!strcmp(name,"supplies")||!strcmp(name,"manifest")||!strcmp(name,"inputs")){
+        new_game(a,seed,false,PLANET,-1);
+        Game *g=a->g;Progress *p=&g->s.p;p->tier=5;p->elapsed=2400;
+        memset(p->tech,1,T_TELEPORT+1);
+        int kinds[]={B_DRILL,B_DEPOT,B_BATTERY,B_WASHER,B_SPLITTER,B_POLE,B_BELT,B_ARM};
+        for(int j=0;j<4;j++)for(int i=0;i<COUNT(kinds);i++){
+            int x=64+TILE*i,y=-16-j*TILE;
+            rect_cells(&g->w,x,y,TILE,TILE,M_AIR);
+            Building *b=place(g,kinds[i],x,y,0,true);
+            if(b&&i<4)want_level(g,b,1+(j&1));
+        }
+        for(int i=0;i<2;i++){
+            int k=i?B_PRESS:B_ASSEMBLER;
+            for(int j=0;j<3;j++){Stack part=machines[k].cost[j];if(part.id)gain(g,part.id,part.n);}
+            rect_cells(&g->w,32,-16-16*i,TILE,TILE,M_AIR);place(g,k,32,-16-16*i,0,false);
+        }
+        gain(g,P_BATTERY,4);gain(g,P_PLATE,11);gain(g,P_WIRE,4);gain(g,M_BRICK,30);
+        gain(g,P_BOARD,2);gain(g,P_MOTOR,3);gain(g,M_CU,7);gain(g,P_FRAME,1);
+        int wire=recipe_for(g,P_WIRE,true);if(wire>=0)queue_job(g,wire,6);
+        p->auto_supply=1;open_panel(a,SUPPLIES);
+        if(strcmp(name,"supplies")){
+            gain(g,P_ANCHOR,16);gain(g,P_PROCESSOR,8);gain(g,P_SUPERCONDUCTOR,4);
+            prepare_manifest(a,MAN_HUB,5);
+        }
+        if(!strcmp(name,"inputs")){
+            int shop[]={B_KILN,B_SMELTER,B_CRUSHER,B_LAB,B_WASHER,B_BOILER,B_WIREMILL,
+                B_ELECTROLYZER,B_CENTRIFUGE,B_CHEM,B_REFINERY,B_ARC,B_CHIP,B_CRYO,B_TAP,B_SYNTH,B_DEPOT,B_SOLAR};
+            for(int j=0;j<COUNT(shop);j++){
+                int k=shop[j],x=-16*(j+2);
+                for(int i=0;i<3;i++){Stack item=machines[k].cost[i];if(item.id)gain(g,item.id,item.n);}
+                rect_cells(&g->w,x,-16,TILE,TILE,M_AIR);
+                if(unlocked(g,machines[k].tech))place(g,k,x,-16,0,false);
+            }
+            for(int j=0;j<g->s.used;j++)g->s.buildings[j].fraction=100;
+            gain(g,P_DRONE,32);p->manifest_auto=p->manifest_mine=1;
+            tick_manifest(g);
+            a->focus=1;
+        }
+    }else if(!strcmp(name,"fieldsite")){
+        new_game(a,123,false,EMPTY,-1);
+        Game *g=a->g;Progress *p=&g->s.p;p->tier=4;
+        memset(p->tech,1,T_DRONES+1);
+        int parts[]={B_DEPOT,B_SOLAR,B_BELT};
+        int offset[]={4032,4016,64};
+        for(int i=0;i<COUNT(parts);i++){
+            int k=parts[i];
+            for(int j=0;j<3;j++){Stack s=machines[k].cost[j];if(s.id)gain(g,s.id,s.n);}
+            if(!place(g,k,offset[i],0,0,false))return false;
+        }
+        gain(g,P_BATTERY,5);tick_factory(g);
+        select_tool(a,SELECT,0);
+        a->in=(Input){.lc=true,.lu=true};a->wx=64;a->wy=0;
+        world_tools(a);
+        a->dir=1;focus_camera(a,4096,0);a->cam.zoom=4;
+        put(&g->w,4096,0,cell(M_STONE));
+        a->in=(Input){.ctrl=true,.shift=true,.mx=a->screen.w/2+20,.my=a->screen.h/2+20};
+        frame(a,0);
+        a->in=(Input){0};
+        return true;
     }else if(!strcmp(name,"district")){
         district(a,1000);simulate(a,134);
     }else if(!strcmp(name,"mine")||!strcmp(name,"fleet")||!strcmp(name,"station")||!strcmp(name,"plans")){
@@ -109,6 +256,10 @@ static bool scene(App *a,const char *name){
         else if(!strcmp(name,"core")){focus_camera(a,220,3050);a->cam.zoom=2;}
         else if(!strcmp(name,"islands")){focus_camera(a,-336,-366);a->cam.zoom=2;}
         else if(!strcmp(name,"guide"))open_panel(a,GUIDE);
+        else if(!strcmp(name,"steam")){
+            a->g->s.p.tier=1;memset(a->g->s.p.tech,1,T_STUDY+1);
+            open_panel(a,GUIDE);
+        }
         else if(!strcmp(name,"projects"))open_panel(a,DISPATCHER);
         else if(!strcmp(name,"signals")){open_panel(a,DISPATCHER);a->tab=2;a->detail=0;}
         else if(!strcmp(name,"orders")||!strcmp(name,"restock")){
@@ -149,6 +300,7 @@ static bool scene(App *a,const char *name){
 }
 
 static int capture_scene(App *a,const char *name,const char *path){
+    if(!strcmp(name,"labcatalog"))return lab_catalog(a,path)?0:1;
     if(!scene(a,name)){fprintf(stderr,"Unknown scene %s.\n",name);return 2;}
     if(!save_png(&a->screen,path)){fprintf(stderr,"Could not write %s.\n",path);return 1;}
     printf("%s\n",path);return 0;
@@ -193,6 +345,12 @@ static void send_key(App *a,SDL_Scancode code,bool down){
 static void tap(App *a,SDL_Scancode k){
     begin_input(a);send_key(a,k,true);send_key(a,k,false);frame(a,0);
 }
+static void modified(App *a,SDL_Scancode k,Uint16 modifier){
+    SDL_Event e={0};
+    e.type=SDL_KEYDOWN;e.key.keysym.scancode=k;e.key.keysym.mod=modifier;
+    begin_input(a);handle_input(a,&e);frame(a,0);
+    begin_input(a);send_key(a,k,false);frame(a,0);
+}
 static void hold_for(App *a,SDL_Scancode k,int ticks){
     begin_input(a);send_key(a,k,true);frame(a,1./30.);
     for(int i=1;i<ticks;i++)render(a,1./30.);
@@ -208,6 +366,155 @@ static void cell_tap(App *a,Pos x,Pos y){
     pointer(a,u,v,true);pointer(a,u,v,false);
 }
 #define VERIFY(x) do{if(!(x)){fprintf(stderr,"Input check failed at %s:%d: %s\n",__FILE__,__LINE__,#x);return 1;}}while(0)
+static void guide_action(App *a){
+    int w=bound(a->screen.w-92,984,1184),h=bound(a->screen.h-80,616,812);
+    int header=h-119<525?45:53,content=h-129-header;
+    int card=bound(content*39/100,154,222);
+    int x=(a->screen.w-w)/2+22+(w-44)*54/400;
+    int y=(a->screen.h-h)/2+84+header+bound(content*31/100,128,178)+10+card-24;
+    pointer(a,x,y,true);pointer(a,x,y,false);
+}
+static int circuit_input(App *a){
+    Game *g=a->g;
+    new_game(a,2177,true,EMPTY,-1);render(a,0);
+    tap(a,SDL_SCANCODE_P);
+    tap(a,SDL_SCANCODE_Z);VERIFY(a->panel==CIRCUITS&&a->detail==M_DIODE);
+    tap(a,SDL_SCANCODE_DOWN);tap(a,SDL_SCANCODE_R);tap(a,SDL_SCANCODE_3);
+    VERIFY(a->bar[2].id==M_DIODE&&a->bar[2].mode==GATE_AND&&a->bar[2].turn==1);
+    tap(a,SDL_SCANCODE_RETURN);VERIFY(a->panel==CLOSED&&a->tool==PAINT&&!a->radius);
+    cell_tap(a,12,0);
+    Cell v=read_cell(&g->w,12,0);
+    VERIFY(v.id==M_DIODE&&circuit_setting(v)==GATE_AND&&circuit_turn(v)==1);
+    modified(a,SDL_SCANCODE_R,KMOD_SHIFT);
+    VERIFY(circuit_setting(brush_sample(a))==GATE_XOR);
+    tap(a,SDL_SCANCODE_Q);VERIFY(circuit_setting(brush_sample(a))==GATE_AND);
+    modified(a,SDL_SCANCODE_C,KMOD_GUI);cell_tap(a,12,0);VERIFY(a->tool==PASTE);
+    tap(a,SDL_SCANCODE_R);cell_tap(a,25,10);
+    v=read_cell(&g->w,25,10);
+    VERIFY(v.id==M_DIODE&&circuit_setting(v)==GATE_AND&&circuit_turn(v)==2);
+    modified(a,SDL_SCANCODE_Z,KMOD_GUI);VERIFY(!matter(&g->w,25,10));
+    modified(a,SDL_SCANCODE_Y,KMOD_CTRL);VERIFY(matter(&g->w,25,10)==M_DIODE);
+    tap(a,SDL_SCANCODE_F);VERIFY(a->panel==CIRCUITS&&a->detail==M_DIODE);
+    tap(a,SDL_SCANCODE_4);tap(a,SDL_SCANCODE_ESCAPE);
+    VERIFY(save_slot(a,3));VERIFY(load_slot(a,3));tap(a,SDL_SCANCODE_P);
+    tap(a,SDL_SCANCODE_3);VERIFY(circuit_turn(brush_sample(a))==1);
+    tap(a,SDL_SCANCODE_4);VERIFY(circuit_turn(brush_sample(a))==2);
+    VERIFY(circuit_setting(read_cell(&g->w,25,10))==GATE_AND);
+    push_page(a,EXPERIMENTS);tap(a,SDL_SCANCODE_TAB);tap(a,SDL_SCANCODE_RIGHT);
+    tap(a,SDL_SCANCODE_RETURN);VERIFY(a->page==RUNNING&&a->lab==11);
+    VERIFY(save_slot(a,4)&&load_slot(a,4)&&a->lab==11);
+    restart_lab(a);VERIFY(a->lab==11&&a->g->w.tick==0);
+    push_page(a,EXPERIMENTS);tap(a,SDL_SCANCODE_TAB);tap(a,SDL_SCANCODE_RETURN);
+    VERIFY(a->page==RUNNING&&a->lab==20&&save_slot(a,4)&&load_slot(a,4)&&a->lab==20);
+    new_game(a,2177,false,EMPTY,-1);focus_camera(a,0,0);tap(a,SDL_SCANCODE_P);
+    gain(g,M_DIODE,1);
+    tap(a,SDL_SCANCODE_Z);tap(a,SDL_SCANCODE_DOWN);tap(a,SDL_SCANCODE_RETURN);
+    cell_tap(a,11,0);
+    tap(a,SDL_SCANCODE_PERIOD);tap(a,SDL_SCANCODE_PERIOD);cell_tap(a,12,0);
+    VERIFY(!inventory(g,M_DIODE)&&matter(&g->w,11,0)==M_DIODE&&!matter(&g->w,12,0));
+    VERIFY(circuit_setting(read_cell(&g->w,11,0))==GATE_AND);
+    g->s.bot.x=4000000;g->s.bot.hp=0;a->cam.x=g->s.bot.x;
+    tap(a,SDL_SCANCODE_PERIOD);VERIFY(fabs(g->s.bot.x-38)<1&&fabs(a->cam.x-24)<1);
+    puts("Circuit selection, rotation, saved presets, paid placement, laboratory restart and emergency recall passed.");
+    return 0;
+}
+static void tap_at(App *a,int x,int y){
+    pointer(a,x,y,true);pointer(a,x,y,false);
+}
+static int orbit_input(App *a){
+    Game *g=a->g;
+    int w=bound(a->screen.w-92,984,1184),h=bound(a->screen.h-80,616,812);
+    int x=(a->screen.w-w)/2+22,y=(a->screen.h-h)/2+74;
+    int right=x+w-44,bottom=y+h-119,center=x+(w-44)/2;
+    VERIFY(scene(a,"powerloss"));render(a,0);
+    tap_at(a,a->screen.w-128,a->screen.h-116);
+    VERIFY(a->panel==FLEET&&a->tab==2&&a->filter==1);
+    VERIFY(scene(a,"crownready"));render(a,0);
+    VERIFY(a->panel==ORBIT&&a->sub&&g->s.p.belt_target==C_SUN);
+    VERIFY(!crown_block(g,C_SUN));
+    Stack bill[4];crown_bill(C_SUN,bill);
+    int before=inventory(g,bill[0].id);
+    tap_at(a,right-60,bottom-20);
+    VERIFY(g->s.p.crown_project==C_SUN+1&&inventory(g,bill[0].id)==before-bill[0].n);
+    int left=g->s.p.crown_left;
+    simulate(a,20);VERIFY(g->s.p.crown_left<left);
+    left=g->s.p.crown_left;
+    VERIFY(save_slot(a,4)&&load_slot(a,4)&&g->s.p.crown_left==left);
+    tap(a,SDL_SCANCODE_O);VERIFY(a->panel==ORBIT&&!a->sub);
+    tap_at(a,x+(w-44)*48/100-80,y+22);
+    VERIFY(a->sub&&g->s.p.belt_target==C_SUN);
+    tap_at(a,center-18,y+16);VERIFY(g->s.p.belt_sector==1);
+    tap_at(a,center-128,y+16);VERIFY(!g->s.p.belt_sector);
+    Point q=belt_site(g->w.seed,C_SUN,0);
+    int packs=inventory(g,P_BATTERY);
+    tap_at(a,center-56,bottom-20);
+    VERIFY(a->panel==CLOSED&&g->s.p.belt_flights==1&&inventory(g,P_BATTERY)==packs-1);
+    VERIFY(fabs(g->s.bot.x-q.x)<100&&fabs(g->s.bot.y-q.y)<4);
+    tap(a,SDL_SCANCODE_O);
+    tap_at(a,x+(w-44)*48/100-80,y+22);
+    tap_at(a,(x+center)/2,bottom-20);
+    VERIFY(a->panel==DISPATCHER&&a->tab==3&&a->selected==asteroids[C_SUN].ore);
+    int m=a->detail;
+    VERIFY(m>=0&&m<MAX_MARKS&&g->s.marks[m].x==q.x&&g->s.marks[m].y==q.y);
+    int crew=inventory(g,P_DRONE);
+    tap_at(a,right-65,bottom-20);
+    VERIFY(g->s.p.wings[m].drones>0&&inventory(g,P_DRONE)==crew-g->s.p.wings[m].drones);
+    puts("Low power, paid orbital construction, resume, asteroid travel and crew deployment passed.");
+    return 0;
+}
+static int logistics_input(App *a){
+    Game *g=a->g;
+    int w=bound(a->screen.w-92,984,1184),h=bound(a->screen.h-80,616,812);
+    int x=(a->screen.w-w)/2+22,y=(a->screen.h-h)/2+74;
+    int right=x+w-44,bottom=y+h-119,top=y+(h-119<550?134:146);
+    int pitch=bound((bottom-top-145)/4,50,78);
+    VERIFY(scene(a,"inputs"));a->paused=true;
+    VERIFY(a->panel==SUPPLIES&&a->focus&&g->s.p.manifest_mine==1);
+    tap_at(a,right-303,bottom-126);
+    VERIFY(g->s.p.manifest_mine==2);
+    tap_at(a,right-90,bottom-126);
+    VERIFY(!g->s.p.manifest_mine&&g->s.p.manifest_auto);
+    tap_at(a,right-90,bottom-126);
+    VERIFY(g->s.p.manifest_mine==1);
+    tap_at(a,right-90,bottom-40);
+    VERIFY(!g->s.p.manifest_mine&&!g->s.p.manifest_auto&&manifest_valid(g));
+    tap_at(a,right-90,bottom-40);
+    VERIFY(!g->s.p.manifest_mine&&g->s.p.manifest_auto);
+    tap_at(a,x+135,y+16);VERIFY(!a->focus&&!a->tab);
+    tap_at(a,x+251,y+16);VERIFY(a->focus);
+    tap_at(a,right-85,bottom-287);
+    VERIFY(a->panel==DISPATCHER&&a->tab==3&&a->detail==0);a->paused=false;
+    VERIFY(scene(a,"fieldsite"));
+    a->in=(Input){.lc=true,.lu=true,.ctrl=true,.shift=true};world_tools(a);
+    VERIFY(g->plans==1&&g->excavations==1&&inventory(g,P_BATTERY)==4);
+    edit_undo(a,false);VERIFY(g->plans==1);
+    g->s.bot.x=4096;edit_undo(a,false);VERIFY(!g->plans&&inventory(g,P_BATTERY)==4);
+    a->in=(Input){0};
+    VERIFY(scene(a,"portship0"));
+    tap_at(a,right-91,top+42+pitch*2);
+    VERIFY(a->panel==SUPPLIES&&g->s.p.manifest_kind==MAN_SHIP&&!g->s.p.manifest_auto);
+    tap_at(a,x+(w-44)*56/100-51,y+16);
+    VERIFY(a->panel==ORBIT&&a->sub==2&&a->tab==0);
+    tap_at(a,right-91,top+42);
+    VERIFY(a->panel==DISPATCHER&&a->tab==3&&a->wing_once&&a->qty==2048);
+    tap_at(a,right-18,y+18);VERIFY(g->s.p.reserve_packs==1);
+    tap_at(a,right-72,bottom-20);
+    VERIFY(g->s.p.wing_lot[0]==2048&&g->s.p.wings[0].drones==32);
+    VERIFY(save_slot(a,4)&&load_slot(a,4)&&g->s.p.reserve_packs==1&&g->s.p.wing_lot[0]==2048);
+    VERIFY(scene(a,"portship1ready"));
+    tap_at(a,right-91,bottom-20);
+    VERIFY(g->s.p.port.flight==PROSPECTOR+1);
+    simulate(a,42);
+    int delay=g->s.p.port.launch_left;
+    VERIFY(delay>0&&save_slot(a,4)&&load_slot(a,4)&&g->s.p.port.launch_left==delay);
+    simulate(a,delay);
+    VERIFY(ship_rank(g,PROSPECTOR)==1&&!g->s.p.port.flight);
+    tap(a,SDL_SCANCODE_O);
+    tap_at(a,x+(w-44)*48/100-70,bottom-230);
+    VERIFY(a->panel==ORBIT&&a->sub==2);
+    puts("Remote plans, paid dismantling rules, ship parts, one-time ore lots, reserves and launch resume passed.");
+    return 0;
+}
 static int selftest(App *a){
     Game *g=a->g;
     render(a,0);VERIFY(a->page==START);
@@ -226,12 +533,14 @@ static int selftest(App *a){
         {SDL_SCANCODE_E,PACK},{SDL_SCANCODE_C,FABRICATE},{SDL_SCANCODE_B,CONSTRUCT},
         {SDL_SCANCODE_T,RESEARCH},{SDL_SCANCODE_G,GUIDE},{SDL_SCANCODE_M,SURVEY},
         {SDL_SCANCODE_N,FLEET},{SDL_SCANCODE_L,SCHEMATICS},{SDL_SCANCODE_O,ORBIT},
-        {SDL_SCANCODE_F1,HELP},{SDL_SCANCODE_J,DISPATCHER}};
+        {SDL_SCANCODE_F1,HELP},{SDL_SCANCODE_J,DISPATCHER},
+        {SDL_SCANCODE_Z,CIRCUITS},{SDL_SCANCODE_U,SUPPLIES}};
     for(int i=0;i<COUNT(routes);i++){
         tap(a,routes[i].key);VERIFY(a->panel==routes[i].panel);
         tap(a,SDL_SCANCODE_ESCAPE);VERIFY(a->panel==CLOSED&&a->page==RUNNING);
     }
-    VERIFY(research(g,T_POTTERY));
+    tap(a,SDL_SCANCODE_G);guide_action(a);
+    VERIFY(g->s.p.research==T_POTTERY);tap(a,SDL_SCANCODE_ESCAPE);
     VERIFY(inventory(g,M_CLAY)==collected-6);
     simulate(a,95);VERIFY(unlocked(g,T_POTTERY));
     hold_for(a,SDL_SCANCODE_SPACE,12);VERIFY(g->s.bot.y< -9&&g->s.bot.jet<100);
@@ -250,7 +559,10 @@ static int selftest(App *a){
     VERIFY(load_slot(a,2));VERIFY(g->s.used==237&&g->w.tick==380);
     tap(a,SDL_SCANCODE_N);VERIFY(a->panel==FLEET);
     render(a,.04);
-    printf("Native input, eleven panels, flight, timing, research, drawing, undo, redo and three saves passed.\n");
+    VERIFY(!circuit_input(a));
+    VERIFY(!orbit_input(a));
+    VERIFY(!logistics_input(a));
+    printf("Native input, thirteen panels, flight, timing, research, drawing, undo, redo and five saves passed.\n");
     return 0;
 }
 
@@ -261,9 +573,12 @@ int game_diagnostics(App *a,const char *capture,const char *image,const char *ga
     if(capture&&capture_scene(a,capture,image))return 1;
     if(gallery){
         if(mkdir(gallery,0755)<0&&errno!=EEXIST)return 1;
-        const char *scenes[]={"title","choose","labs","settings","game","guide","tech","pack","craft","build",
+        const char *scenes[]={"title","choose","labs","settings","game","guide","steam","tech","pack","craft","build",
             "palette","controls","survey","mine","station","fleet","plans","night","beacon","deep","islands","projects","orders","restock",
-            "lab0","lab1","lab2","lab3","lab4","lab5","lab6","lab7","lab8","district","pause","orbit","ending",
+            "lab0","lab1","lab2","lab3","lab4","lab5","lab6","lab7","lab8","lab9","annex","belt0","belt2","belt4","belt7","port1","constellation","circuit","switches","sensor","keys","supplies","manifest","inputs","powerloss","crown","crownready","ring","shipyard",
+            "lab10","lab11","lab12","lab13","lab14","lab15","lab16","lab17","lab18","lab19",
+            "workshop","lab20","lab21","lab22","lab23","lab24","lab25","lab26","lab27","lab28","lab29","district","pause","orbit","ending",
+            "portship0","portship1ready","portship2","portship3launch","fieldsite",
             "relay0","relay2","relay7","signals","relay2online","drones","wings","working","dronefield"};
         for(int j=0;j<COUNT(scenes);j++){
             char path[4096];snprintf(path,sizeof(path),"%s/%s.png",gallery,scenes[j]);

@@ -12,25 +12,30 @@ On a Mac with the development libraries installed, run `make app` and open `buil
 
 - **New expedition** starts the campaign. Walk left to the red clay under the tree. Hold the left mouse button to dig. Press **G** to act on the next instruction. **Warm clay** is the first study.
 - **Sandbox** offers the generated planet, a flat platform or empty space. Press **X** for 437 paintable materials. Build a vessel, pour molten metal, add a cooling loop or wire a gate.
-- **Laboratory** opens eight editable particle experiments and two factories. Try **The Copper Twins** to compare cooling rates or **Solar mine** to inspect a working 237-site factory.
+- **Laboratory** has 30 editable scenes. Try **The Copper Twins** to compare cooling rates, **Solar mine** to inspect a 237-machine factory or **Daylight Mine** to wire a light-controlled bore. Press **Z** to configure [pixel circuits](docs/circuits.md).
 
 ![The two copper casting experiments](docs/starfall/lab2.png)
 
 ## Building at scale
 
-The first age teaches firing, smelting and casting. Steam opens the first production lines. Industrial power, chemistry and electronics lead to field construction, fusion, fold gates and the shipyard. The campaign has eight Hub deliveries, a 64-node technology tree including the starting node, 545 recipes and 52 building types. Sending the signal unlocks four sets of sixteen orbital modules.
+The first age teaches firing, smelting and casting. Steam opens the first production lines. Industrial power, chemistry and electronics lead to field construction, fusion, fold gates and the shipyard. The campaign has eight Hub deliveries, a 64-node technology tree including the starting node, 545 recipes and 52 building types. After the signal, build four sets of sixteen orbital modules, finish eight sections of the Crown and launch four classes of interstellar ships.
 
 - **G** shows the next paid step. **C** can queue an entire chain. The queue reserves inputs, uses available machines and returns unused materials on cancellation.
-- **L** opens ten reusable layouts plus your saved designs. Placed plans need parts. Upgrades cost additional plates. A blueprint transfers settings and starts with empty tanks.
+- **T** opens research. **Tunnel lights** improves storage, reach and drilling. **Courier thrusters** makes deep shafts easier to climb. Both are available before the first delivery.
+- **L** opens ten layouts plus your saved designs. Upgrades cost plates. A blueprint transfers settings and starts with empty tanks. Ctrl-click to [send it to a powered depot](docs/fieldwork.md). Hold Shift too to pay for excavation.
+- **U** opens [Supplies](docs/construction.md). Prepare one study, delivery or launch, or fill multiple building plans. **Inputs** shows missing materials, station requirements and [mining orders](docs/sourcing.md).
 - **J** sets stock targets and tracks eight optional factory projects. Restocking needs a steam assembler, working stations, materials and shipping fuel.
 - **J → Signals** tracks eight field stations. Solve a physical puzzle in each station, pay for the repair and open a return route. Every connection extends all bores.
-- **J → Drones** assigns mining crews to named regions. A crew takes cell packs and power. Its drones mine real deposits and deliver to a construction depot. The largest fleet supports 512 drones in each of twelve regions.
+- **J → Drones** assigns mining crews to named regions. A crew takes cell packs and power. Drones mine real deposits and deliver to a construction depot. The largest fleet supports [2,048 drones in each of twelve regions](docs/armada.md). Set a fuel reserve in Dispatch to leave packs for personal travel.
 - **N** shows production, blocked machines and power networks. Select a region on **M** to manage part of the fleet. Set drill filters and upgrade or pause groups.
 - **O** launches orbital modules after the Hub receives a reply. They improve solar output at night, bore reach, storage, construction range and station speed.
+- **O → Asteroid belt** opens the [Crown and Starport](docs/starport.md). Each ship needs two mines, manufactured parts and sustained grid power. Complete the Crown to open paid routes between sectors.
 
 [First repair and production recipes](docs/economy.md) · [Machine layouts and logistics](docs/automation.md) · [Campaign balance tests](docs/balance.md) · [20,000-site test](docs/scale.md)
 
 ![Sixteen working bores feeding two wire lines](docs/starfall/mine.png)
+
+![The Starport launching a stellar forge](docs/starfall/portship3launch.png)
 
 ## Controls
 
@@ -42,6 +47,8 @@ The first age teaches firing, smelting and casting. Steam opens the first produc
 | Middle drag | Pan. Move to resume following the robot |
 | E / C / B | Pack, fabrication, construction |
 | G / T | Guide and research |
+| U / O | Supplies and orbital program |
+| X / Z | Matter and circuits |
 | F / Q / R | Inspect, pick a tool, rotate |
 | 1–0 / Backspace | Select a shortcut / dismantle |
 | M / N / J | Survey and waypoints, fleet, dispatch |
@@ -69,6 +76,8 @@ The material library covers solids, powders, liquids, gases and energy. It inclu
 make
 make run
 make verify
+make tutorial
+make journey
 make balance
 TIMTECH_SWEEP=1 make balance
 TIMTECH_SCALE=1 build/check Industrial
@@ -79,4 +88,4 @@ make screenshots
 
 `make verify` runs the engine tests, synthetic input checks and hidden SDL loops. `make bench` measures simulation and CPU rendering without display presentation or audio. The 20,000-site stress fixture uses real ore, steam, generation and transport with simplified machine footprints. The solar mine uses all building footprints.
 
-For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder.
+For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Campaign saves from Starfall 1.0 and 1.1 load in 1.2. Keep a copy before opening an old world if you plan to run the older app again.

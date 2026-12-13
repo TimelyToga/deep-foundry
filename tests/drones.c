@@ -65,6 +65,53 @@ static bool flight(Game *g,const char *path){
     CHECK(save_game(g,path)&&load_game(g,path)&&w->charge==63);
     return true;
 }
+static bool batches(Game *g,const char *path){
+    init(g,4);
+    Progress *p=&g->s.p;
+    region(g,0,304,-1,32);
+    CHECK(build(g,B_DEPOT,64,0)&&build(g,B_SOLAR,80,0));
+    rect_cells(&g->w,272,-33,32,4,M_CU_ORE);
+    gain(g,M_CU_ORE,80);gain(g,P_DRONE,8);gain(g,P_BATTERY,3);
+    p->reserve_packs=3;
+    CHECK(wing_order(g,0,M_CU_ORE,8,0,true));
+    CHECK(!wing_order(g,0,M_CU_ORE,8,13,true));
+    tick(g,36);CHECK(g->wing_status[0]==W_FUEL&&inventory(g,P_BATTERY)==3);
+    p->reserve_packs=2;
+    tick(g,24);
+    Wing *w=&p->wings[0];
+    CHECK(w->cargo==8&&w->drones==8&&inventory(g,M_CU_ORE)==80);
+    CHECK(wing_order(g,0,M_CU_ORE,8,17,true)); // never relabel loaded cargo
+    CHECK(save_game(g,path)&&load_game(g,path));
+    CHECK(p->reserve_packs==2&&p->wing_lot[0]==13);
+    tick(g,24);
+    CHECK(p->wing_lot[0]==5&&w->cargo==5);
+    CHECK(!wing_order(g,0,M_CU_ORE,6,13,true)&&p->wing_lot[0]==5); // resize, keep progress
+    gain(g,P_DRONE,free_space(g,P_DRONE));
+    tick(g,60);CHECK(p->wing_lot[0]==-1&&!w->cargo&&w->drones==6);
+    CHECK(p->drone_ore==13&&inventory(g,M_CU_ORE)==93&&g->wing_status[0]==W_FULL);
+    CHECK(save_game(g,path)&&load_game(g,path));
+    p->amount[P_DRONE]-=6;
+    tick(g,36);
+    CHECK(!w->drones&&!free_space(g,P_DRONE)&&!p->wing_lot[0]&&w->charge==83);
+    CHECK(p->drone_ore==13&&inventory(g,P_BATTERY)==2);
+    // A more distant powered depot takes over when the closest loses power.
+    CHECK(build(g,B_DEPOT,272,0));
+    tick(g,2);
+    CHECK(wing_depot(g,0)==0);
+    CHECK(!wing_order(g,0,M_CU_ORE,2,4,true));
+    tick(g,96);
+    CHECK(!w->drones&&inventory(g,M_CU_ORE)==97&&w->charge==79);
+    init(g,4);
+    g->w.terrain=PLANET;
+    Point site={250,-384};
+    CHECK(guide_mine(g,site,M_CU_ORE,false)==0&&!g->s.marks[0].active);
+    CHECK(guide_mine(g,site,M_CU_ORE,true)==0&&p->guide_marks==1);
+    CHECK(guide_mine(g,(Point){450,220},M_FE_ORE,true)==0&&g->s.marks[0].x==450);
+    p->guide_marks=0; // a named pin is permanent
+    CHECK(guide_mine(g,site,M_CU_ORE,true)==1&&g->s.marks[0].x==450);
+    CHECK(save_game(g,path)&&load_game(g,path)&&p->guide_marks==2);
+    return true;
+}
 static bool limits(Game *g){
     init(g,7);
     Progress *p=&g->s.p;
@@ -96,7 +143,7 @@ static bool limits(Game *g){
 int test_drones(void){
     char path[]="/tmp/starfall-drones-XXXXXX";int fd=mkstemp(path);if(fd<0)return 1;
     close(fd);Game *g=calloc(1,sizeof *g);
-    bool ok=g&&flight(g,path)&&limits(g);
+    bool ok=g&&flight(g,path)&&batches(g,path)&&limits(g);
     if(g)game_free(g);
     free(g);unlink(path);return !ok;
 }

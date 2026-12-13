@@ -1,7 +1,9 @@
 #include "app.h"
+#include "procure.h"
+#include "port.h"
 
 static const Color glow_color[4]={GOLD,CYAN,LILAC,GREEN};
-static const char *module_name[]={"Heliostat swarm","Deep resonators","Orbital freight","Clock array"};
+const char *module_name[4]={"Heliostat swarm","Deep resonators","Orbital freight","Clock array"};
 static const char *desc[]={
     "Mirrors catch sunlight over the far side of Nacre. Solar panels keep producing power after sunset.",
     "Sound the rock beneath every bore. Each module adds the full base depth of its drill, including upgrades.",
@@ -81,16 +83,28 @@ static void planet(App *a,Rect r,int selected){
     clear_clip(c);
 }
 void orbit_panel(App *a,Rect r){
+    if(a->sub==2&&port_open(a->g)){port_panel(a,r);return;}
+    if(a->sub){crown_panel(a,r);return;}
     Canvas *c=&a->screen;Game *g=a->g;Progress *p=&g->s.p;
     int left=(r.w*48)/100,margin=24,x=r.x+left+margin,w=r.w-left-margin;
     int k=bound(a->tab,0,3),sum=0;
     for(int j=0;j<4;j++)sum+=p->orbital[j];
     int h=r.h-202;
     planet(a,(Rect){r.x,r.y,left,h},k);
-    text(c,r.x+14,r.y+9,BOLD,15,CYAN,"NACRE   /   LOW ORBIT");
+    text(c,r.x+14,r.y+14,BOLD,15,CYAN,"NACRE   /   LOW ORBIT");
+    if(port_open(g)){
+        if(button(a,(Rect){r.x+left-165,r.y+h-46,156,35},"Starport   >",CYAN,true)){
+            port_view(a,-1);return;
+        }
+    }
+    Rect belt={r.x+left-165,r.y+7,156,32};
+    if(button(a,belt,"Asteroid belt   >",GOLD,false)){
+        crown_view(a,-1);return;
+    }
+    if(over(a,belt))tip(a,"The Crown","Build eight orbital sections with ore from the asteroid belt. Launch any satellite to begin.");
     char buf[148];
     snprintf(buf,sizeof(buf),"%02d / 64",sum);
-    right_text(c,r.x+left-14,r.y+9,MONO,16,WHITE,buf);
+    right_text(c,r.x+left-180,r.y+14,MONO,16,WHITE,buf);
     for(int i=0;i<4;i++){
         Rect q={r.x,r.y+h+10+i*49,left,43};
         Color col=glow_color[i];
@@ -113,7 +127,10 @@ void orbit_panel(App *a,Rect r){
         case 0:snprintf(buf,sizeof(buf),"Night output   %.2f%%  >  %.2f%%",n*6.25,min_i(n+1,16)*6.25);break;
         case 1:snprintf(buf,sizeof(buf),"Drill depth   %dx  >  %dx",1+n,1+min_i(n+1,16));break;
         case 2:snprintf(buf,sizeof(buf),"Storage   %dx  >  %dx      Reach   +96 cells",1+n,1+min_i(n+1,16));break;
-        default:snprintf(buf,sizeof(buf),"Fabrication   %d%%  >  %d%%",100+25*n,100+25*min_i(n+1,16));break;
+        default:{
+            int base=100*(1+ship_rank(g,FORGE));
+            snprintf(buf,sizeof(buf),"Fabrication   %d%%  >  %d%%",base+25*n,base+25*min_i(n+1,16));break;
+        }
     }
     panel_box(c,(Rect){x,note,w,43},UI_SHEET,UI_EDGE);
     fit(c,x+14,note+9,w-28,BOLD,20,col,n>=16?"All modules deployed":buf);
@@ -140,7 +157,9 @@ void orbit_panel(App *a,Rect r){
         action(a,launch,"Orbit complete",col,false);
     }else{
         bool ready=p->sandbox||afford(g,bill,4,1);
-        snprintf(buf,sizeof(buf),ready?"Launch module %d   /   %ds":"Gather the payload for module %d   /   %ds",n+1,ticks/30);
-        if(action(a,launch,buf,col,ready))launch_module(g,k);
+        snprintf(buf,sizeof(buf),ready?"Launch module %d   /   %ds":"Prepare payload for module %d   /   %ds",n+1,ticks/30);
+        if(action(a,launch,buf,ready?col:CYAN,true)){
+            if(ready)launch_module(g,k);else prepare_manifest(a,MAN_MODULE,k);
+        }
     }
 }

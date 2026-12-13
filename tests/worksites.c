@@ -4,6 +4,37 @@
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"Worksites line %d: %s\n",__LINE__,#x);return false;}}while(0)
 
 static void step(Game *g,int ticks){while(ticks--)tick_game(g,0,0,false);}
+static bool rain(Game *g){
+    game_init(g,2177,EMPTY,false);g->silent=true;
+    World *w=&g->w;
+    g->s.p.tech[T_LOGISTICS]=true;
+    g->s.p.tier=1;
+    Cell upper=heated(M_WATER,66),lower=heated(M_WATER,12);
+    upper.age=6;upper.vx=-2;
+    rect_cells(w,32,-1,16,1,M_WATER);
+    put(w,32,-16,upper);put(w,32,-1,lower);
+    put(w,32,-17,cell(M_WATER));
+    put(w,47,-17,cell(M_STONE)); // one blocked column rejects the whole job
+    CHECK(!place(g,B_BELT,32,-16,0,true)&&!matter(w,32,-18));
+    put(w,47,-17,cell(M_AIR));
+    CHECK(!can_build(g,B_BELT,32,-16)&&!matter(w,32,-18));
+    CHECK(read_cell(w,32,-16).t==66&&inventory(g,M_WOOD)==32);
+    CHECK(place(g,B_BELT,32,-16,0,false)&&inventory(g,M_WOOD)==30);
+    CHECK(read_cell(w,32,-18).t==66&&read_cell(w,32,-18).vx==-2&&read_cell(w,32,-18).age==6);
+    CHECK(read_cell(w,32,-19).t==12&&!inventory(g,M_WATER));
+    for(int i=32;i<48;i++)CHECK(matter(w,i,-17)==M_WATER&&matter(w,i,-1)==M_FRAME);
+    rect_cells(w,48,-4,16,4,M_WATER);
+    CHECK(!place(g,B_BELT,48,-16,0,true)); // never replace a lake
+    rect_cells(w,48,-4,16,3,M_AIR);
+    g->s.p.amount[M_WOOD]=0;
+    Building *ghost=place(g,B_BELT,48,-16,0,true);
+    CHECK(ghost&&ghost->ghost&&matter(w,48,-1)==M_WATER&&!matter(w,48,-17));
+    // A paid plan must recheck conditions.
+    put(w,49,-1,cell(M_ACID));gain(g,M_WOOD,2);w->tick=11;step(g,1);
+    CHECK(ghost->ghost&&inventory(g,M_WOOD)==2);
+    game_free(g);
+    return true;
+}
 static bool sites(Game *g,const char *path){
     game_init(g,181,FLAT,false);g->silent=true;g->focus_rx=g->focus_ry=88;
     CHECK(can_excavate(g,B_BELT,32,64));
@@ -71,7 +102,7 @@ int test_worksites(void){
     if(f<0)return 1;
     close(f);
     Game *g=calloc(1,sizeof *g);
-    bool ok=g&&sites(g,path);
+    bool ok=g&&rain(g)&&sites(g,path);
     if(g)game_free(g);
     free(g);unlink(path);return !ok;
 }

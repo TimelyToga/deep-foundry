@@ -1,7 +1,11 @@
 #define _POSIX_C_SOURCE 200809L
 #include "game.h"
+#include "labs.h"
 #include "relay.h"
 #include "drones.h"
+#include "crown.h"
+#include "port.h"
+#include "procure.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -17,7 +21,7 @@
  * objects as fixed-size records. The layout signature rejects saves made by
  * an incompatible build before any record is used. */
 enum {
-  SAVE_VERSION = 2,
+  SAVE_VERSION = 3,
   SAVE_MAX_CHUNKS = 100000,
   SAVE_MAX_BYTES = 512 * 1024 * 1024
 };
@@ -92,13 +96,13 @@ static bool validate_game(Game *g) {
       g->network_count > MAX_BUILDINGS + 1)
     return false;
   const Progress *p = &g->s.p;
-  if (p->excavation_credit < 0 || p->excavation_credit >= 64 ||
+  if (p->excavation_credit < 0 || p->excavation_credit >= 256 ||
       p->drill_charge < 0 || p->drill_charge > 128 ||
       p->launch < 0 || p->launch > 4 || p->launch_left < 0 ||
       p->launch_left > 120*30 || (!!p->launch != !!p->launch_left) ||
       p->transport_cooldown < 0 || p->transport_cooldown > 900 ||
       p->cam_x <= -LIMIT || p->cam_x >= LIMIT || p->cam_y <= -LIMIT ||
-      p->cam_y >= LIMIT || p->scenario < -1 || p->scenario > 9)
+      p->cam_y >= LIMIT || p->scenario < -1 || p->scenario >= LAB_COUNT)
     return false;
   for (int i = 0; i < 4; ++i)
     if (p->orbital[i] < 0 || p->orbital[i] > 16 ||
@@ -108,6 +112,9 @@ static bool validate_game(Game *g) {
       !bool_array_valid(g->s.p.seen, ITEM_COUNT) ||
       !bool_array_valid(g->s.p.tech, TECH_COUNT))
     return false;
+  if(!manifest_valid(g)||!crown_valid(g)||!port_valid(g)||p->reserve_packs<0||p->reserve_packs>100000000)return false;
+  if(p->supply_cursor<0 || p->supply_cursor>=ITEM_COUNT || p->auto_supply<0 || p->auto_supply>1 ||
+     (p->auto_supply && (p->sandbox||!p->tech[T_DRONES]||!p->tech[T_NETWORK])))return false;
   if (!dispatch_valid(g) || !bool_array_valid(p->discard_excess,MAT_COUNT) ||
       p->beacon_mask<0 || p->beacon_mask>255 || p->path_to<0 || p->path_to>TIERS ||
       p->tuned_mask<0 || p->tuned_mask>255 || (p->beacon_mask & ~p->tuned_mask))
@@ -328,9 +335,10 @@ bool load_game(Game *g, const char *path) {
   transfer(&s, got_magic, sizeof(got_magic), false);
   record(&s, &h, sizeof(h), false);
   bool initial = h.version == 1 && h.progress_size == offsetof(Progress,mark_radius);
+  bool second = h.version == 2 && h.progress_size == offsetof(Progress,belt_ore);
   bool current = h.version == SAVE_VERSION && h.progress_size == sizeof(Progress);
   if (!s.ok || memcmp(got_magic, magic, sizeof(magic)) ||
-      (!initial && !current) || h.endian != 0x01020304 ||
+      (!initial && !second && !current) || h.endian != 0x01020304 ||
       h.cell_size != sizeof(Cell) || h.bool_size != sizeof(bool) ||
       h.material_count != MAT_COUNT || h.item_count != ITEM_COUNT ||
       h.tech_count != TECH_COUNT ||

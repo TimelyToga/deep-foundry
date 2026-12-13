@@ -129,7 +129,11 @@ static void product_list(App *a,Rect r){
             Order *o=&p->orders[i];
             int state=o->paused?D_HOLD:g->order_status[i];
             Color col=state==D_HOLD?DIM:state==D_RUNNING?CYAN:state==D_STOCKED?GREEN:state==D_IDLE?MUTED:GOLD;
-            right_text(c,right,row.y+7,BOLD,16,col,status[state]);
+            if(state==D_FULL&&g->order_blocked[i]){
+                char why[84];snprintf(why,sizeof why,"%s full",name_of(g->order_blocked[i]));
+                fit(c,right-116,row.y+7,116,BOLD,16,GOLD,why);
+                if(over(a,row))tip(a,"No room for output","Make space for %s or build a crate. New orders pause before spending fuel.",name_of(g->order_blocked[i]));
+            }else right_text(c,right,row.y+7,BOLD,16,col,status[state]);
             char sz[62];snprintf(sz,sizeof sz,"%d / %d",inventory(g,id),o->target);
             right_text(c,right,row.y+30,MONO,14,MUTED,sz);
             bar(c,(Rect){x,row.y+34,row.w-226,5},(float)inventory(g,id)/o->target,col);
@@ -249,7 +253,24 @@ void dispatch_panel(App *a,Rect area){
     else if(a->tab)snprintf(sum,sizeof sum,"%d / 8 commissioned    /    Only automatic lines count",done);
     else snprintf(sum,sizeof sum,"%llu shipments    /    %d orders in progress",
         (unsigned long long)g->s.p.shipments,g->s.job_count);
-    right_text(c,area.x+area.w,area.y+11,BOLD,16,MUTED,sum);
+    int start=area.x+(planet?554:399),end=area.x+area.w;
+    if(!g->s.p.sandbox&&unlocked(g,T_CELLS)&&(a->tab==0||a->tab==3)){
+        Rect hold={end-206,area.y,206,38};
+        int *n=&g->s.p.reserve_packs,delta=a->in.ctrl?100:a->in.shift?10:1;
+        if(button(a,(Rect){end-206,area.y,34,38},"-",MUTED,false))*n=max_i(0,*n-delta);
+        if(button(a,(Rect){end-34,area.y,34,38},"+",CYAN,false))*n=min_i(storage_capacity(g,P_BATTERY),*n+delta);
+        char label[44];snprintf(label,sizeof label,"Reserve  %d",*n);
+        icon(c,P_BATTERY,end-164,area.y+6,26);
+        fit(c,end-135,area.y+10,96,BOLD,16,*n?GOLD:WHITE,label);
+        if(over(a,hold))tip(a,"Keep cell packs for personal use",
+            "Mining, site clearance, terminals and automatic orders leave %d in your pack. Shift changes 10. Ctrl changes 100.",*n);
+        end=hold.x-12;
+        if(a->tab==3){
+            int n=0;for(int i=0;i<MAX_MARKS;i++)n+=g->s.p.wings[i].drones;
+            snprintf(sum,sizeof sum,"%d drones deployed",n);
+        }else snprintf(sum,sizeof sum,"%llu shipments",(unsigned long long)g->s.p.shipments);
+    }
+    fit(c,start,area.y+11,end-start,BOLD,16,MUTED,sum);
     int w=(area.w-40)/2,y=area.y+57,h=area.h-57;
     Rect l={area.x,y,w,h},r={area.x+area.w-w,y,w,h};
     box(c,area.x+w+19,y,1,h,UI_EDGE);

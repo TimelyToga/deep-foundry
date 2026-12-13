@@ -1,4 +1,6 @@
 #include "app.h"
+#include "crown.h"
+#include "port.h"
 #include <inttypes.h>
 
 const char *tool_name(int t){
@@ -76,13 +78,66 @@ static void health(App *a){
     textf(c,x+163,y+20,MONO,15,WHITE,"%3d%%",(int)ceil(b->jet));
     if(unlocked(g,T_SHIELDS))bar(c,(Rect){x+47,y+13,105,2},b->shield/100,BLUE);
     char line1[96];
-    snprintf(line1,sizeof(line1),"%s   /   %lld m",b->y>125?strata[layer((Pos)b->y)]:biomes[biome(g->w.seed,(Pos)b->x)],(long long)b->y);
+    int site=belt_at(g->w.seed,(Pos)b->x,(Pos)b->y,NULL);
+    const char *location=site>=0?asteroids[site].name:b->y< -3800?"High orbit":
+        b->y>125?strata[layer((Pos)b->y)]:biomes[biome(g->w.seed,(Pos)b->x)];
+    snprintf(line1,sizeof(line1),"%s   /   %lld m",location,(long long)b->y);
     fit(c,x,y+43,209,BOLD,15,MUTED,line1);
     if(click(a,r))open_panel(a,SURVEY);
     if(over(a,r))tip(a,"M   Survey","Robot at %lld, %lld. Hold W or Space for thrust. Land to recharge.",(long long)b->x,(long long)b->y);
 }
+static void orbit_hint(App *a){
+    Game *g=a->g;Progress *p=&g->s.p;Canvas *c=&a->screen;
+    Pos sector=0;
+    int site=belt_at(g->w.seed,(Pos)a->cam.x,(Pos)a->cam.y,&sector),active=p->crown_project-1;
+    int i=site>=0?site:active>=0?active:p->belt_target;
+    char title[96],hint[164];
+    Color ink=asteroids[i].tint;
+    if(!belt_unlocked(g)){
+        snprintf(title,sizeof title,"Launch a satellite");
+        snprintf(hint,sizeof hint,"Open the shipyard. Your first module reveals eight mines in the asteroid belt.");
+    }else if(active>=0){
+        snprintf(title,sizeof title,"%s   /   %d%%",crown[active].name,100-p->crown_left/(crown[active].seconds*30));
+        snprintf(hint,sizeof hint,"The depot on %s needs %d W for construction. Open the ring and select the depot.",asteroids[active].name,crown[active].watts);
+        ink=asteroids[active].tint;
+    }else if(crown_count(g)==BELT_COUNT){
+        int ship=p->port.flight?p->port.flight-1:p->port.active-1;
+        if(ship>=0){
+            ink=ships[ship].color;
+            snprintf(title,sizeof title,"%s   /   %s",ships[ship].name,p->port.flight?"Departing":ship_loaded(g,ship)?"Building":"Loading");
+            snprintf(hint,sizeof hint,"Starport   /   %d W from depots. Click to inspect the ship.",g->port_watts);
+        }else{
+            snprintf(title,sizeof title,"Starport   /   %d launched",ship_serial(g));
+            snprintf(hint,sizeof hint,"The Crown is online. Click to build ships or press O to launch more satellites.");
+        }
+    }else if(installed(g,i)){
+        snprintf(title,sizeof title,"%s online",crown[i].name);
+        snprintf(hint,sizeof hint,"Select the next section in Orbit. Other sectors contain fresh deposits.");
+    }else{
+        snprintf(title,sizeof title,"%s   /   %s",asteroids[i].name,crown[i].name);
+        if(p->belt_ore[i]<(uint64_t)crown[i].ore)
+            snprintf(hint,sizeof hint,"Mine %s with bores or drones.  %" PRIu64 " / %d extracted.",name_of(asteroids[i].ore),p->belt_ore[i],crown[i].ore);
+        else snprintf(hint,sizeof hint,"Mining target met. Fit a local depot and ship the cargo to orbit.");
+    }
+    int w=bound(c->w/4,302,370);
+    int h=a->prefs.tips?wrap(NULL,0,0,w-28,REG,16,MUTED,hint):0;
+    Rect r={c->w-w-16,16,w,63+h};pane(a,r);
+    textf(c,r.x+14,24,BOLD,15,ink,"ORBIT    /    CROWN  %d OF 8",crown_count(g));
+    right_text(c,c->w-30,24,MONO,14,MUTED,"O");
+    fit(c,r.x+14,43,w-28,BOLD,20,WHITE,title);
+    if(h)wrap(c,r.x+14,68,w-28,REG,16,MUTED,hint);
+    if(click(a,r)){
+        if(port_open(g))port_view(a,-1);
+        else if(!belt_unlocked(g))open_panel(a,ORBIT);
+        else{
+            if(site>=0)p->belt_sector=sector;
+            crown_view(a,active>=0?-1:i);
+        }
+    }
+}
 static void guide(App *a){
     Canvas *c=&a->screen;Game *g=a->g;
+    if(g->s.p.won&&!g->s.target_item){orbit_hint(a);return;}
     char line1[128],line2[248];Point target={LIMIT,LIMIT};
     guide_hint(a,line1,sizeof(line1),line2,sizeof(line2),&target);
     int w=bound(c->w/4,302,370),h=min_i(60,wrap(NULL,0,0,w-28,REG,16,MUTED,line2));
@@ -126,10 +181,14 @@ static void tools(App *a){
         }
         if(over(a,r)){
             const char *name=s.tool==BUILD?machines[s.id].name:s.tool==PAINT?name_of(s.id):tool_name(s.tool);
-            if(lock)tip(a,name,"Research %s to unlock.",techs[machines[s.id].tech].name);
+            if(s.tool==PAINT&&circuit_modes(s.id)){
+                char desc[112];circuit_caption(circuit_cell(s.id,s.mode,s.turn),desc,sizeof(desc));
+                tip(a,name,"%s. Open Circuits with Z to change settings.",desc);
+            }
+            else if(lock)tip(a,name,"Research %s to unlock.",techs[machines[s.id].tech].name);
             else tip(a,name,"%s",s.tool==BUILD?machines[s.id].help:s.tool==PAINT?behavior(s.id):"Select this tool.");
         }
-        if(click(a,r))select_tool(a,s.tool,s.id);
+        if(click(a,r))activate_shortcut(a,i);
     }
     if(a->tool==BUILD||a->tool==PAINT||a->tool==SELECT||a->tool==PASTE){
         char label_[160];
@@ -142,7 +201,7 @@ static void tools(App *a){
     int bw=min_i((x-35)/3,114);
     const char *titles[]={"E  Pack","C  Craft","B  Build","T  Tech","M  Map","N  Fleet"};
     Panel links[]={PACK,FABRICATE,CONSTRUCT,RESEARCH,SURVEY,FLEET};
-    if(a->g->s.p.sandbox){titles[0]="X  Matter";links[0]=PALETTE;titles[3]="L  Plans";links[3]=SCHEMATICS;}
+    if(a->g->s.p.sandbox){titles[0]="X  Matter";links[0]=PALETTE;titles[3]="L  Plans";links[3]=SCHEMATICS;titles[4]="Z  Circuits";links[4]=CIRCUITS;}
     for(int i=0;i<6;i++){
         Rect r={(i<3?x-bw*3-8:x+w+11)+(i%3)*bw,y+(size-38)/2+4,bw-5,38};
         if(button(a,r,titles[i],i==2?GOLD:WHITE,false))open_panel(a,links[i]);
@@ -162,13 +221,13 @@ static void clock_controls(App *a){
 static void sandbox(App *a){
     Canvas *c=&a->screen;World *w=&a->g->w;
     Rect r={14,14,clamp(c->w/3-20,328,430),a->lab>=0?117:77};
-    if(a->lab>=0&&a->lab<8)r.h=82+wrap(NULL,0,0,r.w-28,REG,16,WHITE,lab_hints[a->lab]);
+    if(a->lab>=0)r.h=82+wrap(NULL,0,0,r.w-28,REG,16,WHITE,lab_note(a->lab));
     pane(a,r);
-    const char *title=a->lab<0?"Sandbox":a->lab<8?lab_names[a->lab]:a->lab==8?"Copper line":"Solar mine";
+    const char *title=lab_title(a->lab);
     text(c,r.x+12,r.y+6,BOLD,21,WHITE,title);
     if(a->lab>=0&&button(a,(Rect){r.x+r.w-76,r.y+6,66,25},"Restart",GOLD,false))restart_lab(a);
     if(a->lab>=0){
-        const char *s=a->lab<8?lab_hints[a->lab]:a->lab==8?"Follow the copper from the crusher to the wire drawbench. Click a station with the drill selected.":"Sixteen bores feed two wire lines. Open Fleet to track ore, power and stalled machines.";
+        const char *s=lab_note(a->lab);
         wrap(c,r.x+12,r.y+33,r.w-28,REG,16,MUTED,s);
     }
     int y=r.y+r.h-36;
@@ -206,7 +265,12 @@ static void runner(App *a){
             co=b->status==WORKING?CYAN:b->status>1?GOLD:WHITE;
         }else if(v.id){
             int held=inventory(g,mined(v.id));
-            if(a->overlay==ELECTRIC)snprintf(s,sizeof(s),"%s    /    %s",mat[v.id].name,has(v.id,WIRE)?v.aux?"Charged":"Conductive":"Insulating");
+            if(circuit_modes(v.id)){
+                char desc[88];circuit_caption(v,desc,sizeof(desc));
+                snprintf(s,sizeof(s),"%s  /  %s",mat[v.id].name,desc);
+                co=CYAN;
+            }
+            else if(a->overlay==ELECTRIC)snprintf(s,sizeof(s),"%s    /    %s",mat[v.id].name,has(v.id,WIRE)?v.aux?"Charged":"Conductive":"Insulating");
             else if(!g->s.p.sandbox&&!diggable(v.id,rank_of(g)))snprintf(s,sizeof(s),"%s   /   Drill grade %d needed",mat[v.id].name,mat[v.id].hardness);
             else if(g->s.p.sandbox)snprintf(s,sizeof(s),"%s    /    %s    /    %d C",mat[v.id].name,states[mat[v.id].state],v.t);
             else if(has(v.id,VEIN)&&unlocked(g,T_CELLS)&&a->tool==DRILL)
@@ -246,6 +310,32 @@ static void runner(App *a){
             yy-=47;
         }
     }
+    if(!p->sandbox&&g->network_count){
+        int low=0,count=0;
+        for(int i=1;i<=g->network_count;i++){
+            Network *net=&g->networks[i];
+            if(net->demand&&net->percent<100){
+                count++;
+                if(!low||net->percent<g->networks[low].percent)low=i;
+            }
+        }
+        if(low){
+            Rect r={c->w-282,yy,266,38};pane(a,r);
+            int percent=g->networks[low].percent;
+            char label_[80];
+            if(count==1)snprintf(label_,sizeof label_,"Grid %d   /   %d%% power",low,percent);
+            else snprintf(label_,sizeof label_,"%d grids short   /   Low %d%%",count,percent);
+            fit(c,r.x+10,r.y+9,r.w-46,BOLD,17,percent<25?RED:GOLD,label_);
+            right_text(c,r.x+r.w-13,r.y+10,MONO,15,MUTED,"N");
+            int backup=unlocked(g,T_FUSION)?B_FUSION:unlocked(g,T_ORGANIC)?B_GENERATOR:B_TURBINE;
+            if(over(a,r))tip(a,"Power shortfall","Click for affected grids. Shift-click to build a %s. %s",machines[backup].name,machines[backup].help);
+            if(click(a,r)){
+                if(a->in.shift)pick_building(a,backup);
+                else {open_panel(a,FLEET);a->tab=2;a->filter=1;}
+            }
+            yy-=45;
+        }
+    }
     if(a->notify>0){right_text(c,c->w-22,yy+6,BOLD,17,CYAN,"World saved");yy-=26;}
     if(a->prefs.fps){
         char fps[128];
@@ -264,6 +354,7 @@ void hud(App *a){
     Canvas *c=&a->screen;
     if(a->g->s.p.sandbox)sandbox(a);else{relay_hud(a);health(a);guide(a);}
     clock_controls(a);
+    circuit_hud(a);
     tools(a);
     runner(a);
     int y=58;
@@ -306,16 +397,16 @@ static void help(App *a,Rect r){
     }
     int y=r.y+405;
     wrap(c,r.x,y,r.w,REG,18,MUTED,a->g->s.p.sandbox?
-        "X opens the matter library. Select a material, then assign it to a numbered slot. Draw a one-pixel membrane to filter liquids. Press P to freeze motion while you build.":
-        "G tracks your Hub repair. J opens automatic stock orders and factory projects. With Charge storage, hold Shift while mining to spend a cell pack for 128 extra ore cuts. O opens the orbital shipyard.");
+        "X opens the matter library. Z opens Circuits. R rotates a device and Shift + R changes its mode. Press Q to copy a working pixel. Pause with P and step through a circuit one tick at a time with period.":
+        "G guides Hub repairs. J manages orders and mining drones. U lists parts for placed plans. Z opens Circuits. With Charge storage, hold Shift while drilling to spend a cell pack for extra ore cuts. O opens the shipyard.");
     if(r.h>526&&button(a,(Rect){r.x,r.y+r.h-45,223,42},"Settings & key bindings",CYAN,false)){
         open_panel(a,CLOSED);push_page(a,SETTINGS);
     }
 }
 void panels(App *a){
     Canvas *c=&a->screen;
-    const char *names[]={"","Pack","Fabrication","Construction","Matter lab","Research","Field guide","Station","Survey","Controls","Fleet","Blueprints","Orbital link","Dispatch"};
-    if(a->panel<=CLOSED||a->panel>DISPATCHER){open_panel(a,CLOSED);return;}
+    const char *names[]={"","Pack","Fabrication","Construction","Matter lab","Research","Field guide","Station","Survey","Controls","Fleet","Blueprints","Orbital link","Dispatch","Circuits","Supplies"};
+    if(a->panel<=CLOSED||a->panel>SUPPLIES){open_panel(a,CLOSED);return;}
     Panel panel=a->panel;
     int w=bound(c->w-92,984,1184),h=bound(c->h-80,616,812);
     int x=(c->w-w)/2,y=(c->h-h)/2;
@@ -327,7 +418,7 @@ void panels(App *a){
     text(c,x+38,y+10,BOLD,28,WHITE,names[panel]);
     const char *nav[]={"E  Pack","C  Craft","B  Build","T  Tech","G  Guide","M  Map","N  Fleet","L  Plans","J  Dispatch","O  Orbit"};
     Panel links[]={PACK,FABRICATE,CONSTRUCT,RESEARCH,GUIDE,SURVEY,FLEET,SCHEMATICS,DISPATCHER,ORBIT};
-    if(a->g->s.p.sandbox){nav[4]="X  Matter";links[4]=PALETTE;}
+    if(a->g->s.p.sandbox){nav[4]="X  Matter";links[4]=PALETTE;nav[5]="Z  Circuits";links[5]=CIRCUITS;}
     int nw=(w-290)/COUNT(nav);
     for(int i=0;i<COUNT(nav);i++){
         if(button(a,(Rect){x+214+i*nw,y+12,nw-4,31},nav[i],CYAN,panel==links[i])){
@@ -349,6 +440,8 @@ void panels(App *a){
     case SCHEMATICS:schematic_panel(a,area);break;
     case ORBIT:orbit_panel(a,area);break;
     case DISPATCHER:dispatch_panel(a,area);break;
+    case CIRCUITS:circuit_panel(a,area);break;
+    case SUPPLIES:supply_panel(a,area);break;
     default:break;
     }
     box(c,x+22,y+h-33,w-44,1,UI_EDGE);
@@ -356,6 +449,8 @@ void panels(App *a){
     const char *s=log->ticks?log->text:a->paused?"Time paused. Press P to resume.":"Time is running. Press P to pause.";
     fit(c,x+22,y+h-26,w-390,BOLD,15,log->ticks?log->color:MUTED,s);
     char summary[90];
-    snprintf(summary,sizeof(summary),"%d machines    /    %d orders    /    %s",a->g->s.used,a->g->s.job_count,a->paused?"Paused":a->g->s.p.sandbox?"Sandbox":ages[rank_of(a->g)]);
+    int orders=a->g->s.job_count,sites=a->g->s.used;
+    snprintf(summary,sizeof(summary),"%d %s    /    %d %s    /    %s",sites,sites==1?"machine":"machines",
+             orders,orders==1?"order":"orders",a->paused?"Paused":a->g->s.p.sandbox?"Sandbox":ages[rank_of(a->g)]);
     right_text(c,x+w-22,y+h-26,BOLD,15,CYAN,summary);
 }

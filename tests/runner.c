@@ -1,12 +1,24 @@
 #include "game.h"
 
 int test_campaign(void);
+int test_journey(void);
 int test_opening(void);
 int report_balance(void);
 int test_factory(void);
 int test_jobs(void);
 int test_sim(void);
 int test_labs(void);
+int test_circuit(void);
+int test_annex(void);
+int test_workshop(void);
+int test_bridge(void);
+int test_procure(void);
+int test_sourcing(void);
+int test_belt_world(void);
+int test_crown(void);
+int test_starport(void);
+int test_armada(void);
+int test_routes(void);
 int test_terrain(void);
 int test_expedition(void);
 int test_dispatch(void);
@@ -15,16 +27,19 @@ int test_reserves(void);
 int test_relays(void);
 int test_industrial(void);
 int test_worksites(void);
+int test_fieldwork(void);
 int test_drones(void);
 
 int main(int argc,char **argv){
     define_matter();define_catalog();
     if(argc>1&&!strcmp(argv[1],"--balance"))return report_balance();
+    if(argc>1&&!strcmp(argv[1],"Journey"))return test_journey();
     struct {const char *name;int(*run)(void);} suites[]={
-        {"Terrain",test_terrain},{"Matter",test_sim},{"Experiments",test_labs},
+        {"Terrain",test_terrain},{"Belt",test_belt_world},{"Crown",test_crown},{"Starport",test_starport},{"Armada",test_armada},{"Routes",test_routes},{"Matter",test_sim},{"Experiments",test_labs},
+        {"Circuits",test_circuit},{"Annex",test_annex},{"Workshop",test_workshop},{"Bridge",test_bridge},{"Supplies",test_procure},{"Sourcing",test_sourcing},
         {"Manufacturing",test_jobs},{"Logistics",test_factory},{"Dispatch",test_dispatch},
         {"Expedition",test_expedition},{"Cache",test_cache},{"Reserves",test_reserves},
-        {"Signals",test_relays},{"Worksites",test_worksites},{"Drones",test_drones},{"Industrial",test_industrial},
+        {"Signals",test_relays},{"Worksites",test_worksites},{"Fieldwork",test_fieldwork},{"Drones",test_drones},{"Industrial",test_industrial},
         {"Opening",test_opening},{"Campaign",test_campaign}
     };
     int n=0;

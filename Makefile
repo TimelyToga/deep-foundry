@@ -20,11 +20,11 @@ endif
 SOURCES := $(sort $(wildcard src/*.c))
 OBJS := $(patsubst src/%.c,$(OUT)/%.o,$(SOURCES))
 CHECKS := $(patsubst tests/%.c,$(OUT)/test-%.o,$(wildcard tests/*.c))
-ENGINE := $(addprefix $(OUT)/,world.o terrain.o matter.o game.o sim.o catalog.o factory.o production.o dispatch.o save.o sound.o labs.o relay.o drones.o)
+ENGINE := $(addprefix $(OUT)/,world.o terrain.o matter.o game.o sim.o catalog.o factory.o production.o dispatch.o save.o sound.o labs.o relay.o drones.o circuit.o annex.o workshop.o belt_world.o procure.o crown.o fieldwork.o port.o sourcing.o)
 BINARY := $(OUT)/timtech
 APP := $(OUT)/TimTech.app
 .DEFAULT_GOAL := all
-.PHONY: all build run test check balance bench screenshots app clean sanitize verify
+.PHONY: all build run test check balance journey tutorial bench screenshots app clean sanitize verify
 
 all build:
 	@$(MAKE) --no-print-directory -j$(JOBS) $(BINARY)
@@ -55,6 +55,14 @@ test: check
 balance: check
 	$(OUT)/check --balance
 
+journey: check
+	TIMTECH_JOURNEY=$${TIMTECH_JOURNEY:-full} $(OUT)/check Journey
+
+tutorial: all
+	$(BINARY) --tutorial-test
+	$(BINARY) --size 1100x700 --tutorial-test
+	$(BINARY) --size 1920x1080 --tutorial-test
+
 bench: all
 	$(BINARY) --bench
 
@@ -67,7 +75,7 @@ app: all
 	cp $(BINARY) "$(APP)/Contents/MacOS/TimTech"
 	cp tools/Info.plist "$(APP)/Contents/"
 	cp -R assets/fonts "$(APP)/Contents/Resources/assets/"
-	cp assets/sprites/robot.png "$(APP)/Contents/Resources/assets/sprites/"
+	cp assets/sprites/robot.png assets/sprites/laboratory.png "$(APP)/Contents/Resources/assets/sprites/"
 	cp assets/TimTech.icns "$(APP)/Contents/Resources/"
 	codesign --force --sign - "$(APP)"
 
@@ -85,7 +93,10 @@ clean:
 
 -include $(OBJS:.o=.d) $(CHECKS:.o=.d)
 
-.PHONY: icon
+.PHONY: cards icon
+cards: all
+	$(BINARY) --capture labcatalog assets/sprites/laboratory.png
+
 icon: $(OUT)/app-icon
 	mkdir -p $(OUT)/TimTech.iconset
 	$(OUT)/app-icon $(OUT)/TimTech.iconset

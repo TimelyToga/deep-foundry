@@ -1,7 +1,11 @@
 #include "game.h"
+#include "circuit.h"
 #include "sound.h"
 #include "relay.h"
 #include "drones.h"
+#include "procure.h"
+#include "crown.h"
+#include "port.h"
 #include <stdarg.h>
 
 void notice(Game *g,Color color,const char *fmt,...){
@@ -33,7 +37,7 @@ void game_init(Game *g,uint32_t seed,int terrain,bool sandbox){
         g->s.p.amount[M_WOOD]=32;
     }
     g->s.bot=(Robot){.x=38,.y=terrain==FLAT?64:0,.hp=100,.jet=100,.facing=1,.grounded=1};
-    g->power_dirty=true;
+    g->power_dirty=true;g->crown_depot=-1;
     g->focus_rx=340;g->focus_ry=213;
 }
 void game_free(Game *g){factory_free(g);world_free(&g->w);}
@@ -45,8 +49,9 @@ int storage_capacity(Game *g,Id id){
     int scale=1+unlocked(g,T_HARVEST)+2*unlocked(g,T_LOGISTICS)+4*unlocked(g,T_NETWORK)
               +8*unlocked(g,T_DRONES)+16*unlocked(g,T_QUANTUM);
     if(project_done(g,6))scale*=2;
-    int64_t bank=(id<MAT_COUNT?512:128)+(int64_t)g->placed[B_CRATE]*(project_done(g,0)?512:256)+(int64_t)g->placed[B_DEPOT]*1024;
-    return (int)fmin(100000000,bank*scale*(1LL+g->s.p.orbital[2]));
+    int64_t extra=(int64_t)g->placed[B_CRATE]*(project_done(g,0)?512:256)+(int64_t)g->placed[B_DEPOT]*1024;
+    int64_t bank=(id<MAT_COUNT?512:128)+extra*(installed(g,C_VAULT)?4:1);
+    return (int)fmin(100000000,bank*scale*(1LL+g->s.p.orbital[2])*(1+ship_rank(g,CARRIER)));
 }
 int free_space(Game *g,Id id){
     int space=storage_capacity(g,id)-inventory(g,id);
@@ -74,11 +79,11 @@ bool travel(Game *g,Pos x,Pos y){
             if(!p->fold_charge&&!inventory(g,P_BATTERY)){notice(g,0xf6b56e,"A fold jump needs a cell pack");return false;}
             if(!p->fold_charge){
                 p->amount[P_BATTERY]--;
-                p->fold_charge=project_done(g,5)?4:1;
+                p->fold_charge=(project_done(g,5)?4:1)+ship_rank(g,SAILSHIP);
             }
             p->fold_charge--;
         }
-        p->transport_cooldown=unlocked(g,T_TELEPORT)?240:project_done(g,2)?300:900;
+        p->transport_cooldown=installed(g,C_CORRIDOR)?60:unlocked(g,T_TELEPORT)?240:project_done(g,2)?300:900;
     }
     warp(g,x,y);
     if(!p->sandbox)g->s.bot.jet=0;
@@ -169,6 +174,11 @@ void rebuild_sites(Game *g){
         g->excavations+=excavating(b);
         g->upgrades+=requested(g,i)>0;
     }
+    // Site zero may be a valid depot. Rebuild destinations before the
+    // first grid calculation so every flight resumes on its own grid.
+    for(int i=0;i<MAX_MARKS;i++)
+        g->wing_dock[i]=g->s.p.wings[i].drones?wing_depot(g,i):-1;
+    g->crown_depot=g->s.p.crown_project?crown_depot(g,g->s.p.crown_project-1,g->s.p.crown_sector):-1;
     g->power_dirty=true;
 }
 Building *building_at(Game *g,Pos x,Pos y){
@@ -196,14 +206,37 @@ static const char *permitted(Game *g,int kind,Pos x,Pos y){
 static bool needs_cut(Id id){
     return (rigid(id)&&!has(id,PLANT))||id==M_WOOD||id==M_RESIN_WOOD||loose(id);
 }
-static const char *footprint(Game *g,int kind,Pos x,Pos y){
+// A casing can lift a shallow puddle onto its roof. Collect destinations in
+// the preflight so a preview, an unpaid ghost or a full site index moves nothing.
+enum { PUDDLE=3 };
+typedef struct {
+    int n;
+    struct { Cell drop; uint8_t col, height; } rain[PUDDLE*TILE];
+} Roof;
+static const char *footprint(Game *g,int kind,Pos x,Pos y,Roof *roof){
+    roof->n=0;
     const char *why=permitted(g,kind,x,y);
     if(why)return why;
     if(!g->s.p.sandbox){
-        for(int j=0;j<TILE;j++)for(int i=0;i<TILE;i++){
-            Id id=matter(&g->w,x+i,y+j);
-            if(id && !diggable(id,rank_of(g)))return "A harder drill is needed";
-            if(needs_cut(id))return "Dig a clear 16 x 16 site first";
+        for(int i=0;i<TILE;i++){
+            int above=0,drops=0;
+            for(int j=0;j<TILE;j++){
+                Cell c=read_cell(&g->w,x+i,y+j);
+                if(!c.id)continue;
+                if(!diggable(c.id,rank_of(g)))return "A harder drill is needed";
+                if(c.id==M_WATER){
+                    if(++drops>PUDDLE)return "Deep water - drain the site first";
+                    Id dst;
+                    do{
+                        if(++above>2*PUDDLE)return "Deep water - drain the site first";
+                        dst=matter(&g->w,x+i,y-above);
+                    }while(dst==M_WATER);
+                    if(dst)return "No room for water above the site";
+                    roof->rain[roof->n].drop=c;
+                    roof->rain[roof->n].col=i;
+                    roof->rain[roof->n++].height=above;
+                }else if(needs_cut(c.id))return "Dig a clear 16 x 16 site first";
+            }
         }
     }
     return NULL;
@@ -211,7 +244,8 @@ static const char *footprint(Game *g,int kind,Pos x,Pos y){
 const char *can_build(Game *g,int kind,Pos x,Pos y){
     x=snap(x);y=snap(y);
     if(building_at(g,x,y))return "Occupied";
-    const char *error=footprint(g,kind,x,y);
+    Roof roof;
+    const char *error=footprint(g,kind,x,y,&roof);
     if(error)return error;
     if(!g->s.p.sandbox&&!afford(g,machines[kind].cost,3,1))return "Plan only - missing parts";
     return NULL;
@@ -229,7 +263,9 @@ static bool mine_cell(Game *g,Id raw){
     ++g->s.p.harvested[item];
     return true;
 }
-static void materialize(Game *g,Building *b){
+static void materialize(Game *g,Building *b,const Roof *roof){
+    for(int i=0;i<roof->n;i++)
+        put(&g->w,b->x+roof->rain[i].col,b->y-roof->rain[i].height,roof->rain[i].drop);
     int k=b->kind;
     if(!g->s.p.sandbox)pay(g,machines[k].cost,3,1);
     if(b->ghost){g->plans--;g->excavations-=excavating(b);}
@@ -241,7 +277,7 @@ static void materialize(Game *g,Building *b){
     }
     for(int i=0;i<TILE;i+=2)effect(g,b->x+i,b->y,-.25f+.03f*i,-.9f,12,0xffcf79,1);
 }
-static Building *reserve_site(Game *g,int kind,Pos x,Pos y,int dir,bool ghost){
+static Building *reserve_site(Game *g,int kind,Pos x,Pos y,int dir,bool ghost,const Roof *roof){
     int i=g->free_hint;while(i<g->s.used&&g->s.buildings[i].kind)++i;
     if(i>=MAX_BUILDINGS){notice(g,0xff9373,"Machine limit reached");return NULL;}
     if(i==g->s.used)++g->s.used;
@@ -249,19 +285,21 @@ static Building *reserve_site(Game *g,int kind,Pos x,Pos y,int dir,bool ghost){
     *b=(Building){.x=x,.y=y,.kind=kind,.dir=dir&3,.recipe=-1,.fraction=machines[kind].watts?0:100,.ghost=ghost};
     index_site(g,i);g->free_hint=i+1;
     if(ghost)g->plans++;
-    else materialize(g,b);
+    else materialize(g,b,roof);
     return b;
 }
 Building *place(Game *g,int kind,Pos x,Pos y,int dir,bool allow_ghost){
     x=snap(x);y=snap(y);
-    if(building_at(g,x,y)||footprint(g,kind,x,y))return NULL;
+    Roof roof;
+    if(building_at(g,x,y)||footprint(g,kind,x,y,&roof))return NULL;
     bool ghost=!g->s.p.sandbox&&!afford(g,machines[kind].cost,3,1);
     if(ghost&&!allow_ghost)return NULL;
-    return reserve_site(g,kind,x,y,dir,ghost);
+    return reserve_site(g,kind,x,y,dir,ghost,&roof);
 }
 int excavation_batch(const Game *g){
     const Progress *p=&g->s.p;
-    return (p->tech[T_FOLD]?48:p->tech[T_FIELD]?24:p->tech[T_QUANTUM]?12:p->tech[T_DRONES]?4:2)+p->orbital[2];
+    int sites=(p->tech[T_FOLD]?48:p->tech[T_FIELD]?24:p->tech[T_QUANTUM]?12:p->tech[T_DRONES]?4:2)+p->orbital[2];
+    return sites*(installed(g,C_YARD)?4:1);
 }
 uint32_t excavation_cost(Game *g,int sites){
     int pack=excavation_batch(g);
@@ -269,13 +307,13 @@ uint32_t excavation_cost(Game *g,int sites){
     int total=max_i(0,old+bound(sites,0,MAX_BUILDINGS));
     return (total+pack-1)/pack - (max_i(0,old)+pack-1)/pack;
 }
-const char *can_excavate(Game *g,int kind,Pos x,Pos y){
+static const char *check_dig(Game *g,int kind,Pos x,Pos y,bool local){
     x=snap(x);y=snap(y);
     if(g->s.p.sandbox||!unlocked(g,T_ROBOTICS))return "Research robotics first";
     const char *why=permitted(g,kind,x,y);
     if(why)return why;
     if(building_at(g,x,y))return "Occupied";
-    if(hypot(x+8-g->s.bot.x,y+8-g->s.bot.y+8)>reach(g))return "Out of reach";
+    if(local&&hypot(x+8-g->s.bot.x,y+8-g->s.bot.y+8)>reach(g))return "Out of reach";
     bool blocked=false;
     Chunk *ch=at(&g->w,x,y);
     if(!ch)return "Beyond survey range";
@@ -287,14 +325,35 @@ const char *can_excavate(Game *g,int kind,Pos x,Pos y){
     }
     return blocked?NULL:"Already clear";
 }
-Building *plan_excavation(Game *g,int kind,Pos x,Pos y,int dir,int level){
-    if(can_excavate(g,kind,x,y)||level<0||level>3)return NULL;
-    Building *b=reserve_site(g,kind,snap(x),snap(y),dir,true);
+const char *can_excavate(Game *g,int kind,Pos x,Pos y){
+    return check_dig(g,kind,x,y,true);
+}
+const char *check_plan_site(Game *g,int kind,Pos x,Pos y,bool allow_cut,bool *needs_dig){
+    x=snap(x);y=snap(y);
+    *needs_dig=false;
+    if(building_at(g,x,y))return "Occupied";
+    Roof roof;
+    const char *why=footprint(g,kind,x,y,&roof);
+    if(!why||!allow_cut)return why;
+    why=check_dig(g,kind,x,y,false);
+    *needs_dig=!why;
+    return why;
+}
+// Only called after the appropriate checks for local or depot construction.
+// A ghost stores no prepaid parts. Installation rechecks the materials and site.
+Building *queue_plan_site(Game *g,int kind,Pos x,Pos y,int dir,int level,bool needs_dig){
+    x=snap(x);y=snap(y);
+    if(level<0||level>3||permitted(g,kind,x,y)||building_at(g,x,y))return NULL;
+    Building *b=reserve_site(g,kind,x,y,dir,true,NULL);
     if(b){
-        b->target=1;g->excavations++;
+        if(needs_dig){b->target=1;g->excavations++;}
         want_level(g,b,level);
     }
     return b;
+}
+Building *plan_excavation(Game *g,int kind,Pos x,Pos y,int dir,int level){
+    if(can_excavate(g,kind,x,y))return NULL;
+    return queue_plan_site(g,kind,x,y,dir,level,true);
 }
 // Preflight a full tile before digging. Any shortage leaves the terrain, pack,
 // and fuel unchanged. The paid machine casing replaces the excavated cells
@@ -316,7 +375,7 @@ static bool cut_site(Game *g,Building *b){
     }
     if(!blocked)return true;
     Progress *p=&g->s.p;
-    if(!p->excavation_credit&&!inventory(g,P_BATTERY)){b->progress=P_BATTERY;return false;}
+    if(!p->excavation_credit&&!automation_stock(g,P_BATTERY)){b->progress=P_BATTERY;return false;}
     for(int i=0;i<n;i++){
         Id id=items[i];
         int space=free_space(g,id);
@@ -334,7 +393,7 @@ static bool cut_site(Game *g,Building *b){
     int packs=0;
     for(int i=0;i<3;i++)if(machines[b->kind].cost[i].id==P_BATTERY)packs+=machines[b->kind].cost[i].n;
     if(!p->excavation_credit){
-        if(inventory(g,P_BATTERY)<=packs){b->progress=P_BATTERY;return false;}
+        if(automation_stock(g,P_BATTERY)<=packs){b->progress=P_BATTERY;return false;}
         p->amount[P_BATTERY]--;p->excavation_credit=excavation_batch(g);
     }
     p->excavation_credit--;p->cleared_sites++;
@@ -348,19 +407,26 @@ static void advance_ghosts(Game *g){
     int n=g->s.used;
     if(!n||(!g->plans&&!g->upgrades))return;
     bool drones=unlocked(g,T_DRONES);
-    int budget=drones?8:unlocked(g,T_LOGISTICS)?3:1;
+    int budget=installed(g,C_YARD)?32:drones?8:unlocked(g,T_LOGISTICS)?3:1;
     int probes=2*budget+12;
     for(int i=0;i<n&&g->plans&&probes&&budget;i++){
         if(g->next_plan>=n)g->next_plan=0;
         Building *b=&g->s.buildings[g->next_plan++];
         if(!b->kind||!b->ghost)continue;
         if(!drones && hypot(g->s.bot.x-b->x-8,g->s.bot.y-b->y-16)>reach(g))continue;
-        if(!afford(g,machines[b->kind].cost,3,1))continue;
+        const Stack *parts=machines[b->kind].cost;
+        if(!afford(g,parts,3,1))continue;
+        if(g->s.p.reserve_packs){
+            int packs=0;
+            for(int j=0;j<3;j++)if(parts[j].id==P_BATTERY)packs+=parts[j].n;
+            if(packs>automation_stock(g,P_BATTERY))continue;
+        }
         probes--;
+        Roof roof={0};
         if(excavating(b)){
             if(!cut_site(g,b))continue;
-        }else if(footprint(g,b->kind,b->x,b->y))continue;
-        materialize(g,b);chime(g,SND_BUILD);
+        }else if(footprint(g,b->kind,b->x,b->y,&roof))continue;
+        materialize(g,b,&roof);chime(g,SND_BUILD);
         budget--;
     }
     // Upgrade only with surplus plates. Otherwise a large plan can starve
@@ -487,14 +553,18 @@ int cut_with_drill(Game *g,Pos x,Pos y,int radius,bool boost){
 }
 int dig(Game *g,Pos x,Pos y,int radius){return cut_with_drill(g,x,y,radius,false);}
 bool spray(Game *g,Pos x,Pos y,int radius,Id id){
+    return spray_configured(g,x,y,radius,id,0,0);
+}
+bool spray_configured(Game *g,Pos x,Pos y,int radius,Id id,int mode,int turn){
     if(!id||id>=MAT_COUNT||id==M_FRAME)return false;
+    Cell sample=circuit_cell(id,mode,turn);
     bool painted=false;
     for(int j=-radius;j<=radius;j++)for(int i=-radius;i<=radius;i++){
         if(i*i+j*j>radius*radius)continue;
         if(!g->s.p.sandbox && inventory(g,id)<1)return painted;
         Id old=matter(&g->w,x+i,y+j);
         if(old)continue;
-        put(&g->w,x+i,y+j,cell(id));painted=true;
+        put(&g->w,x+i,y+j,sample);painted=true;
         if(!g->s.p.sandbox)--g->s.p.amount[id];
     }
     return painted;
@@ -611,15 +681,18 @@ static void weather(Game *g){
     if(w->tick<1600||season>1||w->tick%3)return;
     Pos fx=(Pos)b->x;int region=biome(w->seed,fx);
     if(region==DUNES)return;
+    // The initial landing strip gets ordinary showers. A distant forest
+    // fire in a wide viewport must not poison the opening construction sites.
+    bool landing=!g->s.p.sandbox&&g->s.p.tier<2&&llabs(fx)<480;
     for(int i=0;i<4;i++){
         uint32_t h=hash2(div_floor(fx,128),i,w->tick);
         Pos x=fx+(h%481)-240,y=-138;
         if(matter(w,x,y))continue;
-        Id drop=region==FROST?M_SNOW:w->pollution>900?M_ACID:M_WATER;
+        Id drop=region==FROST?M_SNOW:!landing&&w->pollution>900?M_ACID:M_WATER;
         Cell a=cell(drop);a.vx=region==FROST?1:0;a.vy=region==FROST?0:4;
         put(w,x,y,a);
     }
-    if(w->tick%567==0){
+    if(!landing&&w->tick%567==0){
         Pos x=fx+(hash2(fx,41,w->tick)%312)-156;
         if(!matter(w,x,-134))put(w,x,-134,cell(M_LIGHTNING));
     }
@@ -655,9 +728,14 @@ void tick_game(Game *g,int ax,int ay,bool thrust){
     if(w->tick%30==0&&w->pollution>0)w->pollution--;
     if(w->tick%(project_done(g,4)?3:12)==0)advance_ghosts(g);
     if(g->s.used)tick_factory(g);
+    else g->network_count=0;
     tick_wings(g);
+    if(g->s.p.crown_project)crown_tick(g);
+    if(g->s.p.port.active||g->s.p.port.flight)port_tick(g);
     tick_production(g);
     tick_dispatch(g);
+    if(g->s.p.manifest_kind)tick_manifest(g);
+    if(g->s.p.auto_supply)tick_supply(g);
     Progress *p=&g->s.p;
     if(p->launch>0&&--p->launch_left<=0){
         ++p->orbital[p->launch-1];p->launch=0;

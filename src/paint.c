@@ -1,5 +1,6 @@
 #include "app.h"
 #include "drones.h"
+#include "belt_sky.h"
 #if defined(__APPLE__) && !defined(TIMTECH_SERIAL_PAINT)
 #include <dispatch/dispatch.h>
 #endif
@@ -7,15 +8,17 @@
 typedef struct {uint8_t r,g,b,loss;} Light;
 typedef struct Painter {
     Cell *cells;
+    const Cell **chunks;
+    int columns;
     Light *lights;
     int pitch,lw,lh;
     Color *robot;
     int rw,rh;
 } Painter;
 
-// Workers see only the copied cells, render buffers and frame constants.
+// The main thread resolves chunks. Workers read resident cells until the pass ends.
 // dispatch_apply_f waits for every band, so the next pass sees complete rows.
-enum { BAND_ROWS=8 };
+enum { BAND_ROWS=8, PARALLEL_PIXELS=96*1024 };
 _Static_assert(BAND_ROWS%4==0,"Adjacent bands must not write the same 4x4 light block");
 typedef struct {
     Painter *p;
@@ -28,7 +31,7 @@ typedef struct {
 static void paint_bands(PaintPass *pass,void (*work)(void *,size_t)){
     int count=(pass->view.h+BAND_ROWS-1)/BAND_ROWS;
 #if defined(__APPLE__) && !defined(TIMTECH_SERIAL_PAINT)
-    if((size_t)pass->view.w*pass->view.h>=96*1024){
+    if((size_t)pass->view.w*pass->view.h>=PARALLEL_PIXELS){
         dispatch_apply_f(count,dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT,0),pass,work);
         return;
     }
@@ -47,16 +50,21 @@ static Painter *prepare_paint(App *a){
     int w=(a->screen.w+a->cam.zoom-1)/a->cam.zoom,h=(a->screen.h+a->cam.zoom-1)/a->cam.zoom;
     if(w!=a->view.w||h!=a->view.h){
         dispose(&a->view);a->view=canvas(w,h);
-        free(p->cells);free(p->lights);
+        free(p->cells);free(p->lights);free(p->chunks);
         p->pitch=w+4;p->lw=(w+3)/4+2;p->lh=(h+3)/4+2;
         p->cells=malloc((size_t)p->pitch*(h+4)*sizeof(Cell));
+        // A partial chunk can appear on both edges of the padded view.
+        p->columns=(p->pitch+CH-1)/CH+1;
+        int rows=(h+4+CH-1)/CH+1;
+        p->chunks=malloc((size_t)p->columns*rows*sizeof(*p->chunks));
         p->lights=malloc((size_t)p->lw*p->lh*sizeof(Light));
+        if(!p->cells||!p->chunks||!p->lights){fprintf(stderr,"Out of render memory\n");abort();}
     }
     return p;
 }
 void painter_destroy(App *a){
     Painter *p=a->painter;if(!p)return;
-    free(p->robot);free(p->cells);free(p->lights);free(p);a->painter=NULL;dispose(&a->view);
+    free(p->robot);free(p->cells);free(p->lights);free(p->chunks);free(p);a->painter=NULL;dispose(&a->view);
 }
 static inline Color factor(Color c,int n){
     n=bound(n,0,256);
@@ -70,21 +78,67 @@ static inline void light_at(Light *p,Color color,int power){
     p->g=max_i(p->g,((color>>8)&255)*power/255);
     p->b=max_i(p->b,(color&255)*power/255);
 }
-static inline void spread(Light *to,Light from,int d){
-    to->r=max_i(to->r,from.r-d);
-    to->g=max_i(to->g,from.g-d);
-    to->b=max_i(to->b,from.b-d);
+// Compute the diagonal and vertical contributions together. Only the
+// final comparison depends on the preceding pixel in the current row.
+static inline int propagate(int current,int left,int right,int prev,int side,int d){
+    int incoming=max_i(max_i(left,right)-d*7/5,prev-d);
+    return max_i(max_i(current,incoming),side-d);
 }
 static inline int channels(Light light){return light.r|light.g|light.b;}
 static void radiance(Painter *p,int x,int y,Color color,int power){
     if(x<0||y<0||x/4+1>=p->lw||y/4+1>=p->lh)return;
     light_at(&p->lights[(y/4+1)*p->lw+1+x/4],color,power);
 }
+// Resolve in the original row-major order: at() can load terrain and update
+// the world's resident list. No world mutation runs during the worker passes.
+static void resolve_chunks(App *a,Painter *p){
+    Pos left=a->cam.left-2,top=a->cam.top-2;
+    Pos x0=div_floor(left,CH)*CH,y0=div_floor(top,CH)*CH;
+    for(int j=0;y0+j*CH<top+a->view.h+4;j++)
+        for(int i=0;x0+i*CH<left+p->pitch;i++){
+            Chunk *c=at(&a->g->w,x0+i*CH,y0+j*CH);
+            p->chunks[j*p->columns+i]=c?c->c:NULL;
+        }
+}
+// Each worker owns complete rows, including the two padding rows at
+// either outer edge. Neighbour sampling starts after all bands finish.
+static void copy_band(const PaintPass *pass,int first,int end){
+    const Painter *p=pass->p;
+    int dx=mod(pass->left-2,CH),dy=mod(pass->top-2,CH);
+    int j=first?first+2:0,stop=end==pass->view.h?end+4:end+2;
+    while(j<stop){
+        int y=(j+dy)%CH,h=min_i(stop-j,CH-y);
+        const Cell *const *chunks=p->chunks+((j+dy)/CH)*p->columns;
+        for(int i=0;i<p->pitch;){
+            int x=(i+dx)%CH,w=min_i(p->pitch-i,CH-x);
+            const Cell *src=chunks[(i+dx)/CH];
+            for(int k=0;k<h;k++){
+                Cell *dest=p->cells+(j+k)*p->pitch+i;
+                if(src)memcpy(dest,src+(y+k)*CH+x,w*sizeof(Cell));
+                else memset(dest,0,w*sizeof(Cell));
+            }
+            i+=w;
+        }
+        j+=h;
+    }
+}
+static void lab_band(const PaintPass *pass,int first,int end){
+    Canvas c=pass->view;
+    int w=c.w,h=c.h;
+    clip(&c,(Rect){0,first,w,end-first});
+    for(int j=first;j<end;j++)box(&c,0,j,w,1,mix(0x0c1427,0x132339,j*180/h));
+    for(int j=first+mod(-pass->top-first,16);j<end;j+=16)
+        for(int i=mod(-pass->left,16);i<w;i+=16)
+            px(&c,i,j,((pass->left+i)%64==0&&(pass->top+j)%64==0)?0x536170:0x27364c);
+    glow(&c,w/2,h/3,w/3,0x463971,32);
+}
 static void light_sources(void *context,size_t band){
     const PaintPass *pass=context;
     const Painter *p=pass->p;
     int pitch=p->pitch,lw=p->lw;
     int first=band*BAND_ROWS,end=min_i(first+BAND_ROWS,pass->view.h);
+    if(pass->terrain==EMPTY)lab_band(pass,first,end);
+    copy_band(pass,first,end);
     for(int j=first;j<end;j++){
         const Cell *row=p->cells+(j+2)*pitch+2;
         Light *l=p->lights+(j/4+1)*lw+1;
@@ -127,13 +181,18 @@ static void lighting(App *a,PaintPass *frame){
         int s=pass?-1:1;
         for(int j=pass?p->lh-2:1;j>0&&j<p->lh-1;j+=s){
             Light *l=p->lights+j*lw;
+            Light side=l[pass?lw-1:0];
             for(int i=pass?lw-2:1;i>0&&i<lw-1;i+=s){
-                Light *f=l+i;
-                Light side=f[-s],prev=f[-s*lw],left=f[-s*lw-1],right=f[-s*lw+1];
-                if(!(channels(side)|channels(prev)|channels(left)|channels(right)))continue;
-                int d=13+f->loss;
-                spread(f,side,d);spread(f,prev,d);
-                spread(f,left,d*7/5);spread(f,right,d*7/5);
+                Light f=l[i];
+                const Light *prev=l+i-s*lw;
+                if(channels(side)|channels(prev[0])|channels(prev[-1])|channels(prev[1])){
+                    int d=13+f.loss;
+                    f.r=propagate(f.r,prev[-1].r,prev[1].r,prev[0].r,side.r,d);
+                    f.g=propagate(f.g,prev[-1].g,prev[1].g,prev[0].g,side.g,d);
+                    f.b=propagate(f.b,prev[-1].b,prev[1].b,prev[0].b,side.b,d);
+                    l[i]=f;
+                }
+                side=f;
             }
         }
     }
@@ -148,25 +207,6 @@ static Color heat_color(int t){
     if(t<150)return mix(0x69bd6d,0xffba4c,(t-35)*2);
     if(t<780)return mix(0xffba4c,0xf23448,(t-150)*2/5);
     return mix(0xf23448,0xffebff,(t-780)/5);
-}
-static void read_pixels(App *a,Painter *p){
-    int pitch=p->pitch;
-    for(int j=0;j<a->view.h+4;){
-        Pos y=a->cam.top+j-2;
-        int h=min_i(a->view.h+4-j,CH-((int)y&63));
-        for(int i=0;i<pitch;){
-            Pos x=a->cam.left+i-2;
-            int w=min_i(pitch-i,CH-((int)x&63));
-            Chunk *c=at(&a->g->w,x,y);
-            if(!c){for(int k=0;k<h;k++)memset(p->cells+(j+k)*pitch+i,0,w*sizeof(Cell));}
-            else{
-                Cell *q=c->c+index_in(x,y);
-                for(int k=0;k<h;k++)memcpy(p->cells+(j+k)*pitch+i,q+k*CH,w*sizeof(Cell));
-            }
-            i+=w;
-        }
-        j+=h;
-    }
 }
 static inline Color shade_cell(const Cell *p,int pitch,int x,int y,Color bg,Light light,int dark,unsigned tick,int overlay,int red_hot){
     Id id=p->id;
@@ -316,6 +356,52 @@ static void robot(App *a,Painter *p){
         glow(c,tx,ty,7,0x7efeff,143);
     }
 }
+static void draw_sites(App *a,Canvas *c,Pos begin,Pos end){
+    Game *g=a->g;
+    Pos x0=a->cam.left,y0=a->cam.top;
+    for(Pos y=snap(y0);y<y0+c->h;y+=TILE)for(Pos x=begin;x<end;x+=TILE){
+        Building *b=building_at(g,x,y);if(!b)continue;
+        int u=(int)(x-x0),v=(int)(y-y0);
+        bool run=b->status==WORKING&&!b->disabled;
+        machine_art(c,b->kind,u,v,TILE,b->dir,b->level,g->w.tick/30.,run,b->cargo.id);
+        if(b->ghost){
+            shade(c,u,v,TILE,TILE,0x12273d,156);border(c,u,v,TILE,TILE,0x6696a8);
+        }else if(b->disabled)shade(c,u,v,TILE,TILE,0x070d1a,130);
+        else if(b->status==NO_POWER||b->status==OVERHEAT||b->status==NEED_ROOM){
+            if(g->w.tick%40<27){
+                box(c,u+6,v-6,5,5,0x361d37);
+                box(c,u+8,v-6,1,3,RED);px(c,u+8,v-2,RED);
+            }
+        }
+        if((a->in.alt||a->overlay==ELECTRIC)&&(b->kind==B_SWITCH||b->kind==B_SENSOR)){
+            int d=b->dir^2;
+            int xx=u+8+dx[d]*(dx[d]<0?9:8),yy=v+8+dy[d]*(dy[d]<0?9:8);
+            Color col=b->signal?GOLD:CYAN;
+            border(c,xx-1,yy-1,3,3,col);
+            px(c,xx-2*dx[d],yy-2*dy[d],col);
+        }
+        if(a->in.alt){
+            int i=dx[b->dir],j=dy[b->dir];
+            line(c,u+8+4*i,v+8+4*j,u+8+7*i,v+8+7*j,GOLD);
+            px(c,u+8+6*i-j,v+8+6*j+i,GOLD);px(c,u+8+6*i+j,v+8+6*j-i,GOLD);
+            if(b->recipe>=0&&b->recipe<recipe_count)icon(c,recipes[b->recipe].out.id,u+3,v+3,10);
+        }
+        if(b->target>0&&b->progress>0)box(c,u+1,v+15,bound((int)(14.*b->progress/b->target),1,14),1,CYAN);
+    }
+}
+#if defined(__APPLE__) && !defined(TIMTECH_SERIAL_PAINT)
+// Warnings extend above a tile, so each worker draws whole columns in
+// top-to-bottom order. Give it a private clip to enforce disjoint writes.
+enum { SITE_STRIP=4*TILE };
+static void site_columns(void *context,size_t index){
+    App *a=context;
+    Canvas c=a->view;
+    Pos begin=snap(a->cam.left)+(Pos)index*SITE_STRIP;
+    Pos end=begin+SITE_STRIP,right=a->cam.left+c.w;
+    clip(&c,(Rect){(int)(begin-a->cam.left),0,SITE_STRIP,c.h});
+    draw_sites(a,&c,begin,end<right?end:right);
+}
+#endif
 static void site_art(App *a){
     Game *g=a->g;Canvas *c=&a->view;
     if(!g->s.used)return;
@@ -330,28 +416,15 @@ static void site_art(App *a){
             }
         }
     }
-    for(Pos y=snap(y0);y<y0+c->h;y+=TILE)for(Pos x=snap(x0);x<x0+c->w;x+=TILE){
-        Building *b=building_at(g,x,y);if(!b)continue;
-        int u=(int)(x-x0),v=(int)(y-y0);
-        bool run=b->status==WORKING&&!b->disabled;
-        machine_art(c,b->kind,u,v,TILE,b->dir,b->level,g->w.tick/30.,run,b->cargo.id);
-        if(b->ghost){
-            shade(c,u,v,TILE,TILE,0x12273d,156);border(c,u,v,TILE,TILE,0x6696a8);
-        }else if(b->disabled)shade(c,u,v,TILE,TILE,0x070d1a,130);
-        else if(b->status==NO_POWER||b->status==OVERHEAT||b->status==NEED_ROOM){
-            if(g->w.tick%40<27){
-                box(c,u+6,v-6,5,5,0x361d37);
-                box(c,u+8,v-6,1,3,RED);px(c,u+8,v-2,RED);
-            }
-        }
-        if(a->in.alt){
-            int i=dx[b->dir],j=dy[b->dir];
-            line(c,u+8+4*i,v+8+4*j,u+8+7*i,v+8+7*j,GOLD);
-            px(c,u+8+6*i-j,v+8+6*j+i,GOLD);px(c,u+8+6*i+j,v+8+6*j-i,GOLD);
-            if(b->recipe>=0&&b->recipe<recipe_count)icon(c,recipes[b->recipe].out.id,u+3,v+3,10);
-        }
-        if(b->target>0&&b->progress>0)box(c,u+1,v+15,bound((int)(14.*b->progress/b->target),1,14),1,CYAN);
+#if defined(__APPLE__) && !defined(TIMTECH_SERIAL_PAINT)
+    // Wiring and signal marks can cross column boundaries.
+    else if(g->s.used>=128&&(size_t)c->w*c->h>=PARALLEL_PIXELS){
+        size_t n=(x0+c->w-snap(x0)+SITE_STRIP-1)/SITE_STRIP;
+        dispatch_apply_f(n,dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT,0),a,site_columns);
+        return;
     }
+#endif
+    draw_sites(a,c,snap(x0),x0+c->w);
 }
 // Display representative craft from the actual sortie. Cargo colour and
 // progress come from the simulation. No world cells are read by this pass.
@@ -439,6 +512,62 @@ static void magnify(Canvas *c,Canvas *source,int z){
         for(int dy=1;dy<z&&j+dy<c->h;dy++)memcpy(row+dy*c->w,row,c->w*sizeof(Color));
     }
 }
+static void circuit_marks(App *a,Painter *p){
+    int z=a->cam.zoom;
+    if(z<5||(z<7&&!a->in.alt&&a->overlay!=ELECTRIC))return;
+    Canvas *c=&a->screen;
+    for(int j=0;j<a->view.h;j++){
+        const Cell *row=p->cells+(j+2)*p->pitch+2;
+        for(int i=0;i<a->view.w;i++){
+            Cell v=row[i];
+            if(v.id!=M_DIODE&&v.id!=M_PUMP&&v.id!=M_SUNSTONE&&v.id!=M_SOLAR&&v.id!=M_MIRROR)continue;
+            int x=i*z+z/2,y=j*z+z/2,s=(z-1)/2;
+            if(v.id==M_MIRROR){
+                int t=circuit_turn(v)?1:-1;
+                line(c,x-s,y-s*t,x+s,y+s*t,0x31425b);continue;
+            }
+            int d=circuit_facing(v);
+            if(d<0)continue;
+            Color ink=v.id==M_SOLAR&&!v.aux?WHITE:0x162034;
+            for(int n=0;n<1+(v.id==M_DIODE&&circuit_setting(v)==GATE_CROSS);n++){
+                int u=dx[d],w=dy[d],m=s-1;
+                line(c,x-s*u,y-s*w,x+m*u,y+m*w,ink);
+                line(c,x+m*u,y+m*w,x-m*w,y+m*u,ink);
+                line(c,x+m*u,y+m*w,x+m*w,y-m*u,ink);
+                d=(d+1)&3;
+            }
+        }
+    }
+}
+static void draw_sky(void *context){
+    App *a=context;
+    Game *g=a->g;
+    Canvas c=a->view;
+    World *world=&g->w;
+    Pos left=a->cam.left,top=a->cam.top,cy=top+c.h/2;
+    float night=.14f+.84f*(1-sky_daylight(world->tick));
+    if(world->terrain!=PLANET||cy> -4900)
+        sky(&c,left,top-(world->terrain==FLAT?64:0),world->seed,a->time,night,biome(world->seed,(Pos)a->cam.x));
+    if(world->terrain==PLANET&&cy<= -3800)
+        belt_sky(&c,left,top,world->seed,a->prefs.reduced?0:a->time,g->s.p.crown_mask);
+    orbit_sky(a);
+}
+// Sky pixels and the light map are independent until shade_band. Labs
+// draw their background inside light_sources, one clipped band at a time.
+static void prepare_layers(App *a,PaintPass *pass){
+#if defined(__APPLE__) && !defined(TIMTECH_SERIAL_PAINT)
+    if(pass->terrain!=EMPTY&&(size_t)pass->view.w*pass->view.h>=PARALLEL_PIXELS){
+        dispatch_group_t group=dispatch_group_create();
+        dispatch_group_async_f(group,dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT,0),a,draw_sky);
+        lighting(a,pass);
+        dispatch_group_wait(group,DISPATCH_TIME_FOREVER);
+        dispatch_release(group);
+        return;
+    }
+#endif
+    if(pass->terrain!=EMPTY)draw_sky(a);
+    lighting(a,pass);
+}
 void paint_world(App *a){
     Game *g=a->g;Painter *p=prepare_paint(a);
     Canvas *c=&a->view;
@@ -446,17 +575,9 @@ void paint_world(App *a){
     World *world=&g->w;
     Pos left=a->cam.left,top=a->cam.top;
     float night=.14f+.84f*(1-sky_daylight(world->tick));
-    bool lab=world->terrain==EMPTY;
-    if(lab){
-        for(int j=0;j<h;j++)box(c,0,j,w,1,mix(0x0c1427,0x132339,j*180/h));
-        for(int i=mod(-left,16);i<w;i+=16)for(int j=mod(-top,16);j<h;j+=16)
-            px(c,i,j,((left+i)%64==0&&(top+j)%64==0)?0x536170:0x27364c);
-        glow(c,w/2,h/3,w/3,0x463971,32);
-    }else sky(c,left,top-(world->terrain==FLAT?64:0),world->seed,a->time,night,biome(world->seed,(Pos)a->cam.x));
-    orbit_sky(a);
     PaintPass pass={p,*c,left,top,world->tick,world->terrain,a->overlay,night};
-    read_pixels(a,p);
-    lighting(a,&pass);
+    resolve_chunks(a,p);
+    prepare_layers(a,&pass);
     paint_bands(&pass,shade_band);
     if(world->terrain==PLANET&&llabs(left)<w+80&&llabs(top)<h+126)
         draw_hub(c,(int)-left,(int)-top,g->s.p.tier,a->time,g->s.p.won);
@@ -465,6 +586,7 @@ void paint_world(App *a){
     robot(a,p);
     particles(a);
     magnify(&a->screen,c,a->cam.zoom);
+    circuit_marks(a,p);
     if(a->overlay==BLOCKS||a->grid||(a->tool==BUILD&&a->panel==CLOSED&&a->page==RUNNING)){
         int step=a->overlay==BLOCKS?CH:TILE;
         int alpha=a->overlay==BLOCKS?100:48;

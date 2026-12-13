@@ -194,6 +194,36 @@ static bool drones(Game *g) {
     return true;
 }
 
+static bool waste(Game *g) {
+    start(g,2);
+    CHECK(build(g,B_KILN,4)&&build(g,B_ASSEMBLER,3));
+    int brick=recipe_for(g,M_BRICK,false);
+    CHECK(brick>=0&&recipes[brick].by.id==M_ASH);
+    Progress *p=&g->s.p;
+    gain(g,M_ASH,storage_capacity(g,M_ASH));
+    gain(g,M_CLAY,30);gain(g,M_COAL,8);
+    gain(g,P_BATTERY,2);p->reserve_packs=2;
+    CHECK(!order_set(g,brick,40));
+    play(g,21);
+    CHECK(!p->shipments&&g->order_status[0]==D_FUEL&&!g->s.job_count);
+    p->reserve_packs=1;
+    play(g,20);
+    CHECK(!p->shipments&&g->order_status[0]==D_FULL&&g->order_blocked[0]==M_ASH);
+    CHECK(!g->s.job_count&&inventory(g,M_CLAY)==30&&inventory(g,P_BATTERY)==2);
+    p->amount[M_ASH]--;
+    play(g,60);
+    CHECK(inventory(g,M_BRICK)==10&&inventory(g,P_BATTERY)==1&&p->shipments==1);
+    CHECK(!g->s.job_count&&g->order_status[0]==D_FULL&&p->shipments_left==31);
+    CHECK(reload(g)&&p->reserve_packs==1);
+    // If the bin fills while a paid order runs, identify the actual output.
+    p->amount[M_ASH]--;order_clear(g,0);
+    CHECK(!queue_job(g,brick,1));gain(g,M_ASH,1);play(g,40);
+    CHECK(g->s.job_count==1&&blocked_output(g,&recipes[brick])==M_ASH);
+    p->amount[M_ASH]--;play(g,30);
+    CHECK(!g->s.job_count&&inventory(g,M_BRICK)==20);
+    return true;
+}
+
 static bool freight(Game *g) {
     start(g, 5);
     CHECK(order_limit(g) == MAX_TARGETS && shipment_size(g) == 512);
@@ -358,7 +388,7 @@ static bool orbital(Game *g) {
 int test_dispatch(void) {
     Game *g = calloc(1, sizeof *g);
     if (!g) return 1;
-    bool ok = orders(g) && capacity(g) && automatic(g) && drones(g) && freight(g) && orbital(g);
+    bool ok = orders(g) && capacity(g) && automatic(g) && drones(g) && waste(g) && freight(g) && orbital(g);
     game_free(g);
     free(g);
     return !ok;

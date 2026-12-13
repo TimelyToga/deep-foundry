@@ -1,0 +1,36 @@
+#pragma once
+#include "game.h"
+
+// Derived from the live sites and jobs. Neither a second inventory nor a
+// commitment to buy everything in the bill.
+typedef struct {
+    int need[ITEM_COUNT],pending[ITEM_COUNT],priority[ITEM_COUNT];
+    Id ids[ITEM_COUNT];
+    int count,plates,locked_plates,fuel;
+    bool online[B_COUNT],manifest;
+} SupplyBill;
+
+void supply_bill(Game *g,SupplyBill *bill);
+// Check all outputs of an unstarted automatic job, including byproducts.
+// If it cannot fit, undo both the order and the shipping charge.
+Id check_shipment(Game *g,int jobs,int credit,const SupplyBill *bill);
+static inline int supply_stock(Game *g,const SupplyBill *bill,Id id){
+    return bill->manifest?inventory(g,id):automation_stock(g,id);
+}
+static inline int supply_pending(Game *g,const SupplyBill *bill,Id id){
+    int reserve=id==P_BATTERY&&!bill->manifest?g->s.p.reserve_packs:0;
+    return max_i(0,bill->pending[id]-max_i(0,reserve-inventory(g,id)));
+}
+static inline int shortfall(Game *g,const SupplyBill *bill,Id id){
+    return max_i(0,bill->need[id]-supply_stock(g,bill,id)-supply_pending(g,bill,id));
+}
+static inline bool supply_unlocked(Game *g){
+    return !g->s.p.sandbox&&unlocked(g,T_DRONES)&&unlocked(g,T_NETWORK);
+}
+void tick_supply(Game *g);
+
+enum { MAN_NONE, MAN_STUDY, MAN_HUB, MAN_MODULE, MAN_CROWN, MAN_SHIP };
+bool manifest_valid(Game *g);
+bool manifest_bill(Game *g,int kind,int id,SupplyBill *bill);
+bool select_manifest(Game *g,int kind,int id);
+void tick_manifest(Game *g);

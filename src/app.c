@@ -20,12 +20,27 @@ void assign_shortcut(App *a,int slot,int tool,int id){
     if(tool==BUILD&&(id<=0||id>=B_COUNT))return;
     if(tool==PAINT&&(id<=M_FRAME||id>=MAT_COUNT))return;
     a->bar[slot]=(Shortcut){tool,id};
+    if(tool==PAINT&&circuit_modes(id)){
+        a->bar[slot].mode=a->paint_mode[id];
+        a->bar[slot].turn=a->paint_turn[id];
+    }
+}
+void activate_shortcut(App *a,int slot){
+    if(slot<0||slot>=POINTS)return;
+    Shortcut b=a->bar[slot];
+    if(b.tool==PAINT&&circuit_modes(b.id)){
+        a->paint_mode[b.id]=b.mode;a->paint_turn[b.id]=b.turn;
+    }
+    select_tool(a,b.tool,b.id);
+    if(a->panel==CLOSED)a->hotkey=slot;
 }
 static void reset_view(App *a){
     a->speed=1;a->paused=false;a->step=false;a->accum=0;a->overlay=NORMAL;
     a->ui_off=false;a->page=RUNNING;a->panel=CLOSED;a->bind=-1;a->selection=0;
     a->grid=a->prefs.grid;a->started=true;a->editing=false;a->dragging=false;a->erasing=false;
     a->shape=ROUND;a->dir=0;a->lab=a->g->s.p.scenario;
+    memset(a->paint_mode,0,sizeof(a->paint_mode));
+    memset(a->paint_turn,0,sizeof(a->paint_turn));
     a->cam=(Camera){.zoom=a->prefs.zoom,.x=24,.y=-13};
     a->kind=B_BELT;a->material=a->g->s.p.sandbox?M_SAND:M_WOOD;
     a->radius=a->g->s.p.sandbox?5:3;a->tool=a->g->s.p.sandbox?PAINT:DRILL;
@@ -42,11 +57,12 @@ void new_game(App *a,uint32_t seed,bool sandbox,int terrain,int lab_id){
     a->g->s.p.scenario=lab_id;
     reset_view(a);
     a->seed=a->g->w.seed;
-    if(lab_id>=0&&lab_id<8){
+    if(lab_terrain(lab_id)==EMPTY){
         lab(a->g,lab_id);
         a->cam.x=a->cam.y=0;
         a->cam.zoom=bound(min_i(a->screen.w/392,a->screen.h/226),1,6);
-        a->material=lab_materials[lab_id];a->radius=2;
+        a->material=lab_brush(lab_id);
+        a->radius=circuit_modes(a->material)||a->material==M_WIRE||a->material==M_LAMP?0:2;
         assign_shortcut(a,0,PAINT,a->material);
     }else if(lab_id==8){
         starter_line(a->g,-112,64);
@@ -75,6 +91,7 @@ void open_panel(App *a,Panel panel){
     a->search[0]=0;a->scroll=a->tab=a->sub=a->modal=a->focus=a->filter=a->selected=0;
     a->detail=panel==RESEARCH?-1:0;
     a->age=rank_of(a->g);a->recipe=-1;a->qty=1;
+    if(panel==CIRCUITS)a->detail=circuit_modes(a->material)?a->material:M_DIODE;
     if(panel==DISPATCHER){
         a->tab=!a->g->s.p.sandbox&&!order_limit(a->g)?1:0;
         a->detail=a->tab?rank_of(a->g):0;
@@ -110,10 +127,18 @@ void select_tool(App *a,int tool,int id){
         }
         a->kind=id;
     }
-    if(tool==PAINT&&id>M_FRAME&&id<MAT_COUNT)a->material=id;
+    if(tool==PAINT&&id>M_FRAME&&id<MAT_COUNT){
+        a->material=id;
+        if(circuit_modes(id)||id==M_WIRE||id==M_LAMP)a->radius=0;
+    }
     if(tool==PASTE)a->dir=0;
     a->tool=(Tool)tool;a->hotkey=-1;
-    for(int j=0;j<POINTS;j++)if(a->bar[j].tool==tool&&a->bar[j].id==id){a->hotkey=j;break;}
+    for(int j=0;j<POINTS;j++){
+        Shortcut b=a->bar[j];
+        if(b.tool!=tool||b.id!=id)continue;
+        if(tool==PAINT&&circuit_modes(id)&&(b.mode!=a->paint_mode[id]||b.turn!=a->paint_turn[id]))continue;
+        a->hotkey=j;break;
+    }
     open_panel(a,CLOSED);
 }
 bool check_range(App *a,Pos x,Pos y){
@@ -154,6 +179,7 @@ void read_slots(App *a){
         }
         s->present=true;
         if(s->tier<0||s->tier>=TIERS)s->tier=0;
+        if(s->kind!=0&&s->kind!=1)s->kind=0;
         if(!s->name[0])strcpy(s->name,"Saved world");
     }
 }
@@ -162,13 +188,18 @@ bool save_slot(App *a,int idx){
     Game *g=a->g;Progress *p=&g->s.p;
     char path[4096];slotpath(a,idx,path,"timtech");
     p->cam_x=(Pos)a->cam.x;p->cam_y=(Pos)a->cam.y;p->cam_zoom=a->cam.zoom;
-    for(int i=0;i<POINTS;i++){p->hot_type[i]=a->bar[i].tool;p->hot_id[i]=a->bar[i].id;}
+    // The lower 16 bits retain the material ID from older Starfall saves.
+    for(int i=0;i<POINTS;i++){
+        Shortcut b=a->bar[i];p->hot_type[i]=b.tool;
+        p->hot_id[i]=b.id;
+        if(b.tool==PAINT)p->hot_id[i]|=(4*b.mode+b.turn)<<16;
+    }
     if(g->w.io_error||!save_game(g,path)){
         notice(g,RED,"Save failed. Your last file has been kept.");a->alert=240;return false;
     }
     Slot *s=&a->slots[idx];
     *s=(Slot){.present=true,.tier=p->tier,.kind=p->sandbox,.seed=g->w.seed,.played=p->elapsed};
-    const char *name=a->lab>=0&&a->lab<8?lab_names[a->lab]:a->lab==8?"Copper line":a->lab==9?"Solar mine":p->sandbox?"Sandbox":stages[p->tier].name;
+    const char *name=a->lab>=0?lab_title(a->lab):p->sandbox?"Sandbox":stages[p->tier].name;
     snprintf(s->name,sizeof(s->name),"%s",name);
     slotpath(a,idx,path,"info");
     FILE *f=fopen(path,"wb");if(f){fwrite(s,sizeof(*s),1,f);fclose(f);}
@@ -186,12 +217,22 @@ bool load_slot(App *a,int idx){
     a->cam.zoom=bound(p->cam_zoom,1,9);
     a->cam.x=clamp(p->cam_x,-LIMIT+8192,LIMIT-8192);a->cam.y=clamp(p->cam_y,-LIMIT+8192,LIMIT-8192);
     a->cam.detached=p->sandbox;
-    a->lab=bound(p->scenario,-1,9);a->seed=a->g->w.seed;
-    for(int i=0;i<POINTS;i++)assign_shortcut(a,i,p->hot_type[i],p->hot_id[i]);
+    a->lab=bound(p->scenario,-1,LAB_COUNT-1);a->seed=a->g->w.seed;
+    for(int i=0;i<POINTS;i++){
+        int tool=p->hot_type[i],id=p->hot_id[i];
+        if(tool==PAINT&&id>0){
+            int data=id>>16;id&=65535;
+            if(circuit_modes(id)&&data/4<circuit_modes(id)){
+                a->paint_mode[id]=data/4;a->paint_turn[id]=(data%4)%circuit_turns(id);
+            }
+        }
+        assign_shortcut(a,i,tool,id);
+    }
     a->slot=a->lab>=0?LAB_AUTO:p->sandbox?1:0;a->last_slot=idx;
     notice(a->g,CYAN,"World restored");return true;
 }
 void push_page(App *a,Page page){
+    if(page==EXPERIMENTS)a->lab_page=max_i(0,a->lab)/10;
     a->selection=0;a->back=a->page;a->page=page;a->editing=false;a->bind=-1;a->confirm=0;
     a->in.consumed=true;a->in.ui=true;
 }
@@ -242,6 +283,19 @@ void setup(App *a,const char *assets,const char *folder,int w,int h){
             if(fread(magic,4,1,f)==1&&!memcmp(magic,"TT04",4)&&fread(&s,sizeof(s),1,f)==1&&s.zoom>=1&&s.zoom<=9&&
                s.volume>=0&&s.volume<=1&&s.music>=0&&s.music<=1&&s.sfx>=0&&s.sfx<=1){
                 bool valid=true;
+                const unsigned char *bytes=(const unsigned char *)&s;
+                for(size_t i=offsetof(Settings,fullscreen);i<=offsetof(Settings,auto_cell);i++)
+                    if(bytes[i]>1)valid=false;
+                // Both keys were reserved before the circuits workbench.
+                for(int j=30;j<settings_key_count();j++)if(s.keys[j]==SDL_SCANCODE_UNKNOWN){
+                    int k=a->prefs.keys[j];
+                    for(int tries=0;tries<40;tries++){
+                        bool taken=false;
+                        for(int i=0;i<j;i++)if((int)s.keys[i]==k)taken=true;
+                        if(!taken){s.keys[j]=(SDL_Scancode)k;break;}
+                        k=SDL_SCANCODE_F6+tries;
+                    }
+                }
                 for(int i=0;i<settings_key_count();i++)if(s.keys[i]<=0||s.keys[i]>=SDL_NUM_SCANCODES)valid=false;
                 if(valid)a->prefs=s;
             }
@@ -254,5 +308,6 @@ void setup(App *a,const char *assets,const char *folder,int w,int h){
 }
 void teardown(App *a){
     industry_destroy(a);fleet_destroy(a);editor_destroy(a);painter_destroy(a);dispose(&a->screen);
+    dispose(&a->postcards);dispose(&a->prospect);
     game_free(a->g);free(a->g);fonts_close();
 }

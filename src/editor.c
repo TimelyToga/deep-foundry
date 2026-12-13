@@ -1,4 +1,6 @@
 #include "app.h"
+#include "fieldwork.h"
+#include "procure.h"
 
 // The same layout records serve the clipboard, disk library and undo history.
 // They contain settings only. Cargo, fuel, work and stored power never travel.
@@ -48,6 +50,7 @@ typedef struct Editor {
     Tool tool;
     int shape;
     Layout clip, shown;
+    FieldSite field[FIELD_MAX];
     Header saved[CUSTOM];
     int choice, shown_id, offset, parts_offset, parts_tab;
 } Editor;
@@ -215,6 +218,13 @@ static void report_budget(Game *g, Budget budget) {
     if (budget.queued || budget.pending)
         notice(g, GOLD, "Upgrades   /   %d queued   /   %d manual", budget.queued, budget.pending);
 }
+static void configure(Game *g, Building *b, Site site) {
+    b->disabled = site.flags & SITE_OFF;
+    b->filter = site.filter;
+    if (site.recipe >= 0 && site.recipe < recipe_count && recipes[site.recipe].machine == b->kind &&
+        unlocked(g, recipes[site.recipe].tech))
+        b->recipe = site.recipe;
+}
 static Building *install(App *a, Pos x, Pos y, Site site, bool keep, Budget *budget) {
     Game *g = a->g;
     if (!near_tile(a, x, y)) return NULL;
@@ -235,11 +245,7 @@ static Building *install(App *a, Pos x, Pos y, Site site, bool keep, Budget *bud
         a->editor->current.l.m = previous;
         return NULL;
     }
-    b->disabled = site.flags & SITE_OFF;
-    b->filter = site.filter;
-    if (site.recipe >= 0 && site.recipe < recipe_count && recipes[site.recipe].machine == b->kind &&
-        unlocked(g, recipes[site.recipe].tech))
-        b->recipe = site.recipe;
+    configure(g, b, site);
     if (budget) fit_levels(g, budget, site, !b->ghost, b);
     if (keep) record_site(a, b->x, b->y, history_site(g, b));
     return b;
@@ -671,12 +677,53 @@ static void write_cell(App *a, Pos x, Pos y, Cell val) {
     record(a, x, y, before);
     put(w, x, y, val);
 }
+// Ctrl is deliberate. A refused order must never fall through to partial
+// local placement, even where the layout crosses the edge of robot reach.
+static FieldQuote remote_order(App *a, Layout *l, Point p, bool commit) {
+    if (l->m) return (FieldQuote){"Remote orders need a machines-only blueprint"};
+    if (l->n > FIELD_MAX || l->w > FIELD_SIDE * TILE || l->h > FIELD_SIDE * TILE)
+        return (FieldQuote){"Too large for one depot"};
+    FieldSite *sites = a->editor->field;
+    for (int i = 0; i < l->n; i++) {
+        Site q = l->site[i];
+        Point at = rotate(l, a->dir, p, q.x, q.y, TILE);
+        sites[i] = (FieldSite){at, q.kind, (q.dir + a->dir) & 3, q.level};
+    }
+    return field_order(a->g, sites, l->n, dig_stamp(a), commit);
+}
+static void remote_stamp(App *a, Layout *l, Point p) {
+    Game *g = a->g;
+    if (a->ui_off) {
+        notice(g, GOLD, "Show the preview with F2 before sending a remote order");
+        return;
+    }
+    FieldQuote q = remote_order(a, l, p, true);
+    if (q.error) {
+        notice(g, GOLD, "%s", q.error);
+        return;
+    }
+    // History records ordinary sites. Undo and redo still require the
+    // robot to be near every site, and neither carries the dispatch fee.
+    for (int i = 0; i < l->n; i++) {
+        Point at = a->editor->field[i].at;
+        Building *b = building_at(g, at.x, at.y);
+        configure(g, b, l->site[i]);
+        record_site(a, at.x, at.y, history_site(g, b));
+    }
+    notice(g, CYAN, "Remote order   /   %d queued   /   %d to clear   /   Spent %d cell %s",
+           l->n, q.digging, q.packs, q.packs == 1 ? "pack" : "packs");
+    chime(g, SND_BUILD);
+}
 static void stamp(App *a) {
     Game *g = a->g;
     Layout *l = &a->editor->clip;
     Point p = origin(a, l);
     if (!l->n && (!l->m || !g->s.p.sandbox)) {
         open_panel(a, SCHEMATICS);
+        return;
+    }
+    if (a->in.ctrl && !g->s.p.sandbox) {
+        remote_stamp(a, l, p);
         return;
     }
     int built = 0, plans = 0, digging = 0;
@@ -686,7 +733,8 @@ static void stamp(App *a) {
         for (int j = 0; j < l->m; j++) {
             Grain q = l->grain[j];
             Point at = rotate(l, a->dir, p, q.x, q.y, 1);
-            for (int i = 0; i < (a->dir & 3); i++) {
+            if (circuit_modes(q.v.id)) q.v = circuit_rotate(q.v,a->dir);
+            else for (int i = 0; i < (a->dir & 3); i++) {
                 int vx = q.v.vx;
                 q.v.vx = bound(-q.v.vy, -127, 127);
                 q.v.vy = vx;
@@ -800,7 +848,8 @@ static void campaign_brush(App *a, bool first) {
         }
     } else if (a->material > M_FRAME && a->material < MAT_COUNT) {
         if (first && !inventory(g, a->material)) notice(g, GOLD, "No %s in your pack", name_of(a->material));
-        if (spray(g, x, y, radius(a), a->material) && first) chime(g, SND_SPLASH);
+        if (spray_configured(g, x, y, radius(a), a->material, a->paint_mode[a->material],
+                             a->paint_turn[a->material]) && first) chime(g, SND_SPLASH);
     }
 }
 static void brush_pixel(App *a, Pos x, Pos y) {
@@ -809,12 +858,13 @@ static void brush_pixel(App *a, Pos x, Pos y) {
         return;
     }
     if (a->tool == PAINT || a->tool == DRILL) {
-        if (a->material > M_FRAME && a->material < MAT_COUNT) write_cell(a, x, y, cell(a->material));
+        if (a->material > M_FRAME && a->material < MAT_COUNT) write_cell(a, x, y, brush_sample(a));
         return;
     }
     Cell c = read_cell(&a->g->w, x, y);
     if (c.id <= M_FRAME) return;
     if (a->tool == WIND) {
+        if (circuit_modes(c.id)) return;
         c.vx = bound(c.vx + 6 * dx[a->dir & 3], -16, 16);
         c.vy = bound(c.vy + 6 * dy[a->dir & 3], -16, 16);
     } else
@@ -1039,6 +1089,38 @@ static const char *constraint(App *a, int k, Pos x, Pos y) {
 static Color status_color(const char *why) {
     return !why ? GREEN : !strncmp(why, "Plan only", 9) ? GOLD : RED;
 }
+static void preview_remote(App *a, Layout *l, Point p, int u, int v) {
+    FieldQuote q = remote_order(a, l, p, false);
+    int available = automation_stock(a->g, P_BATTERY);
+    char line1[144], line2[144];
+    if (q.packs)
+        for (int i = 0; i < l->n; i++) {
+            FieldSite s = a->editor->field[i];
+            Color ink = !q.checked || s.blocked ? RED : s.dig ? LILAC : GOLD;
+            tile_preview(a, s.kind, s.dir, 0, s.at.x, s.at.y, ink, l->n <= 1000);
+        }
+    if (q.error)
+        snprintf(line1, sizeof line1, "Remote order blocked   /   %s", q.error);
+    else
+        snprintf(line1, sizeof line1, "Ctrl%s-click to queue %d   /   Parts and upgrades paid as built",
+                 q.digging ? "+Shift" : "", l->n);
+    if (!q.checked && q.packs)
+        snprintf(line2, sizeof line2, "One powered depot within %d tiles of all machines   /   Order costs %d cell %s",
+                 FIELD_RADIUS, q.packs, q.packs == 1 ? "pack" : "packs");
+    else if (!q.checked)
+        snprintf(line2, sizeof line2, "Use machines only, up to %d x %d tiles", FIELD_SIDE, FIELD_SIDE);
+    else {
+        snprintf(line2, sizeof line2, "Cell packs   /   %d now   /   %d above reserve", q.packs, available);
+        size_t len = strlen(line2);
+        if (q.digging)
+            snprintf(line2 + len, sizeof line2 - len, "   /   +%d later to clear %d striped %s",
+                     q.dig_packs, q.digging, q.digging == 1 ? "site" : "sites");
+        else if (!a->in.shift)
+            snprintf(line2 + len, sizeof line2 - len, "   /   Add Shift to dig");
+    }
+    caption(a, u, v, line1, q.error ? RED : CYAN, line2,
+            q.packs + q.dig_packs > available ? GOLD : q.digging ? LILAC : WHITE);
+}
 static void preview_stamp(App *a) {
     Canvas *c = &a->screen;
     Layout *l = &a->editor->clip;
@@ -1059,6 +1141,10 @@ static void preview_stamp(App *a) {
         for (int j = mod(-a->cam.top, TILE) * z; j < c->h; j += TILE * z)
             shade(c, 0, j, c->w, 1, BLUE, 44);
     }
+    if (a->in.ctrl && !g->s.p.sandbox) {
+        preview_remote(a, l, p, u, v < 200 ? v + h + 5 : v - 54);
+        return;
+    }
     int step = 1 + m / 120000;
     for (int i = 0; i < m; i += step) {
         Grain q = l->grain[i];
@@ -1070,6 +1156,7 @@ static void preview_stamp(App *a) {
     int stock[ITEM_COUNT];
     memcpy(stock, g->s.p.amount, sizeof stock);
     int blocked = 0, plans = 0, digging = 0, room = site_room(g, n);
+    int distant = 0;
     bool dig = dig_stamp(a);
     Budget budget = budget_for(a, l, p, a->dir, dig);
     for (int i = 0; i < n; i++) {
@@ -1088,8 +1175,10 @@ static void preview_stamp(App *a) {
                 for (int j = 0; j < 3; j++)
                     stock[cost[j].id] -= cost[j].n;
         }
-        if (ink == RED) blocked++;
-        else room--;
+        if (ink == RED) {
+            blocked++;
+            if (!near_tile(a, at.x, at.y)) distant++;
+        } else room--;
         if (ink == GOLD || ink == LILAC) plans++;
         int level = ink == RED ? 0 : fit_levels(g, &budget, q, ink == GREEN, NULL);
         if (ink == GREEN && level < q.level) ink = GOLD;
@@ -1114,7 +1203,11 @@ static void preview_stamp(App *a) {
     }
     char detail[144];
     Color accent = LILAC;
-    if (dig && digging) {
+    if (distant && !l->m && supply_unlocked(g)) {
+        snprintf(detail, sizeof detail, "%d out of reach   /   Hold Ctrl to preview a paid order from a powered depot",
+                 distant);
+        accent = CYAN;
+    } else if (dig && digging) {
         int batch = excavation_batch(g);
         int unpaid = max_i(0, g->excavations - g->s.p.excavation_credit);
         int extra = excavation_cost(g, digging);
@@ -1248,6 +1341,13 @@ void preview_tool(App *a) {
         ring(c, u, v, rad + 1, UI_DARK);
         ring(c, u, v, rad, ink);
         if (a->tool == WIND) arrow(c, u - rad, v - rad, 2 * rad, a->dir & 3, ink, false);
+        if (a->tool == PAINT && !erase && circuit_modes(mat_id)) {
+            int face = circuit_facing(brush_sample(a));
+            if (face >= 0) {
+                int len = rad + 13;
+                arrow(c, u + dx[face]*len - 8, v + dy[face]*len - 8, 16, face, ink, false);
+            }
+        }
         if (!drag && (!near || hard || empty))
             badge(a, u + rad + 6, v + 8,
                   !near  ? "Out of reach"
@@ -1553,7 +1653,13 @@ void schematic_panel(App *a, Rect area) {
     int x = area.x, y = area.y, w = area.w, h = area.h, bottom = y + h;
     int list = bound(w / 4, 224, 270);
     library_list(a, (Rect){x, y, list, h - 55});
-    if (action(a, (Rect){x, bottom - 40, list - 10, 40}, "Copy area    Ctrl+C", CYAN, true)) {
+    bool campaign = !a->g->s.p.sandbox;
+    if (campaign && button(a, (Rect){x + list / 2, bottom - 40, list / 2 - 10, 40}, "U  Supplies", GOLD, false)) {
+        open_panel(a, SUPPLIES);a->tab=1;
+        return;
+    }
+    if (action(a, (Rect){x, bottom - 40, (campaign ? list / 2 : list) - 10, 40},
+               campaign ? "Copy area" : "Copy area    Ctrl+C", CYAN, true)) {
         select_tool(a, SELECT, 0);
         return;
     }
@@ -1565,8 +1671,9 @@ void schematic_panel(App *a, Rect area) {
     fit(c, x, y, w - width(REG, 17, info) - 18, BOLD, 26, WHITE, l->name);
     right_text(c, x + w, y + 6, REG, 17, MUTED, info);
     int parts = bound(w / 3, 216, 255);
-    miniature(a, l, (Rect){x, y + 42, w - parts - 14, h - 190});
-    bill(a, l, (Rect){x + w - parts, y + 42, parts, h - 190});
+    int extra = campaign ? 24 : 0;
+    miniature(a, l, (Rect){x, y + 42, w - parts - 14, h - 190 - extra});
+    bill(a, l, (Rect){x + w - parts, y + 42, parts, h - 190 - extra});
     const char *help = e->choice > 0 && e->choice <= EXAMPLES
                            ? examples[e->choice - 1].help
                            : a->g->s.p.sandbox
@@ -1574,7 +1681,7 @@ void schematic_panel(App *a, Rect area) {
                                  "place it, change it and copy the result."
                                : "Click to build on clear ground. Plans wait for parts and upgrade when plates "
                                  "are available. Undo cancels plans but cannot restore terrain or spent fuel.";
-    wrap(c, x, bottom - 139, w, REG, 18, WHITE, help);
+    wrap(c, x, bottom - 139 - extra, w, REG, 18, WHITE, help);
     char hint[144];
     if (a->g->s.p.sandbox)
         snprintf(hint, sizeof hint, "R rotates. Right-click to finish. Machines start empty.");
@@ -1584,6 +1691,16 @@ void schematic_panel(App *a, Rect area) {
     else
         snprintf(hint, sizeof hint, "Red needs research. Unlock %s to dig with Shift-click and cell packs.",
                  techs[T_ROBOTICS].name);
-    fit(c, x, bottom - 79, w, BOLD, 17, CYAN, hint);
+    fit(c, x, bottom - 79 - extra, w, BOLD, 17, CYAN, hint);
+    if (campaign) {
+        if (l->m)
+            snprintf(hint, sizeof hint, "Remote orders require a blueprint with machines only.");
+        else if (supply_unlocked(a->g))
+            snprintf(hint, sizeof hint, "Ctrl/Cmd-click beyond reach   /   Powered depot within %d tiles   /   1 cell pack per %d machines",
+                     FIELD_RADIUS, field_batch(a->g));
+        else
+            snprintf(hint, sizeof hint, "Research Remote construction and Automatic control to send plans from a powered depot.");
+        fit(c, x, bottom - 79, w, BOLD, 17, GOLD, hint);
+    }
     plan_actions(a, l, (Rect){x, bottom - 40, w, 40});
 }

@@ -3,7 +3,7 @@
 enum Action {
     LEFT,RIGHT,UP,DOWN,JET,INVENTORY,CRAFTING,BUILDINGS,TECHNOLOGY,FIELD_GUIDE,
     MAP,SITES,BRUSH,ROTATE,COPY_TYPE,ANALYZE,DISMANTLE,PATTERNS,PAUSE_SIM,STEP_SIM,
-    TOOL_LESS,TOOL_MORE,VIEW,RECALL,SWITCH_GRID,ORBITAL,ASSISTANCE,SLOWER,FASTER,DISPATCH_KEY
+    TOOL_LESS,TOOL_MORE,VIEW,RECALL,SWITCH_GRID,ORBITAL,ASSISTANCE,SLOWER,FASTER,DISPATCH_KEY,CIRCUIT_KEY,SUPPLY_KEY
 };
 static const struct {const char *name;SDL_Scancode key;} defaults[]={
     {"Move left",SDL_SCANCODE_A},{"Move right",SDL_SCANCODE_D},{"Thrust up",SDL_SCANCODE_W},
@@ -16,7 +16,8 @@ static const struct {const char *name;SDL_Scancode key;} defaults[]={
     {"Smaller brush",SDL_SCANCODE_LEFTBRACKET},{"Larger brush",SDL_SCANCODE_RIGHTBRACKET},
     {"Overlay",SDL_SCANCODE_TAB},{"Return to Hub",SDL_SCANCODE_HOME},{"Grid",SDL_SCANCODE_H},
     {"Orbital link",SDL_SCANCODE_O},{"Controls",SDL_SCANCODE_F1},
-    {"Slower",SDL_SCANCODE_MINUS},{"Faster",SDL_SCANCODE_EQUALS},{"Dispatch",SDL_SCANCODE_J}
+    {"Slower",SDL_SCANCODE_MINUS},{"Faster",SDL_SCANCODE_EQUALS},{"Dispatch",SDL_SCANCODE_J},
+    {"Circuits",SDL_SCANCODE_Z},{"Construction supplies",SDL_SCANCODE_U}
 };
 _Static_assert(COUNT(defaults)<=32,"Not enough key bindings");
 int settings_key_count(void){return COUNT(defaults);}
@@ -94,10 +95,15 @@ static void inspect(App *a,bool copy){
         else{open_panel(a,STATION);a->selected=(int)(b-g->s.buildings);}
         return;
     }
-    Id id=matter(&g->w,a->wx,a->wy);
+    Cell v=read_cell(&g->w,a->wx,a->wy);
+    Id id=v.id;
     if(!id){if(copy)select_tool(a,DRILL,0);else notice(g,MUTED,"Aim at matter to scan it");return;}
     if(!check_range(a,a->wx,a->wy)&&!unlocked(g,T_SONAR)){notice(g,GOLD,"Out of scanner range");return;}
     discover(g,id);
+    if(circuit_modes(id)){
+        a->paint_mode[id]=circuit_setting(v);a->paint_turn[id]=circuit_turn(v);
+        if(!copy){choose_circuit(a,id);return;}
+    }
     if(copy)select_tool(a,PAINT,id);else pick_item(a,id);
 }
 static void shortcut(App *a){
@@ -158,15 +164,21 @@ void controls(App *a){
     else if(pressed(a,PATTERNS))toggle(a,SCHEMATICS);
     else if(pressed(a,ORBITAL))toggle(a,ORBIT);
     else if(pressed(a,DISPATCH_KEY))toggle(a,DISPATCHER);
+    else if(pressed(a,CIRCUIT_KEY))toggle(a,CIRCUITS);
+    else if(pressed(a,SUPPLY_KEY))toggle(a,SUPPLIES);
     if(pressed(a,PAUSE_SIM))a->paused=!a->paused;
     if(pressed(a,STEP_SIM)){a->paused=true;a->step=true;}
     if(pressed(a,FASTER))a->speed=min_i(3,a->speed+1);
     if(pressed(a,SLOWER))a->speed=max_i(0,a->speed-1);
+    if(a->panel==CIRCUITS&&pressed(a,ROTATE))circuit_tweak(a,a->detail,in->shift);
     if(a->panel!=CLOSED)return;
     for(int i=0;i<POINTS;i++)if(key(a,SDL_SCANCODE_1+i)){
-        Shortcut s=a->bar[i];select_tool(a,s.tool,s.id);return;
+        activate_shortcut(a,i);return;
     }
-    if(pressed(a,ROTATE))a->dir=(a->dir+1)&3;
+    if(pressed(a,ROTATE)){
+        if(a->tool==PAINT&&circuit_modes(a->material))circuit_tweak(a,a->material,in->shift);
+        else a->dir=(a->dir+1)&3;
+    }
     if(pressed(a,COPY_TYPE))inspect(a,true);
     if(pressed(a,ANALYZE))inspect(a,false);
     if(pressed(a,DISMANTLE)||key(a,SDL_SCANCODE_BACKSPACE))select_tool(a,REMOVE,0);
@@ -234,7 +246,14 @@ static void advance(App *a,double dt){
     a->step=false;
     int n=0;
     while(a->accum>=1&&n++<8){
+        int before=g->s.p.dives;
         tick_game(g,sandbox?0:ax,sandbox?0:ay,!sandbox&&up);
+        if(!sandbox&&before!=g->s.p.dives){
+            a->cam.detached=g->remote_view=false;
+            a->cam.x=g->s.bot.x-14;a->cam.y=g->s.bot.y-13;
+            g->view_x=(Pos)a->cam.x;g->view_y=(Pos)a->cam.y;
+            a->dragging=false;a->in.consumed=true;
+        }
         fleet_tick(a);
         a->accum-=1;
     }

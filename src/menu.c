@@ -151,27 +151,42 @@ static void choose_world(App *a){
 static void labs_menu(App *a){
     Canvas *c=&a->screen;Rect r=menu_shell(a,988,min_i(710,c->h-50),"Laboratory");
     int x=r.x,y=r.y;
-    text(c,x,y,REG,18,MUTED,"Live experiments. Cut into a working model, change its materials or use it as a blueprint.");
+    const char *pages[]={"Matter & factories","Circuits & fields","Workshop"};
+    if(key(a,SDL_SCANCODE_TAB))a->lab_page=mod(a->lab_page+(a->in.shift?-1:1),COUNT(pages));
+    for(int i=0;i<COUNT(pages);i++){
+        if(button(a,(Rect){x+i*196,y,186,32},pages[i],i==2?GOLD:i?LILAC:CYAN,a->lab_page==i)){
+            a->lab_page=i;a->selection=0;
+        }
+    }
+    fit(c,x+598,y+5,r.w-606,REG,17,MUTED,"Tab   /   Arrows to select   /   Enter to play");
     y+=43;
+    if(key(a,SDL_SCANCODE_LEFT)||key(a,SDL_SCANCODE_RIGHT))a->selection^=1;
+    if(key(a,SDL_SCANCODE_UP))a->selection=(a->selection+8)%10;
+    if(key(a,SDL_SCANCODE_DOWN))a->selection=(a->selection+2)%10;
     int w=(r.w-14)/2,h=(r.h-85)/5;
     const Id icons[8]={M_CRYSTAL,M_PRISM,M_CU_MELT,M_CORAL,M_LAVA,M_MAGNET,M_AU,M_STARDUST};
-    for(int i=0;i<10;i++){
-        Rect row={x+(i%2)*(w+14),y+(i/2)*h,w,h-8};
-        bool selected=over(a,row)||a->selection==i;
-        if(over(a,row))a->selection=i;
-        panel_box(c,row,selected?UI_HOVER:UI_SHEET,selected?GOLD:UI_EDGE);
-        const char *t=i<8?lab_names[i]:i==8?"Copper line":"Solar mine";
-        int zz=min_i(52,row.h-24);
-        int cy=row.y+row.h/2;
-        if(i<8)icon(c,icons[i],row.x+14,cy-zz/2,zz);
-        else machine_art(c,i==8?B_CRUSHER:B_DRILL,row.x+14,cy-zz/2,zz,0,1,a->time,true,0);
-        char lab_id[40];snprintf(lab_id,sizeof(lab_id),"%02d  /  %s",i+1,i<8?"PARTICLES":"AUTOMATION");
-        text(c,row.x+82,cy-23,MONO,14,i<8?CYAN:GOLD,lab_id);
-        fit(c,row.x+82,cy-3,row.w-115,BOLD,22,WHITE,t);
-        if(selected)right_text(c,row.x+w-16,cy-12,BOLD,22,GOLD,">");
-        if(click(a,row)){
+    for(int j=0;j<10;j++){
+        int i=j+10*a->lab_page;
+        Rect row={x+(j%2)*(w+14),y+(j/2)*h,w,h-8};
+        if(over(a,row)&&(a->in.mx!=a->in.px||a->in.my!=a->in.py))a->selection=j;
+        bool selected=a->selection==j;
+        Color accent=i<8?CYAN:i<10||i>=20?GOLD:LILAC;
+        panel_box(c,row,selected?UI_HOVER:UI_SHEET,selected?accent:UI_EDGE);
+        int zz=min_i(52,row.h-24),cy=row.y+row.h/2;
+        int ph=min_i(row.h-10,84),left=14+ph*2;
+        if(!lab_card(a,i,(Rect){row.x+6,cy-ph/2,ph*2,ph})){
+            if(i<8||i>=10)icon(c,i<8?icons[i]:lab_brush(i),row.x+14,cy-zz/2,zz);
+            else machine_art(c,i==8?B_CRUSHER:B_DRILL,row.x+14,cy-zz/2,zz,0,1,a->time,true,0);
+            left=82;
+        }
+        char lab_id[40];
+        snprintf(lab_id,sizeof(lab_id),"%02d  /  %s",i+1,i<8?"PARTICLES":i<10?"AUTOMATION":i<17?"CIRCUITS":i<20?"FIELDS":"WORKSHOP");
+        text(c,row.x+left,cy-23,MONO,14,accent,lab_id);
+        fit(c,row.x+left,cy-3,row.w-left-32,BOLD,22,WHITE,lab_title(i));
+        if(selected)right_text(c,row.x+w-16,cy-12,BOLD,22,accent,">");
+        if(click(a,row)||(selected&&key(a,SDL_SCANCODE_RETURN)&&!a->in.consumed)){
             if(a->started&&a->prefs.auto_save&&!save_slot(a,a->slot))return;
-            new_game(a,2177,true,i<8?EMPTY:FLAT,i);
+            new_game(a,2177,true,lab_terrain(i),i);
             return;
         }
     }
@@ -237,9 +252,10 @@ static void settings(App *a){
         }
         fit(c,x,r.y+r.h-34,r.w,REG,17,MUTED,"Autosave writes once every 90 game seconds and on exit. You can zoom with the scroll wheel in game.");
     }else{
-        int per=10,w=(r.w-28)/3;
+        int per=(settings_key_count()+2)/3,w=(r.w-28)/3;
+        int step=min_i(42,(r.h-113)/per);
         for(int i=0;i<settings_key_count();i++){
-            int xx=x+i/per*(w+14),yy=y+i%per*42;
+            int xx=x+i/per*(w+14),yy=y+i%per*step;
             fit(c,xx,yy+7,w-102,REG,17,WHITE,action_name(i));
             if(button(a,(Rect){xx+w-98,yy,98,34},a->bind==i?"Press key":key_name(a,i),GOLD,a->bind==i))a->bind=i;
         }

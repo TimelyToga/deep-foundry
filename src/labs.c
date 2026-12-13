@@ -441,9 +441,36 @@ static void galaxy(World *w){
     dotm(w,0,12,M_SINGULARITY);
 }
 
+const char *lab_title(int index){
+    if(index<0||index>=LAB_COUNT)return "Sandbox";
+    if(index>=20)return workshop_names[index-20];
+    if(index>=10)return annex_names[index-10];
+    return index<8?lab_names[index]:index==8?"Copper line":"Solar mine";
+}
+const char *lab_note(int index){
+    if(index<0||index>=LAB_COUNT)return "";
+    if(index>=20)return workshop_hints[index-20];
+    if(index>=10)return annex_hints[index-10];
+    if(index==8)return "Follow copper from the crusher to the drawbench. Select the drill and click a station.";
+    if(index==9)return "Sixteen bores feed two wire lines. Open Fleet to track ore, power and stalled machines.";
+    return lab_hints[index];
+}
+int lab_terrain(int index){
+    if(index<0||index>=LAB_COUNT)return PLANET;
+    return index==8||index==9?FLAT:EMPTY;
+}
+Id lab_brush(int index){
+    if(index<0||index>=LAB_COUNT)return M_SAND;
+    if(index>=20)return workshop_materials[index-20];
+    if(index>=10)return annex_materials[index-10];
+    return index<8?lab_materials[index]:M_SAND;
+}
 void lab(Game *g,int index){
+    if(!g||index<0||index>=LAB_COUNT)return;
+    if(index>=20){workshop(g,index-20);return;}
+    if(index>=10){annex(g,index-10);return;}
     static void (*const scenes[])(World*)={
         garden,optics,foundry,reef,fountain,magnets,wash,galaxy
     };
-    if(g)scenes[bound(index,0,COUNT(scenes)-1)](&g->w);
+    if(index<COUNT(scenes))scenes[index](&g->w);
 }

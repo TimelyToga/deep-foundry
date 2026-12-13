@@ -635,15 +635,15 @@ static void output(Game *g, Job *job, Stack s, int *keep_n) {
   count_made(g, s.id, s.n);
 }
 
-static bool fits(Game *g, const Recipe *r) {
+Id blocked_output(Game *g, const Recipe *r) {
   int out = r->out.n;
   if (r->by.n && r->by.id == r->out.id)
     out += r->by.n;
   else if (r->by.n &&
            room(g, r->by.id) + required(r->in, COUNT(r->in), r->by.id) <
                r->by.n)
-    return false;
-  return room(g, r->out.id) + required(r->in, COUNT(r->in), r->out.id) >= out;
+    return r->by.id;
+  return room(g, r->out.id) + required(r->in, COUNT(r->in), r->out.id) >= out ? 0 : r->out.id;
 }
 
 static void finish_batch(Game *g, Job *job, Building *b, const Recipe *r) {
@@ -733,10 +733,11 @@ void tick_production(Game *g) {
         continue;
       hand = true;
     }
-    if (job->ticks == 1 && !fits(g, r)) {
+    Id full=job->ticks==1?blocked_output(g,r):0;
+    if (full) {
       if (b) b->status = FULL;
       if (!g->full_warning) {
-        notice(g,0xffc373,"Order waiting for storage. Build a crate or clear space in Pack.");
+        notice(g,0xffc373,"%s full. Build a crate or clear space in Pack.",name_of(full));
         g->full_warning=180;
       }
       continue;

@@ -100,6 +100,12 @@ Keep the cavity between 4 and 1,024 cells. Place every wall within 32 cells of t
 
 A **thermal sensor** reads the building or material at its front face. With a filter it detects only that item. Without a filter it detects any stored cargo, liquid, gas or material at 85 °C or hotter. Place a **signal switch** next to the sensor and point the switch at the machine to control. Any adjacent sensor can turn the switch on. A manual pause takes priority.
 
+To control a machine across a gap, put **Trace wire** or a **Light pixel** against the centre of each rear face. Use the ninth pixel from the top on a vertical face or the ninth from the left on a horizontal face. Join the two contacts with wire. Point the sensor at a supply crate and the switch at the machine. Leave at least one tile between the sensor and switch so the direct signal cannot bypass the wire.
+
+While the crate matches, the sensor sends a pulse every 16 ticks. The switch enables the machine for 20 ticks starting one tick after each pulse reaches its contact. A 16-tick clock keeps the machine running. Insert a [Divide by 2 diode](circuits.md) facing the switch for 20 ticks on and 12 ticks off. A pause preserves work in progress. The machine still needs its normal power and materials.
+
+Each connected rear contact keeps its own 64 × 64 area active when you leave. Longer circuits can pause where they cross other areas. For unattended operation, keep the circuit inside the areas containing the contacts.
+
 Use a pulse heater or cryo plate on the three rows of cells ahead of it. A duct fan pushes loose matter forward. A field magnet collects magnetic grains for an arm or belt to remove. A photon emitter fires forward into the particle world. Try a mirror or prism in front of it.
 
 ## Clear a blueprint site

@@ -113,6 +113,13 @@ static bool migrate(Game *g, const char *path) {
     CHECK(save_game(g, path) && load_game(g, path));
     CHECK(g->s.p.mark_radius[1] == 512 && !strcmp(g->s.p.mark_name[1], "Red bank"));
     CHECK(g->s.p.discard_excess[M_SAND] && inventory(g, M_BRICK) == 8);
+    CHECK(offsetof(Progress, belt_ore) == 33376);
+    CHECK(load_game(g, "tests/fixtures/starfall-v2.timtech"));
+    CHECK(g->w.seed == 2177 && g->w.tick == 139 && g->s.p.tech[T_POTTERY]);
+    CHECK(g->s.p.mark_radius[3] == 128 && !strcmp(g->s.p.mark_name[3], "West cutting"));
+    CHECK(g->s.p.discard_excess[M_STONE] && !g->s.p.crown_mask && !g->s.p.auto_supply);
+    CHECK(save_game(g, path) && load_game(g, path));
+    CHECK(g->s.p.mark_radius[3] == 128 && g->s.p.discard_excess[M_STONE]);
     return true;
 }
 

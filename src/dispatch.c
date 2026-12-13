@@ -1,5 +1,7 @@
 #include "game.h"
 #include "sound.h"
+#include "procure.h"
+#include "port.h"
 
 // Contracts are optional. Each must run in the world, then be commissioned
 // with physical parts. Queued work does not count as automatic line output.
@@ -99,6 +101,7 @@ void order_clear(Game *g,int index){
     int n=--p->order_count-index;
     memmove(&p->orders[index],&p->orders[index+1],n*sizeof(Order));
     memmove(&g->order_status[index],&g->order_status[index+1],n*sizeof(int));
+    memmove(&g->order_blocked[index],&g->order_blocked[index+1],n*sizeof(Id));
     p->orders[p->order_count]=(Order){0};
     g->order_status[p->order_count]=D_IDLE;p->dispatch_next=0;
 }
@@ -106,7 +109,7 @@ bool dispatch_valid(Game *g){
     Progress *p=&g->s.p;
     if(p->order_count<0||p->order_count>order_limit(g)||p->dispatch_next<0||
        p->dispatch_next>=max_i(1,p->order_count)||p->shipments_left<0||p->shipments_left>1024||
-       p->fold_charge<0||p->fold_charge>3||(g->s.achievements>>PROJECTS))return false;
+       p->fold_charge<0||p->fold_charge>3+ship_rank(g,SAILSHIP)||(g->s.achievements>>PROJECTS))return false;
     for(int i=0;i<p->order_count;i++){
         Order o=p->orders[i];
         if(o.recipe<0||o.recipe>=recipe_count||o.target<1||o.target>100000000||
@@ -121,7 +124,10 @@ int shipment_size(Game *g){
     int base=unlocked(g,T_QUANTUM)?512:unlocked(g,T_DRONES)?128:32;
     return base*(project_done(g,3)?2:1);
 }
-static int issue(Game *g,Order o){
+static int issue_order(Game *g,Order o){
+    if(o.recipe<0||o.recipe>=recipe_count||o.target<1||o.target>100000000)return D_MISSING;
+    Recipe *check=&recipes[o.recipe];
+    if(!check->machine||!unlocked(g,check->tech)||!unlocked(g,machines[check->machine].tech))return D_STATION;
     Progress *p=&g->s.p;
     if(o.paused)return D_HOLD;
     Recipe *r=&recipes[o.recipe];
@@ -175,6 +181,35 @@ static int issue(Game *g,Order o){
     ++p->shipments;
     return D_RUNNING;
 }
+int dispatch_protected(Game *g,Order o,int held_packs){
+    // Building and delivery planners may already have protected some packs.
+    // Keep the same reserve for both the shipping fee and recursive recipes.
+    Progress *p=&g->s.p;
+    int held=bound(p->reserve_packs-held_packs,0,p->amount[P_BATTERY]);
+    p->amount[P_BATTERY]-=held;
+    int status=issue_order(g,o);
+    p->amount[P_BATTERY]+=held;
+    return status;
+}
+static int stock_order(Game *g,Order o,Id *blocked){
+    int jobs=g->s.job_count,credit=g->s.p.shipments_left;
+    int state=dispatch_protected(g,o,0);
+    Id full=check_shipment(g,jobs,credit,NULL);
+    // A large batch may overflow the byproduct bin while a smaller one fits.
+    if(full){
+        Stack out=recipes[o.recipe].out;
+        int single=inventory(g,out.id)+order_pending(g,out.id)+out.n;
+        if(o.target>single){
+            o.target=single;
+            state=dispatch_protected(g,o,0);
+            full=check_shipment(g,jobs,credit,NULL);
+        }
+        if(full)state=D_FULL;
+    }
+    if(blocked)*blocked=state==D_FULL?(full?full:recipes[o.recipe].out.id):0;
+    return state;
+}
+int dispatch_issue(Game *g,Order o){return stock_order(g,o,NULL);}
 void tick_dispatch(Game *g){
     Progress *p=&g->s.p;
     if(!p->order_count)return;
@@ -182,5 +217,5 @@ void tick_dispatch(Game *g){
     if(p->elapsed%interval)return;
     int slot=p->dispatch_next;
     p->dispatch_next=(slot+1)%p->order_count;
-    g->order_status[slot]=issue(g,p->orders[slot]);
+    g->order_status[slot]=stock_order(g,p->orders[slot],&g->order_blocked[slot]);
 }
