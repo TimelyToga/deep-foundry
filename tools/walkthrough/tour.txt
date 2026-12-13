@@ -1,0 +1,44 @@
+# clip | chapter | source | control or detail | spoken caption | minimum seconds
+classic|First light|Archive|October|Here’s the original sand game, back in October.|3.5
+title|First light|Starfall|1.15.1|I rebuilt it in C. The little robot stayed. The world got a lot bigger.|5.6
+land|First landing|Fresh start|A  /  D|Start a new expedition. You land with a drill, a jetpack and 32 pieces of wood.|6.0
+clay|First landing|Fresh start|Left click|Walk left to the tree. Hold the mouse button on the red clay, just below the roots.|6.4
+study|First landing|Fresh start|G|Press G for the field guide. Six clay buys your first study, Warm clay.|5.6
+kiln|First landing|Fresh start|G|Fire eight bricks. Select the kiln. When the kiln preview turns green, click to place it.|6.4
+sand|First landing|Fresh start|D|Dig into the sand beside the pond. We’ll use it to make a headlamp.|6.4
+kit|First landing|Fresh start|G  /  Field kit|Open Field kit. Three wood and four sand buy Tunnel lights. Watch the drill get wider.|6.4
+shaft|First landing|Fresh start|S + click|Hold S and drill under your feet. The shaft stays centered as you fall.|5.6
+fly|First landing|Fresh start|Space|Hold Space to fly out. Keep an eye on the jet gauge. Landing recharges it.|5.6
+crate|First landing|Fresh start|G  /  Field kit|Running out of space? In Field kit, choose View crate. Spend twelve wood to expand storage for every item.|8.0
+cave|Exploration|Sandbox|Pan|The planet generates as you explore. Here’s a cave almost 2,000 cells down.|5.6
+isle|Exploration|Sandbox|Pan|You can go up, too. Look for floating islands and ruins above the clouds.|5.6
+paint|Particle lab|Sandbox|X|Press X in Sandbox. You can paint with 437 materials, including molten metals, gases and living cells.|7.2
+twins|Particle lab|Laboratory|Copper Twins|Here’s one of 40 labs. Both funnels start with molten copper. Watch the bottoms of the molds.|6.4
+cool|Particle lab|Laboratory|Scope|The dry mold stays hot. Water on the right boils off, and the copper sets sooner.|6.4
+harp|Particle lab|Laboratory|Rain Harp|Pour water into the empty pipes. The shutters slide back and forth, releasing rain in pulses.|6.4
+recipe|Particle lab|Laboratory|Shift + F|In The Frozen Recipe, point at the middle nozzle and press Shift F. You can write your own reaction.|7.2
+samples|Particle lab|Laboratory|One pulse|Keep sun sand and dusk dust as inputs. Set the products to liquid light and sun jelly.|6.0
+loom|Particle lab|Laboratory|P|Fire one pulse to check it. Then press P. Each flash makes two more drops in the middle globe.|6.4
+bore|Steam power|Demo setup|J  /  Stock orders|I’ve loaded a workshop with steam power. In Dispatch, choose Steam bores. Let’s mine copper.|6.4
+dig|Steam power|Demo setup|Build line|Build line pays for a bore, a belt and a crate. The bore spends one steam for every eight cuts.|6.4
+collect|Steam power|Demo setup|Collect|The ore is still at the mine. Spend one more steam to ship up to 64 units back to your pack.|6.4
+solar|Steam power|Laboratory|Solar mine|Now look at 237 machines working together. Follow the ore from the drills to the belts overhead.|7.2
+print|Automation|Demo setup|L|Press L for blueprints. This drone foundry needs 67 machines. A plan shows where they go.|5.6
+stock|Automation|Demo setup|U|Supplies tells you what you have, what’s queued, and which parts you still need to make.|5.2
+tech|Automation|Demo setup|T|The tech tree has 64 nodes across eight ages. Pick a goal. A powered mainframe can research the steps in order.|7.2
+grid|Automation|Demo setup|N|Before adding more machines, check the power forecast. A solar grid that works at noon can fail at night.|6.4
+crew|Remote mining|Demo setup|J  /  Drones|Give a mining crew a region and a material. These drones are hauling ore back to a powered depot.|6.4
+routes|Remote mining|Scale test|Routes|This stress test has 98,304 drones in twelve crews. Each moving symbol represents one loaded crew.|7.2
+fuel|Remote mining|Demo setup|Fuel|See the stranded cargo? The generator ran dry. Give the depot a service drone to deliver oil.|6.4
+recover|Remote mining|Demo setup|Reserve|That delivery costs a cell pack. Keep a reserve so the fleet can’t spend your last ride home.|6.4
+crown|Starport|Demo setup|O|Finish eight sections of the orbital Crown to open routes between asteroid sectors.|5.6
+launch|Starport|Demo setup|Launch ship|This deep prospector is ready. Its two mines supplied the ore. The factory made the rest.|6.4
+queue|Starport|Demo setup|Auto supply|Queue more ships and the yard can order parts, send crews and charge the lift for each launch.|6.4
+extend|Starport|Demo setup|Outposts|When a seam runs out, let the crews build farther away. You set the limit and pay for every new outpost.|6.4
+reef|Four worlds|Demo setup|Pelagos|Each ship opens a different world. On Pelagos, grow a coral reef inside this basin.|6.4
+ice|Four worlds|Demo setup|Nix|On Nix, combine liquid light and cryogel to make time ice.|5.2
+forest|Four worlds|Demo setup|Viridia|On Viridia, plant four seeds. Add water, and watch the trees grow.|6.4
+forge|Four worlds|Demo setup|Pyra|On Pyra, pour tin and copper into the forge, then cool the bronze with water.|6.4
+second|Second sun|Demo setup|Nacre|Restore all four colonies, and this is what you come home to. A second sun.|7.2
+ring|Second sun|Demo setup|Helios|Keep all four grids online for a minute to start the Helios ring. Now you can run more production jobs at once.|8.0
+home|Second sun|Demo setup|Starfall|Our automated test went from 32 wood to a working ring in just under three hours of simulated time.|8.0

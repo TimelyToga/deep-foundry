@@ -8,6 +8,8 @@ The C11 version builds with Make. The [original project](classic/README.md) is p
 
 ## Play
 
+[Follow the walkthrough](tools/walkthrough/README.md) from the first clay deposit on seed 2177 to the Helios ring. The guide includes controls, chapter times and instructions to render the narrated video locally.
+
 On a Mac with the development libraries installed, run `make app` and open `build/TimTech.app`. The app contains its fonts, sprite sheet and libraries. The first build needs Clang, Make, pkg-config, SDL2, FreeType, libpng and zlib. On macOS with the command line tools, `brew install pkgconf sdl2 freetype libpng` provides the other dependencies.
 
 - **New expedition** starts the campaign. Walk left to the red clay under the tree. Hold the left mouse button to dig. Press **G** to act on the next instruction. **Warm clay** is the first study. Aim at your feet to cut a shaft wide enough to enter. Hold **S** while drilling below you to keep the shaft centered.
