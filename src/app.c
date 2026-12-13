@@ -56,6 +56,7 @@ static void reset_view(App *a){
     industry_reset(a);
 }
 void new_game(App *a,uint32_t seed,bool sandbox,int terrain,int lab_id){
+    finish_slot(a,true);
     editor_destroy(a);fleet_destroy(a);
     game_free(a->g);game_init(a->g,seed,terrain,sandbox);
     a->g->silent=a->headless;
@@ -165,6 +166,7 @@ static void slotpath(App *a,int idx,char *path,const char *ext){
     snprintf(path,4096,"%s/world-%d.%s",a->folder,idx,ext);
 }
 void read_slots(App *a){
+    finish_slot(a,true);
     char path[4096];a->last_slot=-1;
     int64_t latest=0;
     for(int j=0;j<SLOTS;j++){
@@ -190,7 +192,30 @@ void read_slots(App *a){
         if(!s->name[0])strcpy(s->name,"Saved world");
     }
 }
-bool save_slot(App *a,int idx){
+static void save_failure(App *a){
+    notice(a->g,RED,"Save failed. Your last file has been kept.");
+    a->alert=240;
+    a->last_saved=a->g->s.p.elapsed;
+}
+
+static void publish_slot(App *a,int idx,Slot slot){
+    char path[4096];slotpath(a,idx,path,"info");
+    a->slots[idx]=slot;
+    FILE *f=fopen(path,"wb");
+    if(f){fwrite(&slot,sizeof slot,1,f);fclose(f);}
+    a->last_slot=idx;
+    a->last_saved=slot.played;
+    a->notify=95;
+}
+
+void finish_slot(App *a,bool wait){
+    enum SaveResult result=finish_autosave(a->g,wait);
+    if(result==SAVE_DONE)publish_slot(a,a->pending_index,a->pending_slot);
+    else if(result==SAVE_FAILED)save_failure(a);
+}
+
+static bool write_slot(App *a,int idx,bool background){
+    finish_slot(a,true);
     if(idx<0||idx>=SLOTS||!a->started||!a->folder[0])return false;
     Game *g=a->g;Progress *p=&g->s.p;
     char path[4096];slotpath(a,idx,path,"timtech");
@@ -201,19 +226,27 @@ bool save_slot(App *a,int idx){
         p->hot_id[i]=b.id;
         if(b.tool==PAINT)p->hot_id[i]|=(4*b.mode+b.turn)<<16;
     }
-    if(g->w.io_error||!save_game(g,path)){
-        notice(g,RED,"Save failed. Your last file has been kept.");a->alert=240;return false;
-    }
-    Slot *s=&a->slots[idx];
-    *s=(Slot){.present=true,.tier=p->tier,.kind=p->sandbox,.seed=g->w.seed,.played=p->elapsed};
+    Slot slot={.present=true,.tier=p->tier,.kind=p->sandbox,.seed=g->w.seed,.played=p->elapsed};
     const char *name=a->lab>=0?lab_title(a->lab):p->sandbox?"Sandbox":stages[p->tier].name;
-    snprintf(s->name,sizeof(s->name),"%s",name);
-    slotpath(a,idx,path,"info");
-    FILE *f=fopen(path,"wb");if(f){fwrite(s,sizeof(*s),1,f);fclose(f);}
-    a->last_slot=idx;a->last_saved=p->elapsed;a->notify=95;
+    snprintf(slot.name,sizeof(slot.name),"%s",name);
+    if(background&&start_autosave(g,path)){
+        a->pending_slot=slot;
+        a->pending_index=idx;
+        return true;
+    }
+    // A lack of memory or a worker creation failure should not prevent a save.
+    if(!save_game(g,path)){save_failure(a);return false;}
+    publish_slot(a,idx,slot);
     return true;
 }
+
+bool autosave_slot(App *a){
+    if(a->g->saving)return false;
+    return write_slot(a,a->slot,true);
+}
+bool save_slot(App *a,int idx){return write_slot(a,idx,false);}
 bool load_slot(App *a,int idx){
+    finish_slot(a,true);
     if(idx<0||idx>=SLOTS||!a->slots[idx].present)return false;
     char path[4096];slotpath(a,idx,path,"timtech");
     if(!load_game(a->g,path)){a->alert=200;return false;}
@@ -250,6 +283,7 @@ void leave_menu(App *a){
     a->in.consumed=true;a->editing=false;a->selection=0;a->bind=-1;
 }
 static void menu_world(App *a){
+    finish_slot(a,true);
     experiment_destroy(a);
     editor_destroy(a);fleet_destroy(a);
     game_free(a->g);game_init(a->g,2177,PLANET,false);
@@ -315,6 +349,7 @@ void setup(App *a,const char *assets,const char *folder,int w,int h){
     read_slots(a);menu_world(a);
 }
 void teardown(App *a){
+    finish_slot(a,true);
     experiment_destroy(a);
     grid_ui_destroy(a);industry_destroy(a);fleet_destroy(a);editor_destroy(a);painter_destroy(a);dispose(&a->screen);
     dispose(&a->postcards);dispose(&a->prospect);

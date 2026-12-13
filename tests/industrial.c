@@ -104,8 +104,16 @@ static bool checkpoint(Game *g) {
     clock_t start = clock();
     bool saved = save_game(g, path) && !stat(path, &st);
     double save = milliseconds(start);
+    uint64_t elapsed=g->s.p.elapsed;
+    double begin=wall_ms();
+    CHECK(saved&&start_autosave(g,path));
+    double capture=wall_ms()-begin;
+    tick_game(g,0,0,false);
+    CHECK(finish_autosave(g,true)==SAVE_DONE);
+    double complete=wall_ms()-begin;
+    printf("Autosave: %.2f ms foreground, %.2f ms until durable including a live tick.\n",capture,complete);
     start = clock();
-    bool loaded = saved && load_game(g, path);
+    bool loaded = load_game(g, path)&&g->s.p.elapsed==elapsed;
     double load = milliseconds(start);
     unlink(path);
     CHECK(loaded && !g->w.io_error && g->w.resident <= 128);

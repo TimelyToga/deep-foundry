@@ -45,7 +45,7 @@ void game_init(Game *g,uint32_t seed,int terrain,bool sandbox){
     g->power_dirty=true;g->crown_depot=g->dawn_depot=-1;
     g->focus_rx=340;g->focus_ry=213;
 }
-void game_free(Game *g){factory_free(g);world_free(&g->w);}
+void game_free(Game *g){finish_autosave(g,true);factory_free(g);world_free(&g->w);}
 float sky_daylight(uint32_t tick){
     return (float)fmax(0,cos((tick%10800)/10800.*6.28318530718));
 }

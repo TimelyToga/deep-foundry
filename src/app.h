@@ -89,7 +89,8 @@ typedef struct App {
     int site_cursor;
     double time,fps,accum,ms;
     uint32_t seed;
-    Slot slots[SLOTS];
+    Slot slots[SLOTS],pending_slot;
+    int pending_index;
     char assets[2048],folder[2048];
     char hint[228],title[112],search[96],seed_edit[16];
     int tooltip_x,tooltip_y;
@@ -158,6 +159,8 @@ void industry_reset(App *a);
 void industry_destroy(App *a);
 void focus_camera(App *a,Pos x,Pos y);
 bool save_slot(App *a,int slot);
+bool autosave_slot(App *a);
+void finish_slot(App *a,bool wait);
 bool load_slot(App *a,int slot);
 void read_slots(App *a);
 void write_config(App *a);

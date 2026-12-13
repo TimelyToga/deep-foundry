@@ -346,11 +346,11 @@ static void advance(App *a,double dt){
         a->transition=220;a->seen_stage=rank_of(g);g->new_tier=0;
         for(int j=0;j<112;j++)effect(g,0,-40,cosf(j*1.91f)*(1+j%4),sinf(j*1.91f)*(1+j%4)-1,46,GOLD,0);
     }
-    if(a->prefs.auto_save&&g->s.p.elapsed>=a->last_saved+2700&&!a->dragging&&a->folder[0]){
-        if(!save_slot(a,a->slot))a->last_saved=g->s.p.elapsed;
-    }
+    if(a->prefs.auto_save&&!g->saving&&g->s.p.elapsed>=a->last_saved+2700&&!a->dragging&&a->folder[0])
+        autosave_slot(a);
 }
 void frame(App *a,double dt){
+    finish_slot(a,false);
     dt=clamp(dt,0,.125);
     a->time+=dt;a->frames++;
     if(a->notify>0)a->notify--;

@@ -15,6 +15,8 @@
 #include <fcntl.h>
 #include <math.h>
 #include <stdint.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,9 +29,9 @@
  * an incompatible build before any record is used. */
 enum {
   SAVE_VERSION = 12,
-  SAVE_MAX_CHUNKS = 100000,
-  SAVE_MAX_BYTES = 512 * 1024 * 1024
+  SAVE_MAX_CHUNKS = 1048576
 };
+static const uint64_t SAVE_MAX_BYTES = UINT64_C(8) << 30;
 static const unsigned char magic[8] = {'T', 'I', 'M', 'S', 'T', 'A', 'R', 0};
 typedef struct {
   uint32_t version, endian, cell_size, bool_size, material_count, item_count,
@@ -188,36 +190,22 @@ static bool validate_game(Game *g) {
   return wings_valid(g);
 }
 
-static Chunk *lookup(World *w, Pos x, Pos y) {
-  uint64_t a = (uint64_t)x * 0x9e3779b185ebca87ull,
-           b = (uint64_t)y * 0xc2b2ae3d27d4eb4full;
-  uint64_t h = a ^ (b + (a << 6) + (a >> 2));
-  h ^= h >> 30;
-  h *= 0xbf58476d1ce4e5b9ull;
-  h ^= h >> 27;
-  h *= 0x94d049bb133111ebull;
-  h ^= h >> 31;
-  for (Chunk *c = w->table[(uint32_t)h & (HASH_SIZE - 1)]; c; c = c->hash_next)
-    if (c->x == x && c->y == y)
-      return c;
-  return NULL;
-}
-
-bool save_game(Game *g, const char *path) {
+static bool prepare_save(Game *g, const char *path, SaveHeader *header, size_t *raw) {
   if (!path || !*path || strlen(path) > 3500 || !validate_game(g)) {
     fprintf(stderr, "Save refused: game state is invalid.\n");
     return false;
   }
   World *w = &g->w;
-  uint32_t chunks = 0;
-  for (int i = 0; i < HASH_SIZE; i++)
-    for (Chunk *c = w->table[i]; c; c = c->hash_next)
-      if (c->dirty || c->awake || c->pending)
-        if (++chunks > SAVE_MAX_CHUNKS) {
-          fprintf(stderr, "Save refused: more than %d changed chunks.\n",
-                  SAVE_MAX_CHUNKS);
-          return false;
-        }
+  uint32_t chunks = w->archived;
+  for (Chunk *c = w->head; c; c = c->next) {
+    if (!(c->dirty || c->awake || c->pending)) continue;
+    chunks++;
+    if (raw && !c->packed) (*raw)++;
+  }
+  if (chunks > SAVE_MAX_CHUNKS) {
+    fprintf(stderr, "Save refused: more than %d changed chunks.\n", SAVE_MAX_CHUNKS);
+    return false;
+  }
   SaveHeader h = {0};
   h.version = SAVE_VERSION;
   h.endian = 0x01020304;
@@ -243,6 +231,11 @@ bool save_game(Game *g, const char *path) {
   h.changed = w->changed;
   h.transitions = w->transitions;
   h.seed = w->seed;
+  *header = h;
+  return true;
+}
+
+static bool write_save(World *w, State *state, int *docks, SaveHeader h, const char *path) {
   char temp[4096];
   int z = snprintf(temp, sizeof(temp), "%s.tmp.XXXXXX", path);
   if (z < 0 || (size_t)z >= sizeof(temp)) {
@@ -265,47 +258,56 @@ bool save_game(Game *g, const char *path) {
   Stream s = {.f = f, .crc = crc32(0L, Z_NULL, 0), .ok = true};
   transfer(&s, (void *)magic, sizeof(magic), true);
   record(&s, &h, sizeof(h), true);
-  record(&s, &g->s.p, sizeof(g->s.p), true);
-  record(&s, &g->s.bot, sizeof(g->s.bot), true);
-  record(&s, &g->s.used, sizeof(g->s.used), true);
-  record(&s, g->s.buildings, (size_t)g->s.used * sizeof(Building), true);
-  record(&s, &g->s.job_count, sizeof(g->s.job_count), true);
-  record(&s, g->s.jobs, (size_t)g->s.job_count * sizeof(Job), true);
-  record(&s, g->s.marks, sizeof(g->s.marks), true);
+  record(&s, &state->p, sizeof(state->p), true);
+  record(&s, &state->bot, sizeof(state->bot), true);
+  record(&s, &state->used, sizeof(state->used), true);
+  record(&s, state->buildings, (size_t)state->used * sizeof(Building), true);
+  record(&s, &state->job_count, sizeof(state->job_count), true);
+  record(&s, state->jobs, (size_t)state->job_count * sizeof(Job), true);
+  record(&s, state->marks, sizeof(state->marks), true);
   // A loaded crew may be flying past the nearest depot to avoid a brownout.
-  record(&s, g->wing_dock, sizeof(g->wing_dock), true);
-  record(&s, &g->s.target_item, sizeof(g->s.target_item), true);
-  record(&s, &g->s.target_tech, sizeof(g->s.target_tech), true);
-  record(&s, &g->s.achievements, sizeof(g->s.achievements), true);
+  record(&s, docks, MAX_MARKS * sizeof(*docks), true);
+  record(&s, &state->target_item, sizeof(state->target_item), true);
+  record(&s, &state->target_tech, sizeof(state->target_tech), true);
+  record(&s, &state->achievements, sizeof(state->achievements), true);
   record(&s, w->observed, sizeof(w->observed), true);
-  for (int i = 0; s.ok && i < HASH_SIZE; i++)
-    for (Chunk *c = w->table[i]; s.ok && c; c = c->hash_next) {
-      if (!(c->dirty || c->awake || c->pending))
-        continue;
-      uLong bound = compressBound(sizeof(Cell) * AREA);
-      unsigned char *packed = malloc(bound);
-      if (!packed) {
-        s.ok = false;
-        break;
-      }
-      uint32_t length = 0;
-      if (!world_pack(w, c, packed, &length) || length > bound) {
-        free(packed);
-        s.ok = false;
-        break;
-      }
-      uint32_t checksum = (uint32_t)crc32(0L, packed, length);
-      uint64_t active = c->awake, pending = c->pending;
-      record(&s, &c->x, sizeof(c->x), true);
-      record(&s, &c->y, sizeof(c->y), true);
-      record(&s, &active, sizeof(active), true);
-      record(&s, &pending, sizeof(pending), true);
-      record(&s, &length, sizeof(length), true);
-      record(&s, &checksum, sizeof(checksum), true);
-      if (s.ok)
-        transfer(&s, packed, length, true);
-      free(packed);
+  uLong bound = compressBound(sizeof(Cell) * AREA);
+  unsigned char *packed = malloc(bound);
+  if (!packed) s.ok = false;
+  Chunk *live = w->head;
+  int row = 0;
+  uint32_t written = 0;
+  while (s.ok && (live || row < w->stored)) {
+    Chunk disk, *c;
+    if (live) {
+      c = live;
+      live = live->next;
+      if (!(c->dirty || c->awake || c->pending)) continue;
+    } else {
+      const DiskPage *p = &w->directory[row++];
+      if (!p->length) continue;
+      disk = (Chunk){.x=p->x, .y=p->y, .awake=p->awake, .pending=p->pending,
+                     .packed=true, .length=p->length, .capacity=p->length,
+                     .offset=p->offset, .checksum=p->checksum};
+      c = &disk;
     }
+    uint32_t length = 0;
+    if (!world_pack(w, c, packed, &length) || length > bound) {
+      s.ok = false;
+      break;
+    }
+    uint32_t checksum = c->packed ? c->checksum : (uint32_t)crc32(0L, packed, length);
+    record(&s, &c->x, sizeof(c->x), true);
+    record(&s, &c->y, sizeof(c->y), true);
+    record(&s, &c->awake, sizeof(c->awake), true);
+    record(&s, &c->pending, sizeof(c->pending), true);
+    record(&s, &length, sizeof(length), true);
+    record(&s, &checksum, sizeof(checksum), true);
+    if (s.ok) transfer(&s, packed, length, true);
+    written++;
+  }
+  if (written != h.chunk_count) s.ok = false;
+  free(packed);
   uint32_t final_crc = (uint32_t)s.crc;
   bool ok = s.ok &&
             fwrite(&final_crc, 1, sizeof(final_crc), f) == sizeof(final_crc) &&
@@ -326,9 +328,155 @@ bool save_game(Game *g, const char *path) {
   return true;
 }
 
+// The worker owns every byte it reads. Only the compressed cache file is
+// shared, via a duplicate descriptor and read-only, pinned byte ranges.
+// The foreground game can continue to edit, evict and reload those pages.
+typedef struct {
+  SaveHeader h;
+  State state;
+  int docks[MAX_MARKS];
+  World pages;
+  Chunk *index;
+  Cell *cells;
+  char path[3501];
+} SaveImage;
+
+struct SaveTask {
+  pthread_t thread;
+  atomic_bool done;
+  bool ok, cache_error;
+  SaveImage *image;
+};
+
+static void release_image(SaveImage *im) {
+  if (!im) return;
+  if (im->pages.cache) fclose(im->pages.cache);
+  free(im->pages.directory);
+  free(im->index);
+  free(im->cells);
+  free(im);
+}
+
+static bool snapshot(Game *g, const char *path, SaveImage *im) {
+  size_t raw = 0;
+  if (!prepare_save(g, path, &im->h, &raw)) return false;
+  strcpy(im->path, path);
+  State *s = &im->state, *src = &g->s;
+  s->p = src->p;
+  s->bot = src->bot;
+  s->used = src->used;
+  memcpy(s->buildings, src->buildings, (size_t)s->used * sizeof(Building));
+  s->job_count = src->job_count;
+  memcpy(s->jobs, src->jobs, (size_t)s->job_count * sizeof(Job));
+  memcpy(s->marks, src->marks, sizeof(s->marks));
+  s->target_item = src->target_item;
+  s->target_tech = src->target_tech;
+  s->achievements = src->achievements;
+  memcpy(im->docks, g->wing_dock, sizeof(im->docks));
+  memcpy(im->pages.observed, g->w.observed, sizeof(im->pages.observed));
+  if (!im->h.chunk_count) return true;
+  uint32_t live = im->h.chunk_count - g->w.archived;
+  if (live) im->index = calloc(live, sizeof(Chunk));
+  if (raw) im->cells = malloc(raw * AREA * sizeof(Cell));
+  if ((live && !im->index) || (raw && !im->cells)) return false;
+  if (g->w.archived) {
+    size_t n = (size_t)g->w.stored * sizeof(DiskPage);
+    im->pages.directory = malloc(n);
+    if (!im->pages.directory) return false;
+    memcpy(im->pages.directory, g->w.directory, n);
+    im->pages.stored = g->w.stored;
+  }
+  if (raw < im->h.chunk_count) {
+    if (!g->w.cache) return false;
+    int fd = dup(fileno(g->w.cache));
+    if (fd < 0) return false;
+    im->pages.cache = fdopen(fd, "rb");
+    if (!im->pages.cache) {
+      close(fd);
+      return false;
+    }
+  }
+  uint32_t count = 0;
+  Cell *cells = im->cells;
+  Chunk **tail = &im->pages.head;
+  for (Chunk *c = g->w.head; c; c = c->next) {
+    c->pinned = false;
+    if (!(c->dirty || c->awake || c->pending)) continue;
+    Chunk *next = &im->index[count++];
+    next->x = c->x;
+    next->y = c->y;
+    next->awake = c->awake;
+    next->pending = c->pending;
+    next->dirty = c->dirty;
+    if (c->packed) {
+      next->packed = c->pinned = true;
+      next->offset = c->offset;
+      next->capacity = c->capacity;
+      next->length = c->length;
+      next->checksum = c->checksum;
+    } else {
+      if (!c->c) return false;
+      next->c = cells;
+      memcpy(cells, c->c, AREA * sizeof(Cell));
+      cells += AREA;
+    }
+    *tail = next;
+    tail = &next->next;
+  }
+  return count == live;
+}
+
+static void *write_snapshot(void *arg) {
+  struct SaveTask *task = arg;
+  SaveImage *im = task->image;
+  task->ok = write_save(&im->pages, &im->state, im->docks, im->h, im->path);
+  task->cache_error = im->pages.io_error;
+  release_image(im);
+  atomic_store_explicit(&task->done, true, memory_order_release);
+  return NULL;
+}
+
+bool start_autosave(Game *g, const char *path) {
+  if (!g || g->saving || g->w.io_error) return false;
+  struct SaveTask *task = calloc(1, sizeof(*task));
+  if (!task) return false;
+  atomic_init(&task->done, false);
+  task->image = calloc(1, sizeof(SaveImage));
+  if (!task->image || !snapshot(g, path, task->image) ||
+      pthread_create(&task->thread, NULL, write_snapshot, task) != 0) {
+    release_image(task->image);
+    free(task);
+    return false;
+  }
+  g->saving = task;
+  g->w.saving = true;
+  return true;
+}
+
+enum SaveResult finish_autosave(Game *g, bool wait) {
+  struct SaveTask *task = g ? g->saving : NULL;
+  if (!task) return SAVE_IDLE;
+  if (!wait && !atomic_load_explicit(&task->done, memory_order_acquire)) return SAVE_BUSY;
+  pthread_join(task->thread, NULL);
+  enum SaveResult result = task->ok ? SAVE_DONE : SAVE_FAILED;
+  if (task->cache_error) g->w.io_error = true;
+  g->w.saving = false;
+  g->saving = NULL;
+  free(task);
+  return result;
+}
+
+bool save_game(Game *g, const char *path) {
+  finish_autosave(g, true);
+  SaveHeader h;
+  return g && !g->w.io_error && prepare_save(g, path, &h, NULL) &&
+         write_save(&g->w, &g->s, g->wing_dock, h, path);
+}
+
 bool load_game(Game *g, const char *path) {
   if (!g || !path || !*path || strlen(path) > 3500)
     return false;
+  finish_autosave(g, true);
   FILE *f = fopen(path, "rb");
   if (!f) {
     fprintf(stderr, "Cannot open save %s: %s\n", path, strerror(errno));
@@ -336,7 +484,7 @@ bool load_game(Game *g, const char *path) {
   }
   struct stat st;
   if (fstat(fileno(f), &st) != 0 || st.st_size < 0 ||
-      st.st_size > SAVE_MAX_BYTES) {
+      (uint64_t)st.st_size > SAVE_MAX_BYTES) {
     fprintf(stderr, "Save has an invalid or excessive file size.\n");
     fclose(f);
     return false;
@@ -413,6 +561,8 @@ bool load_game(Game *g, const char *path) {
         s.ok = false;
         break;
       }
+  unsigned char *packed = malloc(compressBound(sizeof(Cell) * AREA));
+  if (!packed) s.ok = false;
   for (uint32_t i = 0; s.ok && i < h.chunk_count; i++) {
     Pos x, y;
     uint64_t awake, pending;
@@ -426,12 +576,7 @@ bool load_game(Game *g, const char *path) {
     if (!s.ok)
       break;
     if (length == 0 || length > compressBound(sizeof(Cell) * AREA) ||
-        length > (uint32_t)(st.st_size)) {
-      s.ok = false;
-      break;
-    }
-    unsigned char *packed = malloc(length);
-    if (!packed) {
+        s.bytes + length + sizeof(uint32_t) > (uint64_t)st.st_size) {
       s.ok = false;
       break;
     }
@@ -440,19 +585,13 @@ bool load_game(Game *g, const char *path) {
       s.ok = false;
     if (s.ok) {
       ++tmp->w.frame;
-      if (!world_unpack(&tmp->w, x, y, awake, packed, length))
+      if (!world_unpack(&tmp->w, x, y, awake, pending, packed, length))
         s.ok = false;
     }
-    if (s.ok) {
-      Chunk *c = lookup(&tmp->w, x, y);
-      if (!c)
-        s.ok = false;
-      else
-        c->pending = pending;
-      world_trim(&tmp->w, 128);
-    }
-    free(packed);
+    if (s.ok) world_trim(&tmp->w, 128);
+    if (tmp->w.io_error) s.ok = false;
   }
+  free(packed);
   uint32_t stored_crc = 0;
   if (s.ok &&
       fread(&stored_crc, 1, sizeof(stored_crc), f) != sizeof(stored_crc))
@@ -473,6 +612,10 @@ bool load_game(Game *g, const char *path) {
     fprintf(stderr, "Save contains invalid game state.\n");
     goto fail_closed;
   }
+  // Paging advanced the residence clock only to evict old input rows.
+  // Restore the recorded frame so loads never advance the world clock.
+  tmp->w.frame = h.frame ? h.frame : 1;
+  for (Chunk *c = tmp->w.head; c; c = c->next) c->seen = tmp->w.frame;
   tmp->w.creative=tmp->s.p.sandbox;
   tmp->network_count = 0;
   tmp->power_dirty = true;

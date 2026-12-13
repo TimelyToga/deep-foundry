@@ -156,7 +156,7 @@ static bool simulated_edits(World *w) {
     uint8_t *buf = malloc(compressBound(sizeof(Cell) * AREA));
     uint32_t n;
     CHECK(buf && world_pack(w, b, buf, &n) && !b->c && w->resident == 1);
-    CHECK(world_unpack(w, -1, 1, b->awake, buf, n));
+    CHECK(world_unpack(w, -1, 1, b->awake, 0, buf, n));
     Cell copy = read_cell(w, 14 - CH, CH);
     CHECK(!memcmp(&copy, &grain, sizeof grain));
     CHECK(chunk_at(w, 0, 0) == a && matter(w, 14, CH - 1) == M_AIR);

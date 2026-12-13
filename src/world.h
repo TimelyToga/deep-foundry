@@ -103,9 +103,21 @@ struct Chunk {
     bool dirty;  // Edited cells must be included in every save.
     bool packed; // The cache slot contains the current cells.
     uint32_t length, capacity, checksum;
+    // At most one old disk slot is pinned while an autosave reads it.
+    uint32_t spare_capacity,row;
+    int64_t spare_offset;
+    bool pinned;
     uint8_t sunlight[AREA/(TILE*TILE)]; // Exact solar transmission while evicted
     int64_t offset;
 };
+// One contiguous row per reusable disk slot. A zero length means the
+// live resident page owns the current state, or nothing needs saving.
+typedef struct {
+    Pos x,y;
+    uint64_t awake,pending;
+    int64_t offset;
+    uint32_t length,checksum;
+} DiskPage;
 typedef struct { Pos x,y; int size; Color color; } Burst;
 enum Terrain { PLANET, FLAT, EMPTY };
 // Transient, read-only observations. A paused cell cannot emit a pulse even
@@ -118,12 +130,15 @@ typedef struct {
 typedef struct {
     uint32_t seed, tick, frame;
     int terrain, gravity;
-    Chunk *table[HASH_SIZE], *head, *tail, *last;
+    Chunk **table,*head,*tail,*last;
+    int buckets,capacity;
     FILE *cache;
     uint8_t *cache_buf;
     int64_t cache_end;
+    DiskPage *directory;
+    int rows, archived;
     int resident, total, stored, active_blocks, active_cells;
-    bool io_error,creative;
+    bool io_error,creative,saving;
     Burst bursts[MAX_BURSTS];
     int burst_count;
     uint64_t changed, transitions;
@@ -151,7 +166,7 @@ void world_area(World *w,Pos left,Pos top,int width,int height);
 void world_trim(World *w,int budget);
 void world_maintain(World *w);
 bool world_pack(World *w,Chunk *ch,void *out,uint32_t *len);
-bool world_unpack(World *w,Pos x,Pos y,uint64_t awake,const void *data,uint32_t length);
+bool world_unpack(World *w,Pos x,Pos y,uint64_t awake,uint64_t pending,const void *data,uint32_t length);
 static inline Chunk *at(World *w,Pos x,Pos y){
     Chunk *a=w->last;
     Pos cx=div_floor(x,CH),cy=div_floor(y,CH);

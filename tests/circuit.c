@@ -169,7 +169,7 @@ static bool suspended(World *w) {
     world_free(w);
     world_init(w, 832, EMPTY);
     w->tick = tick;
-    CHECK(world_unpack(w, 0, 0, awake, packed, length));
+    CHECK(world_unpack(w, 0, 0, awake, 0, packed, length));
     for (int i = 1; i <= 24; i++) {
         run(w, 1);
         CHECK((read_cell(w, 17, 17).aux == 12) == (i == 5));

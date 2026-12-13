@@ -15,7 +15,7 @@ PNG_PATH := $(shell pkg-config --variable=libdir libpng)
 LDLIBS := $(LDLIBS) $(SDL_PATH)/libSDL2.a $(FT_PATH)/libfreetype.a $(PNG_PATH)/libpng.a -lbz2 -lz \
           $(filter-out -L% -lSDL2,$(shell pkg-config --static --libs sdl2))
 else
-LDLIBS := $(LDLIBS) $(shell pkg-config --libs $(PKGS)) -lz -lm
+LDLIBS := $(LDLIBS) $(shell pkg-config --libs $(PKGS)) -lz -lm -pthread
 endif
 SOURCES := $(sort $(wildcard src/*.c))
 OBJS := $(patsubst src/%.c,$(OUT)/%.o,$(SOURCES))

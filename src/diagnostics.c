@@ -1387,6 +1387,20 @@ static int selftest(App *a){
     new_game(a,2177,true,FLAT,9);simulate(a,380);VERIFY(inventory(g,P_WIRE)>0);
     VERIFY(save_slot(a,2));simulate(a,25);
     VERIFY(load_slot(a,2));VERIFY(g->s.used==237&&g->w.tick==380);
+    // Run the 90-second autosave boundary on the live application path.
+    int auto_id=a->slot;
+    a->prefs.auto_save=true;
+    g->s.p.elapsed=a->last_saved+2700;
+    uint64_t elapsed=g->s.p.elapsed;
+    render(a,0);
+    VERIFY(g->saving&&a->last_saved<elapsed&&a->pending_slot.played==elapsed);
+    simulate(a,40);
+    VERIFY(load_slot(a,auto_id)&&!g->saving&&g->s.p.elapsed==elapsed&&g->w.tick==380);
+    VERIFY(a->slots[auto_id].played==elapsed&&a->slots[auto_id].seed==2177);
+    VERIFY(autosave_slot(a));simulate(a,2);
+    VERIFY(save_slot(a,auto_id)&&!g->saving&&load_slot(a,auto_id)&&g->w.tick==382);
+    a->prefs.auto_save=false;
+    puts("Periodic save captured the correct tick. Manual save while writing took precedence.");
     tap(a,SDL_SCANCODE_N);VERIFY(a->panel==FLEET);
     render(a,.04);
     VERIFY(!circuit_input(a));

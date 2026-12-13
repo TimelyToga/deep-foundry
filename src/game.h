@@ -178,6 +178,7 @@ typedef struct {
     Network networks[MAX_BUILDINGS+1];
     int network_count;
     struct Factory *factory;
+    struct SaveTask *saving;
     int site_head[SITE_BUCKETS],site_next[MAX_BUILDINGS],placed[B_COUNT],free_hint;
     int full_warning, logistics_tick;
     Id drill_full;  // The first blocked material in the most recent drill stroke
@@ -310,6 +311,9 @@ int recipe_ticks(Game *g,Building *b,int recipe);
 int room_check(Game *g,Building *b,int *temp);
 void fire_room(Game *g,Building *b);
 void starter_line(Game *g,Pos x,Pos y);
+enum SaveResult { SAVE_IDLE, SAVE_BUSY, SAVE_FAILED, SAVE_DONE };
+bool start_autosave(Game *g,const char *path);
+enum SaveResult finish_autosave(Game *g,bool wait);
 bool save_game(Game *g,const char *path);
 bool load_game(Game *g,const char *path);
 void tick_production(Game *g);

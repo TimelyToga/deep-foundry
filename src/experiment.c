@@ -33,6 +33,7 @@ static bool take(App *a,Snapshot *s){
         if(fd<0){s->path[0]=0;return false;}
         close(fd);
     }
+    finish_slot(a,true);
     if(!save_game(a->g,s->path))return false;
     s->camera=a->cam;
     s->pulses=a->g->w.pulses;
@@ -63,6 +64,7 @@ bool experiment_reset(App *a,bool undo){
     if(!e||a->dragging||!a->g->s.p.sandbox)return false;
     Snapshot *s=undo?&e->undo:&e->start;
     if(!s->valid)return false;
+    finish_slot(a,true);
     if((!undo&&!take(a,&e->undo))||!load_game(a->g,s->path)){
         a->alert=180;
         return false;

@@ -179,7 +179,7 @@ static const Id ores[] = {M_CU_ORE, M_SN_ORE, M_FE_ORE, M_LI_ORE, M_SI_ORE, M_AL
 static bool depletion(Game *g) {
     int removed[MAT_COUNT] = {0};
     Cell cells[AREA];
-    for (int i = 0; i < HASH_SIZE; i++) {
+    for (int i = 0; i < g->w.buckets; i++) {
         for (Chunk *c = g->w.table[i]; c; c = c->hash_next) {
             if (!c->dirty) continue;
             Chunk original = {.x = c->x, .y = c->y, .c = cells};

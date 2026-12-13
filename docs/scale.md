@@ -35,9 +35,9 @@ Maximum mode also measures elapsed wall time. It reports the first tick, the fir
 
 The warm daylight sample skips the first 30 ticks of each noon period to allow two solar scan cycles. It covers 196 ticks. Compare its median, 95th percentile and peak with the 33.33 ms budget. The overall count of ticks over budget includes startup, night and recovery.
 
-## Starfall 1.9 on Apple silicon
+## Starfall 1.14 on Apple silicon
 
-A maximum run delivered 1,375,920 wire and used 581 MB peak resident memory including setup. Across 280 ticks, the slowest tick took 15.35 ms. The 196 warm daylight ticks had a 3.45 ms median and 4.62 ms 95th percentile. The checkpoint was 18,589,260 bytes. It took 79 ms CPU time to save and 201 ms to load.
+A maximum run delivered 1,375,920 wire and used 580 MB peak memory including setup. Across 280 ticks the slowest tick took 17.24 ms of wall time. The 196 warm daylight ticks had a 3.59 ms median and a 5.03 ms 95th percentile. The checkpoint was 18,589,372 bytes. It took 78.1 ms CPU time to save manually and 206.2 ms to load. The same [background save](saves.md) held up the simulation for 15.05 ms.
 
 An evicted chunk keeps 16 bytes that describe how sunlight travels through it. A solar panel can check its four strips without unpacking the roof. Active terrain still uses the current material at every depth. The power grid indexes generators, poles and banks by location. Drills use their wind-up time to read the next cutting face. They consume power and cut at the same rate as before.
 
@@ -45,7 +45,8 @@ For a separate rendering check, run `build/timtech --size 2304x1440 --bench`. Ea
 
 | Scene | Mean | 95th percentile | Ore during sample |
 | --- | ---: | ---: | ---: |
-| 65,536 sites with simplified conveyor lines | 2.98 ms | 4.17 ms | 147,420 |
-| Routes screen with 49,152 drones in 12 crews | 4.58 ms | 6.01 ms | 159,200 |
+| 65,536 sites with simplified conveyor lines | 3.26 ms | 4.73 ms | 147,420 |
+| Routes screen with 49,152 drones in 12 crews | 4.88 ms | 6.41 ms | 159,200 |
+| Routes screen with 98,304 drones in 12 crews | 5.53 ms | 7.13 ms | 157,456 |
 
 These scenes run separately. The 12 crews work at 98 sites. The Industrial test includes additional washing, smelting, fuel, water and waste handling on every line. Timings vary with the machine, the world and other work in progress.

@@ -52,6 +52,7 @@ int test_contracts(void);
 int test_refinery(void);
 int test_dispatch(void);
 int test_cache(void);
+int test_autosave(void);
 int test_reserves(void);
 int test_relays(void);
 int test_industrial(void);
@@ -69,7 +70,7 @@ int main(int argc,char **argv){
         {"Manufacturing",test_jobs},{"Logistics",test_factory},{"Refuel",test_refuel},{"Outposts",test_outpost},
         {"Settlement",test_settlement},{"Foundry",test_foundry},{"Ground",test_ground},{"Jam",test_jam},{"Dispatch",test_dispatch},
         {"Mill",test_mill},{"Refinery",test_refinery},{"Contracts",test_contracts},
-        {"Expedition",test_expedition},{"Landmarks",test_landmark},{"Cache",test_cache},{"Reserves",test_reserves},
+        {"Expedition",test_expedition},{"Landmarks",test_landmark},{"Cache",test_cache},{"Autosave",test_autosave},{"Reserves",test_reserves},
         {"Signals",test_relays},{"Worksites",test_worksites},{"Fieldwork",test_fieldwork},{"Drones",test_drones},{"Industrial",test_industrial},
         {"Opening",test_opening},{"Campaign",test_campaign}
     };

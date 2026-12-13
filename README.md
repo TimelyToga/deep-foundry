@@ -101,13 +101,13 @@ After **Remote construction** and **Quantum memory**, press **L** to [place a fa
 | F5 / F9 / Esc | Save, load, close panel or pause |
 | F6 / F7 / Shift+F7 / F8 | Set start, reset, undo reset, scope in creative worlds |
 
-Command also works for the Ctrl shortcuts on macOS. Main controls can be rebound in Settings. Expedition, Sandbox and Laboratory have independent autosaves. Use **Esc → Save world** for one of four manual slots. Autosaves run every 90 seconds of simulation time and on normal exit. On macOS, saves and blueprints live in `~/Library/Application Support/TimTech/Starfall/`.
+Command also works for the Ctrl shortcuts on macOS. Main controls can be rebound in Settings. Expedition, Sandbox and Laboratory have independent autosaves. Use **Esc → Save world** for one of four manual slots. [Autosaves](docs/saves.md) run in the background every 90 seconds of simulation time. Normal exit waits for the final save. On macOS, saves and blueprints live in `~/Library/Application Support/TimTech/Starfall/`.
 
 ![A view of the deep deposits and a buried station](docs/starfall/core.png)
 
 ## Simulation
 
-The world generates from a seed as you travel in either direction and in depth. Coordinates use 64-bit integers with a practical boundary near ±2⁴⁸ cells. Changes persist in 64 × 64 cell pages. Active blocks around the camera, the robot and interacting machines simulate at 30 Hz. Distant loose particles sleep, while factory production, power and transport continue. The building limit is 65,536 sites per world.
+The world generates from a seed as you travel in either direction and in depth. Coordinates use 64-bit integers with a practical boundary near ±2⁴⁸ cells. Changes persist in 64 × 64 cell pages. Active blocks around the camera, the robot and interacting machines simulate at 30 Hz. Distant loose particles sleep, while factory production, power and transport continue. The building limit is 65,536 sites per world. A save can contain up to 1,048,576 changed or active pages and 8 GiB of data.
 
 The material library covers solids, powders, liquids, gases and energy. It includes ore, concentrate, dust, ingot, melt and vapor forms, living colonies, photons, electrical components and fields. Heat, contact, gravity, pressure, density and charge affect the same editable cells used in the experiments.
 
@@ -133,6 +133,7 @@ TIMTECH_MEGA=1 build/check Settlement
 build/check Helios
 TIMTECH_HELIOS=1 build/check Settlement
 TIMTECH_HELIOS=boost build/check Mill
+TIMTECH_ARCHIVE=1 build/check Autosave
 make bench
 make sanitize
 make screenshots
@@ -140,4 +141,4 @@ make screenshots
 
 `make verify` runs the engine tests, synthetic input checks and hidden SDL loops. `make bench` measures simulation and CPU rendering without display presentation or audio. The 20,000 and 65,536 site render tests use real ore, steam, generation and transport with simplified machine footprints. The Industrial test checks every footprint and includes power loss and a save. See [the 65,536-site trial](docs/scale.md).
 
-For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.13 loads saves from 1.0 through 1.12. Existing orders and devices keep their settings. New automation options start off. Older versions cannot open a 1.13 save. Keep a copy before opening an old world if you plan to run the older app again.
+For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.14 loads saves from 1.0 through 1.13. Existing orders and devices keep their settings. New automation options start off. The 1.13 app has lower size limits. Earlier versions cannot open a 1.14 save. Keep a copy before opening an old world if you plan to run the older app again.

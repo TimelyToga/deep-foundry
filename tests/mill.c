@@ -76,7 +76,7 @@ static bool prepare(Game *g, bool dawn) {
 static bool depletion(Game *g) {
     int removed[MAT_COUNT] = {0};
     Cell cells[AREA];
-    for (int i = 0; i < HASH_SIZE; i++) {
+    for (int i = 0; i < g->w.buckets; i++) {
         for (Chunk *c = g->w.table[i]; c; c = c->hash_next) {
             if (!c->dirty) continue;
             Chunk original = {.x = c->x, .y = c->y, .c = cells};

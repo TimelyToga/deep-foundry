@@ -401,7 +401,7 @@ static void runner(App *a){
             yy-=45;
         }
     }
-    if(a->notify>0){right_text(c,c->w-22,yy+6,BOLD,17,CYAN,"World saved");yy-=26;}
+    if(a->g->saving||a->notify>0){right_text(c,c->w-22,yy+6,BOLD,17,CYAN,a->g->saving?"Saving world":"World saved");yy-=26;}
     if(a->prefs.fps){
         char fps[128];
         snprintf(fps,sizeof(fps),"%.0f fps    %.1f ms   /   %d active   %d pages",a->fps,a->ms,g->w.active_cells,g->w.resident);
