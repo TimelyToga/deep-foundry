@@ -203,6 +203,8 @@ void dawn_view(App *a,int k);
 void dawn_panel(App *a,Rect r);
 void routes_view(App *a,int mark);
 void routes_panel(App *a,Rect area);
+void service_view(App *a,int mark);
+void service_panel(App *a,Rect area);
 void open_land_outpost(App *a,int k);
 void open_mining_plan(App *a);
 void mining_plan_panel(App *a,Rect r);

@@ -6,6 +6,7 @@
 #include "crown.h"
 #include "procure.h"
 #include "freight.h"
+#include "service.h"
 #include "contracts.h"
 #include "convoy.h"
 #include "studies.h"
@@ -207,7 +208,25 @@ static bool probe_scene(App *a,const char *name){
         if(id==P_BATTERY&&strstr(name,"low"))continue;
         if(plan.cost[id])gain(g,id,plan.cost[id]);
     }
-    probe_view(a,0,M_TI_ORE);
+    if(strstr(name,"fuel")){
+        probe_plan(g,0,M_TI_ORE,&plan);
+        if(send_probe(g,&plan))return false;
+        simulate(a,3);
+        Building *gen=building_at(g,plan.generator.x,plan.generator.y);
+        Building *b=building_at(g,plan.depot.x,plan.depot.y);
+        if(!b||!gen||stock_add(b,M_TI_ORE,3)!=3)return false;
+        stock_take(gen,M_OIL,32);
+        gen->fuel=0;
+        gain(g,P_BATTERY,5);p->reserve_packs=2;
+        gain(g,M_OIL,64);gain(g,P_DRONE,1);
+        simulate(a,60);
+        if(strstr(name,"auto")){
+            if(set_tender(g,(int)(b-g->s.buildings),true))return false;
+            simulate(a,70);
+        }
+        if(strstr(name,"done"))simulate(a,120);
+        service_view(a,0);
+    }else probe_view(a,0,M_TI_ORE);
     return true;
 }
 static bool study_scene(App *a,const char *name){
@@ -969,6 +988,7 @@ static void tap_at(App *a,int x,int y){
 #include "../tests/traffic_input.h"
 #include "../tests/lift_input.h"
 #include "../tests/probe_input.h"
+#include "../tests/service_input.h"
 #include "../tests/study_input.h"
 #include "../tests/grid_input.h"
 #include "../tests/descent_input.h"
@@ -1299,6 +1319,7 @@ static int selftest(App *a){
     VERIFY(!traffic_input(a));
     VERIFY(!lift_input(a));
     VERIFY(!probe_input(a));
+    VERIFY(!service_input(a));
     VERIFY(!study_input(a));
     VERIFY(!grid_input(a));
     VERIFY(!descent_input(a));
@@ -1331,7 +1352,7 @@ int game_diagnostics(App *a,const char *capture,const char *image,const char *ga
             "descent","descentready","descentbuilt","lampon","lampoff",
             "borewide","borelivefreight","programmine","portship0guardfleet","keepcrew",
             "bore","borelive","borepick","borelow","borelocked","power","powerempty","powerlarge","programtree","programstation",
-            "probe","probelow","probeempty","program","programrun","programlow","programempty","programbay","programbaywide",
+            "probe","probelow","probeempty","probefuel","probefuelauto","probefuelautodone","program","programrun","programlow","programempty","programbay","programbaywide",
             "lifts","liftstation","liftbay","liftbaywide","liftlow","liftempty","convoy","convoyrun","convoylow","convoyempty",
             "land2moon","land2ruins","land3panelonline","land0panelreset","land1panelonlinenext","twin","twinnight",
             "relay0","relay2","relay7","signals","relay2online","drones","wings","working","dronefield"};

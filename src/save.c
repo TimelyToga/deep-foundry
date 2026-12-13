@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "game.h"
+#include "service.h"
 #include "labs.h"
 #include "relay.h"
 #include "drones.h"
@@ -158,6 +159,9 @@ static bool validate_game(Game *g) {
         b->y <= -LIMIT || b->y >= LIMIT || b->x%TILE || b->y%TILE || !valid_stack(b->cargo))
       return false;
     if (b->kind==B_ELEVATOR && b->progress>LIFT_CHARGE)return false;
+    if (b->kind==B_DEPOT && !b->ghost && (b->tender>TENDER_OFF ||
+        b->service_time>TENDER_SECONDS || (b->service_time && b->tender!=TENDER_ON) ||
+        (b->tender && (p->sandbox || !p->tech[T_DRONES] || !p->tech[T_ORGANIC])))) return false;
     if (b->ghost && (b->target>1 || (b->target==1 && !p->tech[T_ROBOTICS]) ||
         b->level || b->progress>=ITEM_COUNT || !b->kind || p->sandbox))return false;
     for (int j = 0; j < STOCK; j++)

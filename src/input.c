@@ -165,7 +165,7 @@ void leave_panel(App *a){
     else if(a->panel==DISPATCHER&&a->tab==7&&a->sub==2){
         a->sub=a->focus;a->scroll=0;a->search[0]=0;a->editing=false;
     }else if(a->panel==DISPATCHER&&a->tab==6)choose_wing(a,a->detail,a->selected);
-    else if(a->panel==DISPATCHER&&a->tab==5)choose_wing(a,a->detail,0);
+    else if(a->panel==DISPATCHER&&(a->tab==5||a->tab==8))choose_wing(a,a->detail,0);
     else if(a->panel==DISPATCHER&&(a->tab==4||a->tab==7))open_panel(a,DISPATCHER);
     else open_panel(a,CLOSED);
 }

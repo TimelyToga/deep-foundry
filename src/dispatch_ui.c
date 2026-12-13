@@ -396,6 +396,7 @@ static void target_detail(App *a,Rect r,bool fuel_queued){
 }
 
 void dispatch_panel(App *a,Rect area){
+    if(a->tab==8){service_panel(a,area);return;}
     if(a->tab==7){bore_panel(a,area);return;}
     if(a->tab==6){probe_panel(a,area);return;}
     if(a->tab==5){routes_panel(a,area);return;}
@@ -453,10 +454,20 @@ void dispatch_panel(App *a,Rect area){
         }else snprintf(sum,sizeof sum,"%llu shipments",(unsigned long long)g->s.p.shipments);
     }
     if(a->tab==3&&planet){
-        if(button(a,(Rect){start,area.y,min_i(126,end-start),38},"Routes",CYAN,false)){
+        bool service=unlocked(g,T_DRONES)&&unlocked(g,T_ORGANIC);
+        int routes=service?min_i(126,(end-start-6)/2):min_i(126,end-start);
+        if(button(a,(Rect){start,area.y,routes,38},"Routes",CYAN,false)){
             routes_view(a,a->detail);return;
         }
-        start+=136;
+        start+=routes+6;
+        if(service){
+            Rect fuel={start,area.y,min_i(115,end-start),38};
+            if(button(a,fuel,g->stranded?"Fuel !":"Fuel",g->stranded?GOLD:BLUE,g->stranded>0)){
+                service_view(a,a->detail);return;
+            }
+            if(over(a,fuel))tip(a,"Fuel service","Check underground depots for stranded cargo and fit automatic oil delivery.");
+            start+=fuel.w+8;
+        }
     }
     if(!a->tab&&planet){
         int bw=min_i(132,end-start-94);

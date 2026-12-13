@@ -13,7 +13,10 @@ typedef struct {
     bool disabled,ghost;
     Stack slots[STOCK]; // local storage. Pullers can take completed products.
     Stack cargo;
-    int progress, target, fuel, energy, signal, counter;
+    int progress, target;
+    union { int fuel; int service_time; }; // Independent of the normal depot transfer clock.
+    int energy, signal;
+    union { int counter; int tender; }; // B_DEPOT stores its fuel service setting here.
     int status, network, fraction; // satisfaction 0..100
     uint64_t made;
 } Building;
@@ -195,6 +198,7 @@ typedef struct {
     int computer,study_rate,study_status,study_recipe;
     int wing_status[MAX_MARKS],wing_dock[MAX_MARKS];
     unsigned wing_demand;
+    int stranded; // Number of unpowered fuel stations with cargo at the last check.
 } Game;
 extern const int dx[4],dy[4];
 enum {D_IDLE,D_HOLD,D_STOCKED,D_RUNNING,D_BUSY,D_STATION,D_MISSING,D_FUEL,D_ASSEMBLER,D_FULL,D_OFF};
