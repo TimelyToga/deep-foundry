@@ -8,8 +8,8 @@
     <key>CFBundleIdentifier</key><string>com.timothyblumberg.timtech.starfall</string>
     <key>CFBundleExecutable</key><string>TimTech</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleVersion</key><string>15</string>
-    <key>CFBundleShortVersionString</key><string>1.14.0</string>
+    <key>CFBundleVersion</key><string>16</string>
+    <key>CFBundleShortVersionString</key><string>1.14.1</string>
     <key>CFBundleIconFile</key><string>TimTech.icns</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.simulation-games</string>
     <key>NSHighResolutionCapable</key><true/>

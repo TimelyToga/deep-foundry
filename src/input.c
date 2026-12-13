@@ -269,13 +269,52 @@ static void viewport(App *a){
     Camera *c=&a->cam;int z=c->zoom;
     c->x=clamp(c->x,-LIMIT+8192,LIMIT-8192);
     c->y=clamp(c->y,-LIMIT+8192,LIMIT-8192);
-    c->left=(Pos)round(c->x-view_center(a)/z);
-    c->top=(Pos)round(c->y-a->screen.h*.5/z);
+    c->center_x=view_center(a);
+    // Clip at display-pixel precision. Floor division keeps the two sides
+    // of zero and negative chunk boundaries identical.
+    Pos x=llround(c->x*z-c->center_x),y=llround(c->y*z-a->screen.h*.5);
+    c->left=div_floor(x,z);c->crop_x=mod(x,z);
+    c->top=div_floor(y,z);c->crop_y=mod(y,z);
     a->wx=cursor_x(a);a->wy=cursor_y(a);
 }
 bool descending(App *a){
     return holding(a,DOWN)||held(a,SDL_SCANCODE_DOWN);
 }
+// The collision system tests the floor of the feet coordinate. Fractional
+// gravity accumulates even on level ground. It must never drive the camera.
+static double feet(const Robot *r){return r->grounded?floor(r->y):r->y;}
+
+static void present_motion(App *a,double dt,bool stepped){
+    Camera *c=&a->cam;
+    const Game *g=a->g;
+    const Robot *b=&g->s.bot;
+    bool reset=!c->sampled||c->dives!=g->s.p.dives||c->tick!=g->s.p.elapsed;
+    if(reset||stepped)c->previous=*b;
+    c->sampled=true;c->tick=g->s.p.elapsed;c->dives=g->s.p.dives;
+    double alpha=clamp(a->accum,0,1);
+    const Robot *from=&c->previous;
+    Robot *r=&c->pose;
+    *r=*b;
+    r->x=from->x+(b->x-from->x)*alpha;
+    r->y=feet(from)+(feet(b)-feet(from))*alpha;
+    r->gait=from->gait+(b->gait-from->gait)*alpha;
+    r->vx=from->vx+(b->vx-from->vx)*alpha;
+    r->vy=b->grounded?0:from->vy+(b->vy-from->vy)*alpha;
+    if(c->detached||g->s.p.sandbox){c->following=false;return;}
+    double tx=r->x-fmin(14.,42./c->zoom),ty=r->y-13;
+    if(!c->following||reset){c->target_x=tx;c->target_y=ty;}
+    c->following=true;
+    // Exact exponential response to a linearly moving target. Following the
+    // newest tick instead would pull backwards between each pair of ticks.
+    if(dt>0&&(!a->paused||stepped)){
+        double s=dt*(a->prefs.reduced?26.:13.),decay=exp(-s),k=1-decay;
+        double drift=k/s-decay;
+        c->x+=clamp(tx-c->x,-480,480)*k-(tx-c->target_x)*drift;
+        c->y+=clamp(ty-c->y,-480,480)*k-(ty-c->target_y)*drift;
+    }
+    c->target_x=tx;c->target_y=ty;
+}
+
 static void advance(App *a,double dt){
     Game *g=a->g;
     bool free=a->panel==CLOSED&&!a->editing&&!a->in.ctrl;
@@ -308,12 +347,16 @@ static void advance(App *a,double dt){
     g->auto_cell=a->prefs.auto_cell;
     g->view_x=(Pos)a->cam.x;g->view_y=(Pos)a->cam.y;
     static const double speed[]={.25,1.,2.,4.};
-    if(!a->paused)a->accum+=dt*30*speed[a->speed];else a->accum=a->step?1:0;
+    bool stepped=a->paused&&a->step;
+    if(!a->paused)a->accum+=dt*30*speed[a->speed];
+    else if(stepped)a->accum=1;
     a->step=false;
     int n=0;
     while(a->accum>=1&&n++<8){
         int before=g->s.p.dives,limit=brush_limit(a);
+        a->cam.previous=g->s.bot;
         tick_game(g,sandbox?0:ax,sandbox?0:ay,!sandbox&&up);
+        a->cam.tick=g->s.p.elapsed;
         if(!sandbox&&a->radius==limit&&brush_limit(a)>limit)a->radius=brush_limit(a);
         if(!sandbox&&before!=g->s.p.dives){
             a->cam.detached=g->remote_view=false;
@@ -334,13 +377,7 @@ static void advance(App *a,double dt){
             a->trip_item=0;
         }
     }
-    if(!a->cam.detached&&!sandbox){
-        Robot *b=&g->s.bot;
-        double tx=b->x-14,ty=b->y-13;
-        if(a->cam.zoom>4)tx+=10;
-        double t=1-exp(-dt*(a->prefs.reduced?24:11));
-        a->cam.x+=clamp(tx-a->cam.x,-480,480)*t;a->cam.y+=clamp(ty-a->cam.y,-480,480)*t;
-    }
+    if(!sandbox)present_motion(a,dt,stepped);
     if(g->victory){g->victory=0;open_panel(a,CLOSED);push_page(a,ENDING);}
     if(g->new_tier){
         a->transition=220;a->seen_stage=rank_of(g);g->new_tier=0;

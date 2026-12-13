@@ -32,9 +32,16 @@ typedef struct {
 typedef struct {
     int zoom; // integer pixels per cell
     double x,y;
-    Pos left,top; // cell at the top left
+    Pos left,top; // first cell, possibly clipped along its upper and left edges
+    int crop_x,crop_y;
     bool detached;
     int shake;
+    // Presentation only. Physics, mining range and saves use the authoritative robot.
+    Robot previous,pose;
+    double target_x,target_y,center_x;
+    uint64_t tick;
+    int dives;
+    bool sampled,following;
 } Camera;
 typedef struct {
     float volume,music,sfx;
@@ -119,10 +126,14 @@ typedef struct App {
 static inline bool key(App *a,int k){return k>0&&k<SDL_NUM_SCANCODES&&a->in.pressed[k];}
 static inline bool held(App *a,int k){return k>0&&k<SDL_NUM_SCANCODES&&a->in.down[k];}
 static inline bool over(App *a,Rect r){return inside(r,a->in.mx,a->in.my);}
-static inline Pos cursor_x(App *a){return a->cam.left+a->in.mx/a->cam.zoom;}
-static inline Pos cursor_y(App *a){return a->cam.top+a->in.my/a->cam.zoom;}
-static inline int sx(App *a,Pos x){return (int)((x-a->cam.left)*a->cam.zoom);}
-static inline int sy(App *a,Pos y){return (int)((y-a->cam.top)*a->cam.zoom);}
+static inline Pos cursor_x(App *a){return a->cam.left+div_floor(a->in.mx+a->cam.crop_x,a->cam.zoom);}
+static inline Pos cursor_y(App *a){return a->cam.top+div_floor(a->in.my+a->cam.crop_y,a->cam.zoom);}
+static inline int sx(App *a,Pos x){return (int)((x-a->cam.left)*a->cam.zoom)-a->cam.crop_x;}
+static inline int sy(App *a,Pos y){return (int)((y-a->cam.top)*a->cam.zoom)-a->cam.crop_y;}
+static inline const Robot *display_robot(const App *a){
+    const Camera *c=&a->cam;
+    return c->sampled&&c->tick==a->g->s.p.elapsed&&c->dives==a->g->s.p.dives?&c->pose:&a->g->s.bot;
+}
 
 void setup(App *a,const char *assets,const char *folder,int w,int h);
 void teardown(App *a);

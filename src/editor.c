@@ -1322,9 +1322,9 @@ static void preview_stamp(App *a) {
     int u = sx(a, p.x), v = sy(a, p.y);
     border(c, u - 1, v - 1, w + 2, h + 2, CYAN);
     if (n && !a->grid && a->overlay != BLOCKS) {
-        for (int i = mod(-a->cam.left, TILE) * z; i < c->w; i += TILE * z)
+        for (int i = mod(-a->cam.left, TILE) * z - a->cam.crop_x; i < c->w; i += TILE * z)
             shade(c, i, 0, 1, c->h, BLUE, 44);
-        for (int j = mod(-a->cam.top, TILE) * z; j < c->h; j += TILE * z)
+        for (int j = mod(-a->cam.top, TILE) * z - a->cam.crop_y; j < c->h; j += TILE * z)
             shade(c, 0, j, c->w, 1, BLUE, 44);
     }
     if (a->in.ctrl && !g->s.p.sandbox) {

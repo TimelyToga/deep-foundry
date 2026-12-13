@@ -52,7 +52,10 @@ static Painter *prepare_paint(App *a){
             fprintf(stderr,"Cannot read the TimTech robot at %s\n",path);exit(1);
         }
     }
-    int w=(a->screen.w+a->cam.zoom-1)/a->cam.zoom,h=(a->screen.h+a->cam.zoom-1)/a->cam.zoom;
+    int z=a->cam.zoom;
+    // A partially visible cell on either side. Keep the buffer size stable
+    // across the whole pan so crossing a pixel never reallocates a layer.
+    int w=(a->screen.w+2*z-2)/z,h=(a->screen.h+2*z-2)/z;
     if(w!=a->view.w||h!=a->view.h){
         dispose(&a->view);a->view=canvas(w,h);
         free(p->cells);free(p->lights);free(p->chunks);
@@ -170,8 +173,9 @@ static void lighting(App *a,PaintPass *frame){
     memset(p->lights,0,(size_t)lw*p->lh*sizeof(Light));
     paint_bands(frame,light_sources);
     Game *g=a->g;
-    if(!g->s.p.sandbox&&fabs(g->s.bot.x-a->cam.x)<c->w &&fabs(g->s.bot.y-a->cam.y)<c->h)
-        radiance(p,(int)(g->s.bot.x-a->cam.left),(int)(g->s.bot.y-a->cam.top)-11,0xffebc7,245);
+    const Robot *r=display_robot(a);
+    if(!g->s.p.sandbox&&fabs(r->x-a->cam.x)<c->w&&fabs(r->y-a->cam.y)<c->h)
+        radiance(p,(int)round(r->x-a->cam.left),(int)round(r->y-a->cam.top)-11,0xffebc7,245);
     if(g->s.used){
         for(Pos y=snap(a->cam.top);y<a->cam.top+c->h;y+=TILE)
         for(Pos x=snap(a->cam.left);x<a->cam.left+c->w;x+=TILE){
@@ -335,11 +339,14 @@ static void shade_band(void *context,size_t band){
         }
     }
 }
-static void sprite(Canvas *c,Painter *p,int x,int y,int row,int frame,bool flip,bool flash){
+static void sprite(Canvas *c,Painter *p,int x,int y,int z,int row,int frame,bool flip,bool flash){
     const Color *src=p->robot+frame*16+row*20*p->rw;
+    // These four poses lower the whole helmet by a cell. Keep the torso
+    // anchored and let the knees and feet absorb the stride instead.
+    bool low=(row==1&&(frame==1||frame==4))||(!row&&(frame==2||frame==3));
     for(int j=0;j<20;j++)for(int i=0;i<16;i++){
-        Color v=src[j*p->rw+(flip?15-i:i)];
-        if(v>>24)px(c,x+i,y+j,flash?mix(v,0xff6157,150):v&0xffffff);
+        Color v=src[(j+(low&&j<15))*p->rw+(flip?15-i:i)];
+        if(v>>24)box(c,x+i*z,y+j*z,z,z,flash?mix(v,0xff6157,150):v&0xffffff);
     }
 }
 // Work in the already-resolved cell buffer so a headlamp never loads chunks
@@ -347,7 +354,7 @@ static void sprite(Canvas *c,Painter *p,int x,int y,int row,int frame,bool flip,
 // pixel at the far edge. Windows transmit the beam, fluids scatter it.
 static void headlamp(App *a,Painter *p){
     Game *g=a->g;
-    Robot *r=&g->s.bot;
+    const Robot *r=display_robot(a);
     Canvas *c=&a->view;
     if(g->s.p.sandbox||!unlocked(g,T_HARVEST)||a->overlay!=NORMAL||
        fabs(r->x-a->cam.x)>c->w||fabs(r->y-a->cam.y)>c->h)return;
@@ -396,48 +403,52 @@ static void headlamp(App *a,Painter *p){
 }
 static void robot(App *a,Painter *p){
     Game *g=a->g;
-    Robot *r=&g->s.bot;
+    const Robot *r=display_robot(a);
     if(g->s.p.sandbox||fabs(r->x-a->cam.x)>a->view.w+32||fabs(r->y-a->cam.y)>a->view.h+32)return;
-    Canvas *c=&a->view;
-    int x=(int)round(r->x-a->cam.left)-8,y=(int)round(r->y-a->cam.top)-20;
-    int f=(int)(a->time*4)%6,row=0,arm=1,bob=f==2||f==3;
-    if(r->flight){row=5;f=(int)(a->time*12)%3;arm=2;bob=0;}
-    else if(!r->grounded){row=r->vy<0?2:3;f=(int)(a->time*8)%2;arm=row==2?15:2;bob=0;}
-    else if(fabs(r->vx)>.15){row=1;f=(int)(r->gait/3)%6;arm=2;bob=f==1||f==4;}
+    Canvas *c=&a->screen;
+    int z=a->cam.zoom;
+    // Round the difference once. Two independently rounded world positions
+    // would move in opposite directions even on a perfectly level run.
+    int x=(int)round((r->x-a->cam.x)*z+a->cam.center_x)-8*z;
+    int y=(int)round((r->y-a->cam.y)*z+c->h*.5)-20*z;
+    int f=(int)(a->time*4)%6,row=0,arm=1;
+    if(r->flight){row=5;f=(int)(a->time*12)%3;arm=2;}
+    else if(!r->grounded){row=r->vy<0?2:3;f=(int)(a->time*8)%2;arm=row==2?15:2;}
+    else if(fabs(r->vx)>.15){row=1;f=(int)fmod(r->gait/3,6);arm=2;}
     bool aim=r->tool||(!a->in.ui&&a->page==RUNNING&&a->panel==CLOSED&&(a->in.left||a->in.right));
-    bool flip=aim?a->wx<r->x:!r->facing;
-    int ox=x+(flip?6:9),oy=y+12+bob;
+    int tx=sx(a,a->wx)+z/2,ty=sy(a,a->wy)+z/2;
+    bool flip=aim&&abs(tx-x-8*z)>z?tx<x+8*z:!r->facing;
+    int ox=x+(flip?6:9)*z,oy=y+12*z;
     if(aim){
-        double angle=atan2(a->wy-a->cam.top-oy,fabs((double)(a->wx-a->cam.left-ox)));
+        double angle=atan2(ty-oy,fabs((double)(tx-ox)));
         arm=(int)round(angle*8/3.14159265)&15;
     }
     if(r->flight){
-        int sx=x+(flip?12:3);
-        sprite(c,p,sx-8,y+16,9,(int)(a->time*16)%4,flip,false);
-        glow(c,sx,y+20,12,0xffbe52,75);
+        int plume=x+(flip?12:3)*z;
+        sprite(c,p,plume-8*z,y+16*z,z,9,(int)(a->time*16)%4,flip,false);
+        glow(c,plume,y+20*z,12*z,0xffbe52,75);
     }
-    if(r->grounded)shade(c,x+3,y+20,10,1,0x081424,95);
-    if(r->shield>30&&r->damage)ring(c,x+8,y+11,13,0x87dbff);
+    if(r->grounded)shade(c,x+3*z,y+20*z,10*z,z,0x081424,95);
+    if(r->shield>30&&r->damage)ring(c,x+8*z,y+11*z,13*z,0x87dbff);
     bool flash=r->damage>0&&(r->damage%5)<3;
-    sprite(c,p,ox-(flip?7:8),oy-10,8,arm,flip,flash);
-    sprite(c,p,x,y,row,f,flip,flash);
-    sprite(c,p,ox-(flip?7:8),oy-10,7,arm,flip,flash);
-    glow(c,x+(flip?5:11),y+9,6,0x86fefe,68);
+    sprite(c,p,ox-(flip?7:8)*z,oy-10*z,z,8,arm,flip,flash);
+    sprite(c,p,x,y,z,row,f,flip,flash);
+    sprite(c,p,ox-(flip?7:8)*z,oy-10*z,z,7,arm,flip,flash);
+    glow(c,x+(flip?5:11)*z,y+9*z,6*z,0x86fefe,68);
     if(unlocked(g,T_HARVEST)){
-        int lamp=x+(flip?4:10),top=y+5+bob;
-        box(c,lamp-1,top-1,4,3,0x172333);
-        box(c,lamp,top-1,2,2,0xe69442);
-        box(c,lamp,top,2,1,0xffffc9);
-        glow(c,lamp+1,top,6,0xffc760,108);
+        int lamp=x+(flip?4:10)*z,top=y+5*z;
+        box(c,lamp-z,top-z,4*z,3*z,0x172333);
+        box(c,lamp,top-z,2*z,2*z,0xe69442);
+        box(c,lamp,top,2*z,z,0xffffc9);
+        glow(c,lamp+z,top,6*z,0xffc760,108);
     }
-    if(aim&&r->tool&&fabs(a->wx-r->x)<c->w*2&&fabs(a->wy-r->y)<c->h*2){
-        int tx=(int)(a->wx-a->cam.left),ty=(int)(a->wy-a->cam.top);
-        int n=(int)hypot(tx-ox,ty-oy);
+    if(aim&&r->tool&&abs(tx-ox)<c->w*2&&abs(ty-oy)<c->h*2){
+        int n=(int)(hypot(tx-ox,ty-oy)/z);
         for(int i=5;i<n;i++){
             int u=ox+(tx-ox)*i/n,v=oy+(ty-oy)*i/n;
-            dot(c,u,v,0x88fcff,(i+g->w.tick)%8==1?255:126);
+            shade(c,u-z/2,v-z/2,z,z,0x88fcff,(i+g->w.tick)%8==1?255:126);
         }
-        glow(c,tx,ty,7,0x7efeff,143);
+        glow(c,tx,ty,7*z,0x7efeff,143);
     }
 }
 static void draw_sites(App *a,Canvas *c,Pos begin,Pos end){
@@ -543,19 +554,23 @@ static inline void expand_row(Color *restrict dest,const Color *src,int width,in
     for(int i=0;i<n;i++)for(int k=0;k<z;k++)dest[i*z+k]=src[i];
     for(int i=n*z;i<width;i++)dest[i]=src[n];
 }
-static void magnify(Canvas *c,Canvas *source,int z){
+static void magnify(Canvas *c,Canvas *source,int z,int crop_x,int crop_y){
     if(z==1){
         memcpy(c->pixels,source->pixels,(size_t)c->w*c->h*sizeof(Color));
         return;
     }
-    for(int j=0;j<c->h;j+=z){
-        Color *row=c->pixels+c->w*j,*src=source->pixels+(j/z)*source->w;
+    int first=crop_x?z-crop_x:0,w=c->w-first;
+    for(int j=-crop_y;j<c->h;j+=z){
+        int y=max_i(0,j);
+        Color *row=c->pixels+c->w*y,*src=source->pixels+((j+crop_y)/z)*source->w;
+        for(int i=0;i<first;i++)row[i]=src[0];
+        if(first)src++;
         // Constant repeat counts let the compiler vectorize the common zoom levels.
-        if(z==2)expand_row(row,src,c->w,2);
-        else if(z==3)expand_row(row,src,c->w,3);
-        else if(z==4)expand_row(row,src,c->w,4);
-        else expand_row(row,src,c->w,z);
-        for(int dy=1;dy<z&&j+dy<c->h;dy++)memcpy(row+dy*c->w,row,c->w*sizeof(Color));
+        if(z==2)expand_row(row+first,src,w,2);
+        else if(z==3)expand_row(row+first,src,w,3);
+        else if(z==4)expand_row(row+first,src,w,4);
+        else expand_row(row+first,src,w,z);
+        for(int k=y+1;k<j+z&&k<c->h;k++)memcpy(c->pixels+k*c->w,row,c->w*sizeof(Color));
     }
 }
 static void circuit_marks(App *a,Painter *p){
@@ -567,7 +582,7 @@ static void circuit_marks(App *a,Painter *p){
         for(int i=0;i<a->view.w;i++){
             Cell v=row[i];
             if(v.id!=M_DIODE&&v.id!=M_PUMP&&v.id!=M_SUNSTONE&&v.id!=M_SOLAR&&v.id!=M_MIRROR&&v.id!=M_COPY)continue;
-            int x=i*z+z/2,y=j*z+z/2,s=(z-1)/2;
+            int x=i*z+z/2-a->cam.crop_x,y=j*z+z/2-a->cam.crop_y,s=(z-1)/2;
             if(v.id==M_MIRROR){
                 int t=circuit_turn(v)?1:-1;
                 line(c,x-s,y-s*t,x+s,y+s*t,0x31425b);continue;
@@ -575,7 +590,7 @@ static void circuit_marks(App *a,Painter *p){
             int d=circuit_facing(v);
             if(d<0)continue;
             bool jam=(v.id==M_PUMP||v.id==M_COPY)&&circuit_setting(v)&&v.vy;
-            if(jam)border(c,i*z,j*z,z,z,RED);
+            if(jam)border(c,x-z/2,y-z/2,z,z,RED);
             Color ink=jam?RED:v.id==M_SOLAR&&!v.aux?WHITE:0x162034;
             for(int n=0;n<1+(v.id==M_DIODE&&circuit_setting(v)==GATE_CROSS);n++){
                 int u=dx[d],w=dy[d],m=s-1;
@@ -641,16 +656,16 @@ void paint_world(App *a){
     if(a->g->placed[B_COMPUTER])hologram_draw(a);
     if(a->g->placed[B_ELEVATOR])lift_fx(a);
     flotilla_draw(a);
-    robot(a,p);
     particles(a);
-    magnify(&a->screen,c,a->cam.zoom);
+    magnify(&a->screen,c,a->cam.zoom,a->cam.crop_x,a->cam.crop_y);
+    robot(a,p);
     circuit_marks(a,p);
     if(a->overlay==BLOCKS||a->grid||(a->tool==BUILD&&a->panel==CLOSED&&a->page==RUNNING)){
         int step=a->overlay==BLOCKS?CH:TILE;
         int alpha=a->overlay==BLOCKS?100:48;
-        for(int i=mod(-left,step)*a->cam.zoom;i<a->screen.w;i+=step*a->cam.zoom)
+        for(int i=mod(-left,step)*a->cam.zoom-a->cam.crop_x;i<a->screen.w;i+=step*a->cam.zoom)
             shade(&a->screen,i,0,1,a->screen.h,0x89cee9,alpha);
-        for(int j=mod(-top,step)*a->cam.zoom;j<a->screen.h;j+=step*a->cam.zoom)
+        for(int j=mod(-top,step)*a->cam.zoom-a->cam.crop_y;j<a->screen.h;j+=step*a->cam.zoom)
             shade(&a->screen,0,j,a->screen.w,1,0x89cee9,alpha);
     }
 }
