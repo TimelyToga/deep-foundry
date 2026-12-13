@@ -1,0 +1,33 @@
+static int industry_input(App *a){
+    Game *g=a->g;Progress *p=&g->s.p;
+    int w=bound(a->screen.w-92,984,1184),h=bound(a->screen.h-80,616,812);
+    int x=(a->screen.w-w)/2+22,y=(a->screen.h-h)/2+74;
+    int end=x+w-44,bottom=y+h-119,left=(w-44)*56/100;
+    VERIFY(scene(a,"keepcrew"));a->paused=true;
+    render(a,0);
+    VERIFY(a->panel==SUPPLIES&&p->keep_hub_crew);
+    tap_at(a,x+left-57,y+63);VERIFY(!p->keep_hub_crew);
+    SupplyBill bill;
+    VERIFY(manifest_bill(g,MAN_HUB,MINING_HUB,&bill)&&!shortfall(g,&bill,P_DRONE));
+    tap_at(a,x+left-57,y+63);
+    VERIFY(p->keep_hub_crew&&manifest_bill(g,MAN_HUB,MINING_HUB,&bill)&&shortfall(g,&bill,P_DRONE)==8);
+    tap_at(a,end-236,bottom-55);render(a,0);
+    VERIFY(a->modal&&a->bench_review.held[M_STEAM]==6&&a->bench_review.held[P_ARM]==4);
+    tap_at(a,end-87,bottom-45);
+    VERIFY(!a->modal&&g->s.job_count==1&&inventory(g,P_DRONE)==16&&inventory(g,M_STEAM)==12);
+    simulate(a,145);
+    VERIFY(!g->s.job_count&&inventory(g,P_DRONE)==24&&deliver(g)&&inventory(g,P_DRONE)==8);
+    VERIFY(!p->keep_hub_crew&&p->tier==MINING_HUB+1);
+    open_panel(a,DISPATCHER);a->tab=0;render(a,0);
+    tap_at(a,end-18,y+16);VERIFY(p->reserve_packs==1&&!p->reserve_steam);
+    tap_at(a,end-99,y+16);tap_at(a,end-18,y+16);
+    VERIFY(p->reserve_packs==1&&p->reserve_steam==8&&spare_steam(g)==4);
+    tap_at(a,end-190,y+16);VERIFY(!p->reserve_steam&&p->reserve_packs==1);
+    new_game(a,2177,false,PLANET,-1);memset(p->tech,1,T_LOGISTICS+1);
+    p->tier=1;a->paused=true;
+    tap(a,SDL_SCANCODE_J);VERIFY(a->panel==DISPATCHER&&a->tab==0);
+    tap_at(a,end-18,y+16);VERIFY(!p->reserve_packs&&p->reserve_steam==8);
+    VERIFY(save_slot(a,4)&&load_slot(a,4)&&p->reserve_steam==8);
+    puts("Hub 5 kept a working crew of eight. Steam and pack reserves remained separate.");
+    return 0;
+}

@@ -401,10 +401,38 @@ static bool cargo_levels(Game *g){
     return true;
 }
 
+static bool keep_crew(Game *g){
+    start(g,EMPTY);
+    CHECK(install(g,B_LAB,0)&&install(g,B_ASSEMBLER,1));
+    Progress *p=&g->s.p;
+    p->reserve_steam=8;
+    for(int i=0;i<4;i++){
+        Stack s=stages[MINING_HUB].cost[i];gain(g,s.id,s.n);
+    }
+    for(int j=0;j<4;j++)tick_game(g,0,0,false);
+    SupplyBill b;
+    CHECK(select_manifest(g,MAN_HUB,MINING_HUB)&&manifest_bill(g,MAN_HUB,MINING_HUB,&b));
+    CHECK(b.need[P_DRONE]==16&&!shortfall(g,&b,P_DRONE));
+    keep_hub_crew(g,true);
+    CHECK(reload(g)&&p->keep_hub_crew&&manifest_bill(g,MAN_HUB,MINING_HUB,&b));
+    CHECK(b.need[P_DRONE]==24&&shortfall(g,&b,P_DRONE)==8);
+    gain(g,P_ARM,4);gain(g,P_CORE,2);gain(g,P_ARRAY,2);gain(g,M_STEAM,14);
+    BenchOrder q;
+    CHECK(!bench_preview(g,&b,&q)&&q.job.held[P_ARM]==4&&q.job.held[P_ARRAY]==2);
+    CHECK(q.job.held[M_STEAM]==6&&q.job.held[P_CORE]==2);
+    CHECK(!bench_queue(g,&b,&q.job)&&inventory(g,M_STEAM)==8);
+    CHECK(manifest_bill(g,MAN_HUB,MINING_HUB,&b)&&!shortfall(g,&b,P_DRONE));
+    for(int t=0;t<250&&g->s.job_count;t++)tick_game(g,0,0,false);
+    CHECK(!g->s.job_count&&inventory(g,P_DRONE)==24&&inventory(g,M_STEAM)==8);
+    CHECK(deliver(g)&&inventory(g,P_DRONE)==8&&!p->keep_hub_crew&&p->tier==5);
+    CHECK(reload(g)&&inventory(g,P_DRONE)==8);
+    return true;
+}
+
 int test_procure(void){
     Game *g=calloc(1,sizeof *g);
     bool ok=g&&costs(g)&&chain(g)&&limits(g)&&recycling(g)&&seeded(g)&&build_many(g)&&site_limit(g)
-        &&early_study(g)&&milestone_order(g)&&cargo_levels(g)&&contracted_mining(g)&&roaming_order(g)&&cargo_fuel(g);
+        &&early_study(g)&&milestone_order(g)&&cargo_levels(g)&&contracted_mining(g)&&roaming_order(g)&&cargo_fuel(g)&&keep_crew(g);
     if(g)game_free(g);
     free(g);
     return !ok;

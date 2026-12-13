@@ -129,7 +129,7 @@ static int request(Game *g,const SupplyBill *bill,int ri,int missing){
     // already discounts those and the excess from intermediate steps.
     int target=inventory(g,id)+order_pending(g,id)+min_i(missing,batches*r->out.n);
     int jobs=g->s.job_count,credit=p->shipments_left;
-    int status=dispatch_protected(g,(Order){ri,target,0},keep[P_BATTERY],bill->study);
+    int status=dispatch_protected(g,(Order){ri,target,0},keep[P_BATTERY],keep[M_STEAM],bill->study);
     for(int i=1;i<ITEM_COUNT;i++)p->amount[i]+=keep[i];
     return check_shipment(g,jobs,credit,bill)?D_FULL:status;
 }
@@ -188,15 +188,17 @@ static bool try_product(Game *g,const SupplyBill *bill,Id id,int missing){
     return try_product_for(g,bill,id,missing,choice,result);
 }
 
+static const char *order_material(Game *g,const SupplyBill *bill,MineRule rule);
+
 int studies_order(Game *g,int tech){
-    // A program can share the Dispatch queue with a manual delivery.
-    // It has no authority to change that delivery or launch a mining crew.
+    // Build a private bill. Leave the player's delivery and stock orders alone.
     SupplyBill bill;
     g->study_recipe=-1;
     if(!manifest_bill(g,MAN_STUDY,tech,&bill))return D_IDLE;
     bill.study=true;
     bill.manifest=false; // preserve the pilot's reserve, even for a pack in the study bill
-    int status=D_HOLD;
+    int status=D_HOLD,jobs=g->s.job_count;
+    bool short_any=false;
     for(int i=0;i<bill.count;i++){
         Id id=bill.ids[i];
         int n=shortfall(g,&bill,id);
@@ -204,8 +206,20 @@ int studies_order(Game *g,int tech){
             if(automation_stock(g,id)<bill.need[id]&&status==D_HOLD)status=D_RUNNING;
             continue;
         }
+        short_any=true;
         if(!try_product_for(g,&bill,id,n,&g->study_recipe,&status))continue;
         if(status==D_RUNNING||status==D_FUEL||status==D_ASSEMBLER)break;
+    }
+    // A successful job changes stock and pending products. Wait for a fresh
+    // snapshot before sourcing the rest. Retry one mine per second.
+    if(g->s.p.study_mine){
+        if(!short_any||jobs!=g->s.job_count||status==D_FUEL||status==D_ASSEMBLER||status==D_FULL){
+            g->study_hold=NULL;
+            g->study_fix=g->study_item=g->study_station=0;
+        }else if(g->study_status==D_IDLE||g->s.p.elapsed%30==0){
+            g->study_fix=g->study_item=g->study_station=0;
+            g->study_hold=order_material(g,&bill,(MineRule){32,0});
+        }
     }
     return status;
 }
@@ -312,13 +326,22 @@ void supply_snapshot(Game *g,SupplyBill *bill){
     queued(g,bill,g->s.job_count);
 }
 
+void keep_hub_crew(Game *g,bool keep){
+    Progress *p=&g->s.p;
+    p->keep_hub_crew=keep&&!p->sandbox&&p->tier<=MINING_HUB;
+}
 bool manifest_bill(Game *g,int kind,int id,SupplyBill *bill){
     memset(bill,0,sizeof *bill);
     if(!outstanding(g,kind,id))return false;
     Stack cargo[4]={0};
     switch(kind){
     case MAN_STUDY:memcpy(cargo,techs[id].cost,sizeof techs[id].cost);break;
-    case MAN_HUB:memcpy(cargo,stages[id].cost,sizeof stages[id].cost);break;
+    case MAN_HUB:
+        memcpy(cargo,stages[id].cost,sizeof stages[id].cost);
+        // This is a production target, never part of the Hub payment.
+        if(id==MINING_HUB&&g->s.p.keep_hub_crew)
+            for(int i=0;i<COUNT(cargo);i++)if(cargo[i].id==P_DRONE)cargo[i].n+=EXTRA_CREW;
+        break;
     case MAN_MODULE:if(!launch_cost(g,id,cargo))return false;break;
     case MAN_CROWN:crown_bill(id,cargo);break;
     case MAN_DAWN:dawn_bill(g,id,cargo);cargo[0].n=0;break; // Certify the local ore separately.
@@ -349,25 +372,52 @@ bool manifest_bill(Game *g,int kind,int id,SupplyBill *bill){
 // the same remaining pack. Keep the shipping fee above the personal reserve.
 static int fresh_charges(Game *g){
     Progress *p=&g->s.p;
-    int n=automation_stock(g,P_BATTERY);
-    if(!p->shipments_left)n--;
+    int n=automation_stock(g,P_BATTERY),guarded=0;
     for(int i=0;i<MAX_MARKS;i++)
         if(p->wings[i].drones&&!p->wings[i].charge&&!p->wings[i].hold&&
            p->wing_lot[i]>0&&!p->wings[i].cargo&&g->wing_status[i]!=W_EMPTY&&
-           g->wing_status[i]!=W_RANGE&&g->wing_status[i]!=W_PORT)n--;
-    return n;
+           g->wing_status[i]!=W_RANGE&&g->wing_status[i]!=W_PORT){
+            if(p->refinery_guard&(1<<i))guarded++;
+            else n--;
+        }
+    // Held ore crews can compete for the surplus only. The last two
+    // packs remain available to restart the refinery and pay freight.
+    return n-min_i(guarded,max_i(0,automation_stock(g,P_BATTERY)-REFINERY_PACKS))-!p->shipments_left;
+}
+
+static const char *study_crew(Game *g,int i){
+    g->study_fix=STUDY_CREW;
+    switch(g->wing_status[i]){
+    case W_EMPTY:return "Mine exhausted";
+    case W_PAUSED:return "Resume crew";
+    case W_STOCK:return "Check crew target";
+    case W_FUEL:g->study_fix=STUDY_PACK;return "Need a spare pack";
+    case W_FULL:return "Clear depot or storage";
+    case W_PORT:case W_RANGE:return "Check depot range";
+    case W_POWER:return "Power the crew depot";
+    default:g->study_fix=STUDY_MINE;return "Mining";
+    }
 }
 
 // An optional crew coordinator for a single paid order. It can claim an
 // idle Guide waypoint or create a new pin. Other crews and named pins stay
 // untouched. A failed assignment restores the old pin, including its name.
 static const char *order_material(Game *g,const SupplyBill *bill,MineRule rule){
-    bool stock=bill->order_recipe!=0;
+    bool stock=bill->order_recipe!=0,study=bill->study;
     Progress *p=&g->s.p;
-    if(!bill->online[B_ASSEMBLER])return "Power a steam assembler";
-    if(!bill->online[B_DEPOT])return "Power a construction depot";
+    if(!bill->online[B_ASSEMBLER]||(!study&&!bill->online[B_DEPOT])){
+        if(study){g->study_fix=STUDY_STATION;g->study_station=B_ASSEMBLER;}
+        return !bill->online[B_ASSEMBLER]?"Power a steam assembler":"Power a construction depot";
+    }
     int crew=inventory(g,P_DRONE);
-    if(crew<=0)return "Need spare drones";
+    if(study){
+        int keep=bill->need[P_DRONE];
+        for(int i=0;i<p->order_count;i++){
+            Order o=p->orders[i];
+            if(!o.paused&&recipes[o.recipe].out.id==P_DRONE)keep=max_i(keep,o.target);
+        }
+        crew=max_i(0,crew-keep);
+    }else if(crew<=0)return "Need spare drones";
     Sourcing src;sourcing(g,bill,&src);
     const char *why=NULL;
     // Split a small seed fleet across inputs. A single enormous initial
@@ -377,24 +427,65 @@ static const char *order_material(Game *g,const SupplyBill *bill,MineRule rule){
         SourceRow s=src.rows[j];
         if(s.kind==SRC_MINE&&s.drone&&s.missing)waiting++;
     }
-    if(stock&&waiting>1)crew=(crew+min_i(4,waiting)-1)/min_i(4,waiting);
+    if((stock||study)&&waiting>1)crew=(crew+min_i(4,waiting)-1)/min_i(4,waiting);
     crew=min_i(crew,min_i(wing_limit(g),rule.crew));
     for(int j=0;j<src.count;j++){
-        SourceRow s=src.rows[j];
+        SourceRow s=src.rows[study?(p->elapsed/30+j)%src.count:j];
+        if(study&&(!s.missing||s.kind!=SRC_MINE||!s.drone)){
+            if(why)continue;
+            g->study_item=s.id;
+            if(s.kind==SRC_STATION){
+                g->study_fix=STUDY_STATION;g->study_station=s.machine;
+                why="Build or power";
+            }else if(!s.missing){
+                g->study_fix=STUDY_MINE;
+                why="Unloading";
+                for(int i=0;i<MAX_MARKS;i++)
+                    if(p->wings[i].drones&&mined(p->wings[i].raw)==s.id){why=study_crew(g,i);break;}
+            }else{
+                g->study_fix=STUDY_ITEM;
+                why=s.kind==SRC_HAND?"Craft by hand":s.kind==SRC_TECH?"Unlock source":"Supply";
+            }
+            continue;
+        }
         if(s.kind!=SRC_MINE||!s.drone||!s.missing)continue;
-        bool working=false;
+        if(study){
+            g->study_item=s.id;
+            g->study_fix=STUDY_CREW;
+            if(!bill->online[B_DEPOT]){
+                g->study_fix=STUDY_STATION;g->study_station=B_DEPOT;
+                return "Build or power";
+            }
+        }
+        int working=-1;
         for(int k=0;k<MAX_MARKS;k++)
-            if(p->wings[k].drones&&mined(p->wings[k].raw)==s.id)working=true;
-        if(working){why="Check assigned crews in Dispatch";continue;}
-        bool belt=!stock&&p->manifest_kind==MAN_CROWN&&s.id==asteroids[p->manifest_id].ore;
-        int target=stock?min_i(max_i(32,crew*24),s.missing):
+            if(p->wings[k].drones&&mined(p->wings[k].raw)==s.id)working=k;
+        if(working>=0){why=study?study_crew(g,working):"Check assigned crews in Dispatch";continue;}
+        if(!crew){
+            if(returning_drones(g)){why="Waiting for crews";continue;}
+            g->study_fix=STUDY_DRONE;
+            why="Need spare drones";
+            continue;
+        }
+        bool belt=!stock&&!study&&p->manifest_kind==MAN_CROWN&&s.id==asteroids[p->manifest_id].ore;
+        int target=study?min_i(32,s.missing):stock?min_i(max_i(32,crew*24),s.missing):
             p->manifest_mine==2&&!belt?max_i(128,s.missing):s.missing;
         int n=min_i(target,free_space(g,s.id));
-        if(n<1){why="Make room in storage";continue;}
+        if(n<1){if(study)g->study_fix=STUDY_ITEM;why="Make room in storage";continue;}
         Point site=belt?belt_site(g->w.seed,p->manifest_id,p->belt_sector):s.site;
-        int i=belt?belt_mark(g,p->manifest_id,false):guide_mine(g,site,s.id,false);
+        int i=belt?belt_mark(g,p->manifest_id,false):guide_pin(g,site,s.id,false,study);
         if(belt&&i<0)for(int k=0;k<MAX_MARKS;k++)if(!g->s.marks[k].active){i=k;break;}
         if(i<0){why="No free waypoint";continue;}
+        if(study&&!p->wings[i].charge){
+            // A raw-only payment needs no shipment. Otherwise leave one
+            // pack for Dispatch, in addition to the personal reserve.
+            bool freight=g->study_recipe>=0&&!p->shipments_left;
+            if(fresh_charges(g)+(!freight&&!p->shipments_left)<1){
+                g->study_fix=STUDY_PACK;
+                why=freight&&automation_stock(g,P_BATTERY)?"Last pack for freight":"Need a spare pack";
+                continue;
+            }
+        }
         if(p->wings[i].drones||(!p->wings[i].charge&&!automation_stock(g,P_BATTERY))){
             why=p->wings[i].drones?"Crew already assigned":"Need a pack above the reserve";continue;
         }
@@ -406,20 +497,24 @@ static const char *order_material(Game *g,const SupplyBill *bill,MineRule rule){
         int flags=p->guide_marks;
         Pos radius=p->mark_radius[i];
         char name[sizeof p->mark_name[0]];memcpy(name,p->mark_name[i],sizeof name);
-        int pin=belt?belt_mark(g,p->manifest_id,true):guide_mine(g,site,s.id,true);
+        int pin=belt?belt_mark(g,p->manifest_id,true):guide_pin(g,site,s.id,true,study);
         if(pin!=i)continue;
         // Only automatic Guide pins can travel for a milestone order.
         // Smaller squares spend less time proving a region is empty.
         bool mobile=!belt&&rule.moves&&(p->guide_marks&(1<<i))&&ground_region(g,i);
         if(mobile&&p->mark_radius[i]>256&&!p->ground_radius[s.id])p->mark_radius[i]=256;
         int dock=wing_depot(g,i);
-        if(dock<0||!depot_powered(g,&g->s.buildings[dock]))why="Power a depot in range of the mine";
+        if(dock<0||!depot_powered(g,&g->s.buildings[dock])){
+            if(study){g->study_fix=dock<0?STUDY_RANGE:STUDY_STATION;g->study_station=B_DEPOT;}
+            why=study&&dock<0?"Depot out of range":"Power a depot in range of the mine";
+        }
         else{
             int size=min_i(crew,n);
             why=wing_order(g,i,s.id,size,n,true);
             if(!why){
                 if(mobile)wing_roam(g,i,rule.moves);
                 notice(g,0x91e6d7,"Crew %02d   /   %d %s for this order",i+1,n,name_of(s.id));
+                if(study)return study_crew(g,i);
                 return NULL;
             }
         }

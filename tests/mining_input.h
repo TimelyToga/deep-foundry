@@ -32,6 +32,22 @@ static int mining_input(App *a){
     simulate(a,30);
     VERIFY(!b->ghost&&!g->plans&&!g->excavations&&p->cleared_sites==1);
     VERIFY(inventory(g,M_OBSIDIAN)==7&&inventory(g,P_BATTERY)==cells-1);
+    VERIFY(scene(a,"portship0guardfleet"));a->paused=true;render(a,0);
+    MiningPlan *q=&a->group_review;
+    VERIFY(q->guard&&q->count==11&&q->crews_for[0]==7&&q->crews_for[1]==4);
+    VERIFY(q->refinery_target==32&&q->spare_drones==2048&&q->guide_mark>=0);
+    VERIFY(q->scheduled[0]==1042432&&q->scheduled[1]==524288&&q->min_ticks>0);
+    tap_at(a,x+120,bottom-240);
+    VERIFY(!q->guard&&q->count==12&&q->crews_for[0]==8&&q->crews_for[1]==4&&!q->spare_drones);
+    VERIFY(!p->refinery_guard&&inventory(g,P_BATTERY)==38&&inventory(g,P_DRONE)==24576);
+    tap_at(a,x+120,bottom-240);
+    VERIFY(q->guard&&q->count==11&&q->guide_mark>=0);
+    int mask=((1<<MAX_MARKS)-1)^(1<<q->guide_mark);
+    tap_at(a,right-106,bottom-42);
+    VERIFY(!a->modal&&p->refinery_guard==mask&&inventory(g,P_BATTERY)==37);
+    VERIFY(inventory(g,P_DRONE)==2048&&p->reserve_packs==2&&wings_valid(g));
+    a->paused=false;
+    puts("Mine fleet switched from 12 crews to 11 and dispatched with the refinery reserve.");
     puts("Age quantity, limited ground travel, 48 paid cuts and clearing a blocked depot passed.");
     return 0;
 }

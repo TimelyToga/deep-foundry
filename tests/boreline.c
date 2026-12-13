@@ -143,6 +143,12 @@ static bool service(Game *g){
     gain(g,M_STEAM,10);
     bore_fleet(g,M_COAL,0,&f);
     CHECK(f.refill==5&&f.collect==8&&f.shipping==1);
+    g->s.p.reserve_steam=9;
+    CHECK(bore_refill(g,&f)&&inventory(g,M_STEAM)==10);
+    BoreFleet partial;
+    bore_fleet(g,M_COAL,0,&partial);
+    CHECK(partial.refill==1&&partial.need==5&&partial.shipping==1);
+    g->s.p.reserve_steam=0;
     Building *b=building_at(g,p.x,p.y),*box=bore_crate(g,b);
     CHECK(box);
     box->disabled=true;
@@ -222,6 +228,162 @@ static bool shared_crate(Game *g){
     return true;
 }
 
+static bool industrial(Game *g){
+    const Id items[]={M_PB_ORE,M_AL_ORE,M_CR_ORE};
+    const int expected[]={77,113,38},steam[]={46,96,76};
+    for(int i=0;i<COUNT(items);i++){
+        start(g,PLANET,192);
+        g->s.bot.x=i?53:16;g->s.bot.y=i?810:417;
+        g->s.p.tier=i?3:2;
+        if(i)memset(g->s.p.tech,1,T_NETWORK+1);
+        gain(g,P_PLATE,2);
+        BorePlan basic,p;
+        bore_plan(g,items[i],&basic);
+        bore_plan_options(g,items[i],1,false,&p);
+        CHECK(basic.blocked&&!basic.ore&&p.ore==expected[i]&&p.dig==steam[i]);
+        CHECK(!p.blocked&&p.depth==128&&p.fuel==(p.ore+7)/8&&!bore_build(g,&p));
+        Building *b=building_at(g,p.x,p.y);
+        CHECK(b&&b->level==1&&!inventory(g,P_PLATE)&&bore_remaining(g,b,NULL)==p.ore);
+        run(g,p.ore*8+100);
+        Building *box=bore_crate(g,b);
+        CHECK(box&&stock_count(box,items[i])==p.ore&&b->made==(unsigned)p.ore);
+        CHECK(inventory(g,M_STEAM)==192-p.dig-p.fuel&&!bore_remaining(g,b,NULL));
+        printf("%s   %d delivered   %d excavation + %d fuel steam\n",name_of(items[i]),p.ore,p.dig,p.fuel);
+        game_free(g);
+    }
+    return true;
+}
+
+static bool wide_line(Game *g,const char *path){
+    start(g,EMPTY,9);
+    g->s.bot.x=0;
+    Progress *s=&g->s.p;
+    // Only the fourth lane at full reach sees this cell. The adjacent
+    // cells are beyond the wide bore's width and depth respectively.
+    rect_cells(&g->w,80,32,48,16,M_STONE);
+    put(&g->w,255,38,cell(M_CU_ORE));
+    put(&g->w,255,37,cell(M_CU_ORE));
+    put(&g->w,256,38,cell(M_CU_ORE));
+    BorePlan q;
+    bore_plan_options(g,M_CU_ORE,2,false,&q);
+    CHECK(q.blocked&&bore_build(g,&q));
+    s->tier=0;
+    bore_plan_options(g,M_CU_ORE,1,false,&q);
+    CHECK(q.blocked&&bore_build(g,&q));
+    s->tier=1;
+    bore_plan_options(g,M_CU_ORE,1,true,&q);
+    CHECK(q.blocked&&bore_build(g,&q));
+    s->tech[T_ROBOTICS]=true;
+    gain(g,P_BATTERY,3);
+    s->reserve_packs=1;s->reserve_steam=8;
+    bore_plan_options(g,M_CU_ORE,1,true,&q);
+    CHECK(q.blocked&&q.ore==1&&!inventory(g,P_PLATE)&&bore_build(g,&q));
+    gain(g,P_PLATE,2);
+    bore_plan_options(g,M_CU_ORE,1,true,&q);
+    CHECK(!q.blocked&&q.sites==3&&q.cells==2&&q.credit==1&&!q.dig&&q.fuel==1);
+    CHECK(q.x==112&&q.y==32&&!q.dir&&q.first.x==255&&q.first.y==38);
+    SupplyBill bill;
+    bore_bill(g,&q,&bill);
+    CHECK(bill.count==7&&bill.need[P_PLATE]==2&&bill.need[P_BATTERY]==2);
+    CHECK(supply_target(g,&bill,P_BATTERY)==3&&supply_target(g,&bill,M_STEAM)==9);
+    Building *opp=queue_plan_site(g,B_DRILL,368,32,2,1,false);
+    CHECK(opp&&bore_build(g,&q)); // includes width and depth of a planned upgrade
+    CHECK(remove_building(g,opp));
+    s->reserve_steam++;
+    CHECK(bore_build(g,&q));
+    s->reserve_steam--;s->reserve_packs++;
+    CHECK(bore_build(g,&q));
+    s->reserve_packs--;
+    BorePlan edited=q;
+    edited.parts[4].n=1;
+    CHECK(bore_build(g,&edited));
+    edited=q;edited.cells=1;
+    CHECK(bore_build(g,&edited));
+    s->excavation_credit=1;
+    CHECK(bore_build(g,&q)&&!g->s.used&&!s->cleared_sites);
+    CHECK(matter(&g->w,80,32)==M_STONE&&inventory(g,P_PLATE)==2&&inventory(g,M_STEAM)==9);
+    bore_plan_options(g,M_CU_ORE,1,true,&q);
+    CHECK(!q.blocked&&q.cells==1&&!q.credit&&!bore_build(g,&q));
+    CHECK(s->cleared_sites==3&&!s->excavation_credit&&s->harvested[M_STONE]==768);
+    CHECK(inventory(g,P_BATTERY)==2&&!inventory(g,P_PLATE)&&inventory(g,M_STEAM)==8);
+    CHECK(save_game(g,path)&&load_game(g,path));
+    Building *b=building_at(g,112,32);
+    CHECK(b&&b->level==1&&stock_count(b,M_STEAM)==1);
+    run(g,80);
+    CHECK(stock_count(bore_crate(g,b),M_CU_ORE)==1&&!matter(&g->w,255,38));
+    CHECK(matter(&g->w,255,37)==M_CU_ORE&&matter(&g->w,256,38)==M_CU_ORE);
+    BoreFleet f;
+    bore_fleet(g,0,0,&f);
+    CHECK(!spare_steam(g)&&f.collect==1&&!bore_collect(g,&f)&&inventory(g,M_STEAM)==7);
+    game_free(g);
+    return true;
+}
+
+static bool kit(Game *g){
+    start(g,EMPTY,4);
+    gain(g,M_CLAY,5);gain(g,P_GLASS,2);gain(g,M_BRONZE,2);
+    CHECK(place(g,B_LAB,-64,0,0,false));
+    put(&g->w,255,38,cell(M_CU_ORE));
+    BorePlan q;
+    bore_plan_options(g,M_CU_ORE,1,false,&q);
+    CHECK(q.ore==1&&q.blocked&&!inventory(g,P_PLATE));
+    SupplyBill bill;
+    bore_bill(g,&q,&bill);
+    CHECK(bill.count==6&&bill.need[M_WOOD]==14&&bill.need[P_GUIDE]==1);
+    CHECK(bill.need[P_PISTON]==2&&bill.need[P_PUMP]==1&&bill.need[M_STEAM]==1);
+    BenchOrder order;
+    CHECK(!bench_preview(g,&bill,&order)&&order.stacks==1&&order.short_stacks==1);
+    CHECK(order.job.held[M_BRONZE]==2&&order.job.held[M_CLAY]==1);
+    Job stale=order.job;
+    stale.held[M_BRONZE]--;
+    CHECK(bench_queue(g,&bill,&stale)&&!g->s.job_count&&inventory(g,M_BRONZE)==2);
+    CHECK(!bench_queue(g,&bill,&order.job)&&g->s.job_count==1&&!inventory(g,M_BRONZE));
+    bore_bill(g,&q,&bill);
+    CHECK(!shortfall(g,&bill,P_PLATE)&&bench_preview(g,&bill,&order));
+    for(int t=0;t<100&&g->s.job_count;t++)tick_production(g);
+    CHECK(!g->s.job_count&&inventory(g,P_PLATE)==3);
+    CHECK(bore_build(g,&q)); // Old blocked quote is never approval.
+    bore_plan_options(g,M_CU_ORE,1,false,&q);
+    CHECK(!q.blocked&&!bore_build(g,&q)&&inventory(g,P_PLATE)==1&&inventory(g,M_STEAM)==3);
+    game_free(g);
+    return true;
+}
+
+static bool max_sites(Game *g){
+    start(g,EMPTY,400);
+    const int count=MAX_BUILDINGS/3;
+    for(int i=0;i<count;i++){
+        int x=i*TILE,n=3*i;
+        Building *b=&g->s.buildings[n];
+        b[0]=(Building){.x=x,.kind=B_DRILL,.level=1,.filter=M_CU_ORE,.dir=1};
+        b[1]=(Building){.x=x,.y=-16,.kind=B_BELT,.filter=M_CU_ORE,.dir=3};
+        b[2]=(Building){.x=x,.y=-32,.kind=B_CRATE};
+        CHECK(stock_add(b+2,M_CU_ORE,1)==1);
+    }
+    g->s.buildings[MAX_BUILDINGS-1]=(Building){.x=-64,.kind=B_CRATE};
+    g->s.used=MAX_BUILDINGS;
+    rebuild_sites(g);
+    BorePlan p;
+    bore_plan_options(g,M_CU_ORE,1,false,&p);
+    CHECK(p.blocked&&!p.ore&&bore_build(g,&p));
+    BoreFleet f;
+    bore_fleet(g,0,0,&f);
+    CHECK(f.lines==count&&f.partial&&f.collect==count&&f.shipping==(count+63)/64);
+    CHECK(!bore_collect(g,&f)&&inventory(g,M_CU_ORE)==count&&inventory(g,M_STEAM)==400-f.shipping);
+    // Keep all slots in use except three at the very end. Survey while
+    // every existing shaft is indexed, then fill those three holes.
+    memset(g->s.buildings+MAX_BUILDINGS-4,0,3*sizeof(Building));
+    rebuild_sites(g);
+    g->s.bot.x=-256;
+    gain(g,P_PLATE,2);
+    put(&g->w,-248,136,cell(M_CU_ORE));
+    bore_plan_options(g,M_CU_ORE,1,false,&p);
+    CHECK(!p.blocked&&p.ore==1&&!bore_build(g,&p)&&g->s.used==MAX_BUILDINGS);
+    CHECK(g->s.buildings[MAX_BUILDINGS-4].level==1&&!inventory(g,P_PLATE));
+    game_free(g);
+    return true;
+}
+
 static bool large_fleet(Game *g,int count){
     start(g,EMPTY,8);
     g->s.p.orbital[1]=16;
@@ -261,7 +423,8 @@ int test_boreline(void){
     if(fd<0)return 1;
     close(fd);
     Game *g=calloc(1,sizeof *g);
-    bool ok=g&&starter(g,path)&&same_seam(g)&&excavation(g)&&service(g)&&lanes(g)&&shared_crate(g)&&large_fleet(g,80)&&large_fleet(g,137);
+    bool ok=g&&starter(g,path)&&same_seam(g)&&excavation(g)&&service(g)&&lanes(g)&&shared_crate(g)&&
+        industrial(g)&&wide_line(g,path)&&kit(g)&&large_fleet(g,80)&&large_fleet(g,137)&&max_sites(g);
     if(g)game_free(g);
     free(g);unlink(path);return !ok;
 }

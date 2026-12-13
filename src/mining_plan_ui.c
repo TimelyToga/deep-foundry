@@ -38,21 +38,22 @@ static void route_controls(App *a,Rect r){
 }
 static void demand(App *a,Rect r,const MiningPlan *p,int j){
     Canvas *c=&a->screen;
-    int x=r.x+11,y=r.y+(r.h-66)/2,w=r.w-22;
+    int x=r.x+11,y=r.y+(r.h-58)/2,w=r.w-22;
     int site=ships[p->type].site[j];
     Color color=asteroids[site].tint;
     Id id=asteroids[site].ore;
     int n=p->scheduled[j]+p->shortfall[j];
     panel_box(c,r,UI_SHEET,UI_EDGE);
-    icon(c,id,x,y+2,44);
-    fit(c,x+56,y,w-185,BOLD,19,WHITE,name_of(id));
+    icon(c,id,x,y+2,40);
+    fit(c,x+56,y,w-220,BOLD,19,WHITE,name_of(id));
     char text_[128];
     snprintf(text_,sizeof text_,"%d / %d",p->scheduled[j],n);
     right_text(c,x+w,y+1,MONO,15,p->shortfall[j]?GOLD:GREEN,n?text_:"Covered");
-    snprintf(text_,sizeof text_,"%s   /   %d already ordered   /   %d left",asteroids[site].name,p->incoming[j],p->shortfall[j]);
-    fit(c,x+56,y+28,w-56,REG,16,MUTED,text_);
-    bar(c,(Rect){x,y+59,w,5},n?p->scheduled[j]/(float)n:1.f,color);
-    if(over(a,r))tip(a,name_of(id),"Proposed supply against the outstanding ore and cut requirements. Existing one-time crews and depot loads are counted first. Check stalled crews in Dispatch.");
+    snprintf(text_,sizeof text_,"%d crew%s   /   %d incoming   /   %d left",
+             p->crews_for[j],p->crews_for[j]==1?"":"s",p->incoming[j],p->shortfall[j]);
+    fit(c,x+56,y+24,w-56,REG,16,MUTED,text_);
+    bar(c,(Rect){x,y+51,w,5},n?p->scheduled[j]/(float)n:1.f,color);
+    if(over(a,r))tip(a,asteroids[site].name,"Crews split by remaining demand after current orders and depot loads. Marked mines take priority. Each cut counts toward the ship's ore certificate.");
 }
 
 static void routes(App *a,Rect r,const MiningPlan *p){
@@ -60,7 +61,16 @@ static void routes(App *a,Rect r,const MiningPlan *p){
     int x=r.x,y=r.y,w=r.w,right=x+w-22;
     char s[156];
     snprintf(s,sizeof s,"%d crews   /   %d drones   /   +%d W",p->count,p->assigned,p->watts);
-    fit(c,x,y,w,BOLD,21,CYAN,s);
+    fit(c,x,y,w-148,BOLD,21,CYAN,s);
+    if(p->count){
+        int seconds=p->min_ticks/30;
+        if(seconds>=3600)snprintf(s,sizeof s,"Min. %dh %dm",seconds/3600,seconds/60%60);
+        else if(seconds>=60)snprintf(s,sizeof s,"Min. %dm %ds",seconds/60,seconds%60);
+        else snprintf(s,sizeof s,"Min. %.1f s",p->min_ticks/30.);
+        right_text(c,x+w,y+4,MONO,16,WHITE,s);
+        if(over(a,(Rect){x+w-148,y,148,28}))tip(a,"Minimum flight time",
+            "The slowest crew needs at least this long to cut and unload full loads. Searches, distance, grid shortages, refills and depot queues take extra time.");
+    }
     text(c,x+8,y+36,BOLD,15,MUTED,"MINE   /   SECTOR");
     const int offs[]={253,160,70,0};
     const char *col[]={"DRONES","ORE","POWER","PACKS"};
@@ -98,7 +108,9 @@ static void routes(App *a,Rect r,const MiningPlan *p){
     int bot=r.y+r.h;
     box(c,x,bot-60,w,1,UI_EDGE);
     int spare=automation_stock(a->g,P_BATTERY);
-    snprintf(s,sizeof s,"%d spare packs    /    %d reserved    /    %d drones available",spare,a->g->s.p.reserve_packs,inventory(a->g,P_DRONE));
+    snprintf(s,sizeof s,"%d spare packs    /    %d reserved    /    %d drones %s",
+        spare,a->g->s.p.reserve_packs,p->count?p->spare_drones:inventory(a->g,P_DRONE),
+        p->count?"left idle":"available");
     fit(c,x,bot-48,w,REG,17,WHITE,s);
     int grid=0,deficit=0;
     for(int i=0;i<p->count;i++){
@@ -113,7 +125,7 @@ static void routes(App *a,Rect r,const MiningPlan *p){
         if(gap>deficit){deficit=gap;grid=k;}
     }
     if(deficit)snprintf(s,sizeof s,"Grid %d   /   Add about %d W for full speed at this light.",grid,deficit);
-    else snprintf(s,sizeof s,"Uses idle belt sites, spare Guide pins and empty waypoints.");
+    else snprintf(s,sizeof s,"Crews use marked mines first, then split by ore demand.");
     fit(c,x,bot-23,w,BOLD,16,deficit?GOLD:MUTED,s);
     if(deficit&&over(a,(Rect){x,bot-29,w,29}))tip(a,"Power estimate","This is the largest grid shortfall. It uses current solar output and assumes fueled generators. Batteries can cover temporary peaks.");
 }
@@ -133,8 +145,19 @@ void mining_plan_panel(App *a,Rect area){
     int yy=y+55,end=bottom-95;
     route_controls(a,(Rect){x,end-121,left,121});
     MiningPlan p;
-    mining_plan(g,a->tab,a->qty,a->recipe,a->wing_step,&p);
-    int pair=(end-yy-173)/2;
+    fleet_plan(g,a->tab,a->qty,a->recipe,a->wing_step,a->group_review.guard,&p);
+    bool option=p.refinery_target||p.guard;
+    if(option){
+        Rect toggle={x,end-163,left,35};
+        bool recommend=!p.guard&&p.cells+1>automation_stock(g,P_BATTERY);
+        const char *label=p.guard?"Keep refinery running    /    On":
+            recommend?"Keep refinery running    /    Recommended":"Keep refinery running    /    Off";
+        if(button(a,toggle,label,recommend?GOLD:CYAN,p.guard))
+            fleet_plan(g,a->tab,a->qty,a->recipe,a->wing_step,!p.guard,&p);
+        if(over(a,toggle))tip(a,"Keep refinery running",
+            "Leave a Guide waypoint and drones for pack inputs. These crews leave two packs above your personal reserve for inputs and shipping. Other orders can still spend them.");
+    }
+    int pair=(end-yy-(option?198:173))/2;
     text(c,x,yy+5,BOLD,16,MUTED,"ORE FOR THIS SHIP");
     snprintf(title,sizeof title,"NEAR SECTOR %lld",(long long)g->s.p.belt_sector);
     right_text(c,x+left,yy+5,MONO,15,MUTED,title);
@@ -142,16 +165,19 @@ void mining_plan_panel(App *a,Rect area){
     routes(a,(Rect){x+left+24,yy,w-left-24,end-yy},&p);
     panel_box(c,(Rect){x,bottom-80,w,80},UI_SHEET,UI_EDGE);
     int available=automation_stock(g,P_BATTERY);
-    bool short_on_fuel=p.cells+1>available;
+    bool short_on_fuel=p.cells+1+(p.guard?REFINERY_PACKS:0)>available;
     if(!p.blocked)snprintf(title,sizeof title,"1 pack now    /    %d for mining    /    %s",p.cells,p.step?"1 per move":"no moves");
     fit(c,x+15,bottom-68,w-245,BOLD,19,p.blocked||short_on_fuel?GOLD:CYAN,p.blocked?p.blocked:title);
-    const char *info=p.blocked?"Review existing assignments in Dispatch or change the crew limits.":
-        short_on_fuel?"You will need more cell packs to finish. Crews wait at your reserve.":p.step?
-        "Exhausted crews move along the belt. Drones return after unloading.":"Crews stop if a deposit runs out. Drones return after unloading.";
-    fit(c,x+15,bottom-39,w-245,REG,17,MUTED,info);
+    if(p.blocked)snprintf(title,sizeof title,"Review orders in Dispatch or change the crew limits.");
+    else if(p.guard)snprintf(title,sizeof title,"Guide pin %02d stays free. Crews leave two spare packs for refinery inputs and shipping.",p.guide_mark+1);
+    else if(short_on_fuel&&p.refinery_target)snprintf(title,sizeof title,"Fuel will run short. Keep the refinery running to leave drones and a pin for pack inputs.");
+    else if(short_on_fuel)snprintf(title,sizeof title,"More packs needed. Set up a Cell refinery in Dispatch or supply packs yourself.");
+    else snprintf(title,sizeof title,"%s Drones return after unloading.",p.step?
+        "Exhausted crews move along the belt.":"Crews stop if a deposit runs out.");
+    fit(c,x+15,bottom-39,w-245,REG,17,short_on_fuel&&!p.blocked&&!p.guard?GOLD:MUTED,title);
     Rect send={x+w-211,bottom-61,194,42};
     const MiningPlan *last=&a->group_review;
-    bool same_settings=last->type==p.type&&last->crews==p.crews&&last->size==p.size&&last->step==p.step;
+    bool same_settings=last->type==p.type&&last->crews==p.crews&&last->size==p.size&&last->step==p.step&&last->guard==p.guard;
     if(action(a,send,"Dispatch crews",GOLD,!p.blocked&&same_settings&&last->count)){
         const char *why=send_mining_plan(g,last);
         if(why)notice(g,GOLD,"%s",why);

@@ -13,6 +13,55 @@ static int bore_input(App *a){
     tap_at(a,end-115,bottom-40);
     VERIFY(a->panel==PACK&&a->detail==P_GUIDE&&!g->placed[B_DRILL]);
 
+    int left=(w-44)*54/100,wide=x+left*4/10,packs=x+left-45;
+    VERIFY(scene(a,"bore"));a->paused=true;
+    tap_at(a,packs,y+72);
+    VERIFY(a->bore_review.packs&&a->bore_review.blocked);
+    tap_at(a,end-115,bottom-40);
+    VERIFY(a->panel==RESEARCH&&a->detail==T_ROBOTICS&&!g->placed[B_DRILL]);
+
+    // Only the additional plates are missing. Check both a cancelled
+    // Craft set and a paid order, with no automatic construction.
+    VERIFY(scene(a,"bore"));a->paused=true;
+    VERIFY(example_machine(g,B_LAB,192));
+    gain(g,M_BRONZE,2);gain(g,M_CLAY,1);
+    tap_at(a,wide,y+72);
+    VERIFY(a->bore_review.level==1&&a->bore_review.blocked&&!a->bore_review.packs);
+    tap_at(a,end-290,bottom-40);
+    VERIFY(a->modal==2&&a->bench_review.held[M_BRONZE]==2&&!g->s.job_count);
+    tap(a,SDL_SCANCODE_ESCAPE);
+    VERIFY(!a->modal&&a->tab==7&&a->bore_review.level==1&&!g->s.job_count);
+    tap_at(a,end-290,bottom-40);
+    tap_at(a,end-110,bottom-44);
+    VERIFY(!a->modal&&g->s.job_count==1&&!inventory(g,M_BRONZE)&&!inventory(g,M_CLAY));
+    simulate(a,100);render(a,0);
+    VERIFY(!g->s.job_count&&inventory(g,P_PLATE)==3&&!g->placed[B_DRILL]);
+    VERIFY(!a->bore_review.blocked&&a->bore_review.level==1);
+
+    VERIFY(scene(a,"borewide"));a->paused=true;
+    tap_at(a,x+60,y+72);
+    VERIFY(!a->bore_review.level&&a->bore_review.packs);
+    tap_at(a,x+left-144,y+72);
+    VERIFY(!a->bore_review.packs&&!a->bore_review.cells&&a->bore_review.ore);
+    tap_at(a,wide,y+72);tap_at(a,packs,y+72);
+    BorePlan paid=a->bore_review;
+    VERIFY(paid.level==1&&paid.packs&&paid.cells==2&&paid.sites==3&&paid.credit==1&&!paid.blocked);
+    g->s.p.reserve_packs=1;
+    tap_at(a,end-115,bottom-40);
+    // The re-survey can now select a cheaper site. It still needs approval.
+    VERIFY(!g->placed[B_DRILL]&&a->bore_review.packs&&a->bore_review.cells<=1);
+    VERIFY(inventory(g,P_BATTERY)==2&&inventory(g,P_PLATE)==2);
+    g->s.p.reserve_packs=0;
+    tap_at(a,x+60,y+72);tap_at(a,wide,y+72);
+    int tank=inventory(g,M_STEAM);
+    tap_at(a,end-115,bottom-40);
+    VERIFY(a->sub==1&&a->bore_service.lines==1&&g->placed[B_DRILL]==1);
+    VERIFY(!inventory(g,P_PLATE)&&!inventory(g,P_BATTERY)&&g->s.p.excavation_credit==1);
+    VERIFY(inventory(g,M_STEAM)==tank-paid.fuel&&g->s.buildings[a->detail].level==1);
+    VERIFY(!g->s.p.bore_freight);
+    tap_at(a,x+80,y+72);VERIFY(g->s.p.bore_freight);
+    tap_at(a,x+80,y+72);VERIFY(!g->s.p.bore_freight);
+
     VERIFY(scene(a,"bore"));a->paused=true;
     tap(a,SDL_SCANCODE_ESCAPE);
     VERIFY(a->panel==DISPATCHER&&!a->tab);
@@ -49,6 +98,7 @@ static int bore_input(App *a){
     VERIFY(!inventory(g,M_STEAM));
     for(int i=0;i<COUNT(q.parts);i++){
         Id id=q.parts[i].id;
+        if(!id)continue;
         VERIFY(before[id]-inventory(g,id)==q.parts[i].n);
     }
     simulate(a,130);gain(g,M_STEAM,10);render(a,0);
@@ -92,6 +142,6 @@ static int bore_input(App *a){
     tap_at(a,end-120,y+110);VERIFY(a->detail==3*a->scroll);
     tap_at(a,x+110,bottom-40);
     VERIFY(inventory(g,M_COAL)==128&&!inventory(g,M_STEAM));
-    puts("Steam bore filter, camera, shortages, stale bill, excavation, scrolling, collection and refuel passed.");
+    puts("Steam bore filters, wide upgrade, bench kit, pack excavation, stale bill, auto freight, collection and refuel passed.");
     return 0;
 }

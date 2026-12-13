@@ -58,22 +58,24 @@ static int established_lane(Game *g,int type,int i,Pos *sector){
 }
 
 typedef struct {
-    bool used[MAX_MARKS];
-    int lane[MAX_MARKS],next[2];
+    bool used[MAX_MARKS],guide[MAX_MARKS];
+    int guides;
+    int lane[MAX_MARKS],dock[MAX_MARKS],next[2];
     Pos sector[MAX_MARKS];
     bool no_power,no_mark;
 } Sites;
 
-static bool new_run(Game *g,MiningPlan *plan,Sites *sites,int j){
+static bool new_run(Game *g,MiningPlan *plan,Sites *sites,int j,bool pads_only){
     const Progress *p=&g->s.p;
     int site=ships[plan->type].site[j];
     // Use marked mines ahead of new pins, nearest to the selected sector.
     int mark=-1,slot=-1,dock=-1;
     Pos nearest=INT64_MAX;
     for(int i=0;i<MAX_MARKS;i++){
-        if(sites->used[i]||p->wings[i].drones)continue;
+        if(sites->used[i]||p->wings[i].drones||
+           (plan->guard&&sites->guide[i]&&sites->guides==1))continue;
         if(sites->lane[i]==j){
-            int k=wing_depot(g,i);
+            int k=sites->dock[i];
             if(!available_depot(g,k)){sites->no_power=true;continue;}
             Pos d=llabs(sites->sector[i]-p->belt_sector);
             if(d<nearest){nearest=d;mark=i;dock=k;}
@@ -84,8 +86,10 @@ static bool new_run(Game *g,MiningPlan *plan,Sites *sites,int j){
         plan->runs[plan->count++]=(MiningRun){.lane=j,.mark=mark,.depot=dock,
             .sector=sites->sector[mark],.established=true};
         sites->used[mark]=true;
+        sites->guides-=sites->guide[mark];
         return true;
     }
+    if(pads_only)return false;
     if(slot<0){sites->no_mark=true;return false;}
     // Probe only nearby coordinates. This is a read-only range check. It
     // must never generate a single cell or inspect unrevealed ore counts.
@@ -105,13 +109,18 @@ static bool new_run(Game *g,MiningPlan *plan,Sites *sites,int j){
         if(!available_depot(g,k)){sites->no_power=true;continue;}
         plan->runs[plan->count++]=(MiningRun){.lane=j,.mark=slot,.depot=k,.sector=sector};
         sites->used[slot]=true;
+        sites->guides-=sites->guide[slot];
         return true;
     }
     return false;
 }
 
 void mining_plan(Game *g,int type,int crews,int size,int step,MiningPlan *out){
-    *out=(MiningPlan){.type=type,.crews=crews,.size=size,.step=step};
+    fleet_plan(g,type,crews,size,step,false,out);
+}
+
+void fleet_plan(Game *g,int type,int crews,int size,int step,bool guard,MiningPlan *out){
+    *out=(MiningPlan){.type=type,.crews=crews,.size=size,.step=step,.guard=guard,.guide_mark=-1};
     Progress *p=&g->s.p;
     if(!port_open(g)||type<0||type>=SHIP_TYPES||g->w.terrain!=PLANET||
        !p->tech[T_DRONES]||p->port.flight==type+1){
@@ -119,6 +128,16 @@ void mining_plan(Game *g,int type,int crews,int size,int step,MiningPlan *out){
     }
     if(crews<1||crews>MAX_MARKS||size<1||size>wing_limit(g)||step< -1||step>1){
         out->blocked="Choose a valid crew size and route.";return;
+    }
+    int inputs=0;
+    for(int i=0;i<p->order_count;i++){
+        Order job=p->orders[i];
+        MineRule rule=p->mine_rules[i];
+        if(!job.paused&&rule.crew&&!rule.once&&recipes[job.recipe].out.id==P_BATTERY){
+            out->refinery_target=job.target;
+            inputs=rule.crew;
+            break;
+        }
     }
     int required[2],slots[2]={0},left=inventory(g,P_DRONE);
     for(int j=0;j<2;j++){
@@ -129,20 +148,53 @@ void mining_plan(Game *g,int type,int crews,int size,int step,MiningPlan *out){
     if(!required[0]&&!required[1]){out->blocked="All ore is loaded, stored or assigned.";return;}
     if(!left){out->blocked="Return or fabricate more survey drones.";return;}
     Sites sites={0};
-    for(int i=0;i<MAX_MARKS;i++)
+    for(int i=0;i<MAX_MARKS;i++){
         sites.lane[i]=established_lane(g,type,i,&sites.sector[i]);
-    int limit=min_i(crews,left);
-    int first=required[1]>required[0];
-    while(out->count<limit){
-        int before=out->count;
-        for(int k=0;k<2&&out->count<limit;k++){
-            int j=k^first;
-            if(slots[j]<required[j]&&new_run(g,out,&sites,j))slots[j]++;
-        }
-        if(before==out->count)break;
+        // Depot lookup can visit all 65,536 buildings. Cache it for the
+        // duration of this quote, including fallback placement attempts.
+        if(sites.lane[i]>=0&&required[sites.lane[i]])sites.dock[i]=wing_depot(g,i);
+        sites.guide[i]=!p->wings[i].drones&&(!g->s.marks[i].active||(p->guide_marks&(1<<i)));
+        sites.guides+=sites.guide[i];
     }
+    if(guard){
+        if(!inputs){out->blocked="Start a repeating cell pack order with input mining.";return;}
+        if(out->refinery_target<=p->reserve_packs+REFINERY_PACKS){
+            out->blocked="Set the pack target at least three above your personal reserve.";return;
+        }
+        if(!sites.guides){out->blocked="Free a Guide waypoint for refinery inputs.";return;}
+        if(left<2){out->blocked="The refinery and fleet each need at least one drone.";return;}
+        left-=min_i(inputs,max_i(1,left-crews));
+    }
+    int limit=min_i(crews,left);
+    // Give both ores a route first. Then assign the next crew to the
+    // larger deficit against the proportional split. Exact public pads
+    // stay on their own ore, so fall back when only those remain.
+    int total=required[0]+required[1];
+    while(out->count<limit){
+        int first=(out->count+1)*required[1]-slots[1]*total>
+                  (out->count+1)*required[0]-slots[0]*total;
+        if(slots[first]&&!slots[1-first]&&required[1-first])first=1-first;
+        int chosen=-1;
+        // Once each requested ore has a crew, fill the remaining paid
+        // landing pads before sending crews on longer flights to new pins.
+        int passes=slots[0]&&slots[1]?2:1;
+        for(int pass=1;pass<=passes&&chosen<0;pass++){
+            for(int k=0;k<2;k++){
+                int j=k^first;
+                if(slots[j]<required[j]&&new_run(g,out,&sites,j,pass<passes)){
+                    chosen=j;
+                    break;
+                }
+            }
+        }
+        if(chosen<0)break;
+        slots[chosen]++;
+    }
+    for(int i=0;i<MAX_MARKS;i++)
+        if(!sites.used[i]&&sites.guide[i]){out->guide_mark=i;break;}
     if(!out->count){
         out->blocked=sites.no_power?"Power a depot near a marked mine or the selected sector.":
+            sites.no_mark&&guard?"Leave a Guide pin for inputs and free another waypoint.":
             sites.no_mark?"Free a waypoint in Survey or recall an idle crew.":"Choose another mining sector.";
         return;
     }
@@ -163,13 +215,23 @@ void mining_plan(Game *g,int type,int crews,int size,int step,MiningPlan *out){
         out->watts+=wing_watts(run->drones);
         out->scheduled[j]+=run->quota;
         out->shortfall[j]-=run->quota;
+        out->crews_for[j]++;
+        // Full loads, one turn to cut and at least one to unload. The
+        // first cut can start immediately if the crew already has power.
+        int trips=(run->quota+run->drones-1)/run->drones;
+        out->min_ticks=max_i(out->min_ticks,(2*trips-1)*MAX_MARKS);
     }
-    if(automation_stock(g,P_BATTERY)<1+out->first_cells)
-        out->blocked="Keep enough spare packs for the order and each crew's first cut.";
+    out->spare_drones=inventory(g,P_DRONE)-out->assigned;
+    if(automation_stock(g,P_BATTERY)<1+out->first_cells+(guard?REFINERY_PACKS:0))
+        out->blocked=guard?"Need a dispatch pack, first cuts and two spare for the refinery.":
+            "Keep enough spare packs for the order and each crew's first cut.";
 }
 
 static bool same_order(const MiningPlan *a,const MiningPlan *b){
     if(a->blocked||a->count!=b->count||a->count<1||a->count>MAX_MARKS)return false;
+    if(a->guard&&(a->guide_mark!=b->guide_mark||a->refinery_target!=b->refinery_target||
+       a->spare_drones!=b->spare_drones))return false;
+    if(a->cells!=b->cells||a->first_cells!=b->first_cells||a->assigned!=b->assigned)return false;
     for(int i=0;i<a->count;i++){
         MiningRun x=a->runs[i],y=b->runs[i];
         if(x.sector!=y.sector||x.lane!=y.lane||x.mark!=y.mark||x.depot!=y.depot||
@@ -179,8 +241,9 @@ static bool same_order(const MiningPlan *a,const MiningPlan *b){
 }
 
 const char *send_mining_plan(Game *g,const MiningPlan *approved){
+    if(!approved)return "Review the crew plan before sending.";
     MiningPlan live;
-    mining_plan(g,approved->type,approved->crews,approved->size,approved->step,&live);
+    fleet_plan(g,approved->type,approved->crews,approved->size,approved->step,approved->guard,&live);
     if(live.blocked)return live.blocked;
     if(!same_order(approved,&live))return "Crew plan changed. Review it before sending.";
     Progress *p=&g->s.p;
@@ -208,6 +271,7 @@ const char *send_mining_plan(Game *g,const MiningPlan *approved){
             g->silent=silent;return why;
         }
         p->wing_step[i]=live.step;
+        if(live.guard)p->refinery_guard|=1<<i;
     }
     g->silent=silent;chime(g,SND_BUILD);
     notice(g,0x65ebe0,"Sent %d crews   /   %d drones   /   1 dispatch pack",live.count,live.assigned);

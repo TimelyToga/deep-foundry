@@ -455,6 +455,8 @@ static void controls_for_region(App *a,Rect r,int depot){
     else if(need_return)hint="Pause and unload before changing material or recalling carriers.";
     else if(w->cargo&&w->hold)hint="Paused. Drones will unload before you can recall them.";
     else if(short_crew)hint="Fabricate more survey drones or reduce the crew.";
+    else if(g->wing_status[i]==W_FUEL&&(g->s.p.refinery_guard&(1<<i)))
+        hint="Waiting for packs. This crew leaves two spare for the refinery.";
     else if(g->wing_status[i]==W_RANGE)hint=g->s.p.ground_moves[i]?
         "Route blocked. Power a depot near the next region.":"Route blocked. Power a depot near the next unmarked sector.";
     else if(exhausted&&!switching&&!a->wing_step&&!a->ground_moves)hint=ground_region(g,i)?

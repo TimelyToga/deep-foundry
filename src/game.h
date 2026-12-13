@@ -120,6 +120,11 @@ typedef struct {
     _Alignas(uint64_t) Dawn dawn;
     _Alignas(uint64_t) Convoy convoy;
     _Alignas(uint64_t) Studies studies;
+    // V11. New automation is off until explicitly requested.
+    _Alignas(uint64_t) int reserve_steam;
+    int bore_freight,freight_cursor,study_mine;
+    int refinery_guard,keep_hub_crew;
+    uint64_t bore_shipped,bore_shipping_steam;
 } Progress;
 typedef struct {
     double x,y,vx,vy; // Feet center
@@ -180,6 +185,10 @@ typedef struct {
     int supply_status,supply_recipe;
     int manifest_status,manifest_recipe;
     const char *mining_hold,*stock_hold[MAX_TARGETS];
+    const char *study_hold,*freight_hold;
+    int study_item,study_station,study_fix;
+    int freight_assembler,freight_scan,freight_ticks,freight_count,freight_stops[64];
+    int freight_idle,freight_last;
     uint64_t drone_packs,shipping_packs; // session telemetry, never used to grant credit
     int crown_depot,dawn_depot;
     int port_watts,port_capacity,lift_watts,charged_lift;
@@ -196,7 +205,7 @@ int order_pending(Game *g,Id item);
 const char *order_set(Game *g,int recipe,int target);
 void order_clear(Game *g,int index);
 int dispatch_issue(Game *g,Order o);
-int dispatch_protected(Game *g,Order o,int held_packs,bool study);
+int dispatch_protected(Game *g,Order o,int held_packs,int held_steam,bool study);
 void tick_dispatch(Game *g);
 bool dispatch_valid(Game *g);
 int project_amount(Game *g,int i);
@@ -204,8 +213,10 @@ int project_extra(Game *g,int i);
 bool commission(Game *g,int project);
 extern const char *status_name[];
 static inline int inventory(Game *g,Id id){return g->s.p.amount[id];}
+static inline int spare_steam(Game *g){return max_i(0,inventory(g,M_STEAM)-g->s.p.reserve_steam);}
 static inline int automation_stock(const Game *g,Id id){
-    return max_i(0,g->s.p.amount[id]-(id==P_BATTERY?g->s.p.reserve_packs:0));
+    int keep=id==P_BATTERY?g->s.p.reserve_packs:id==M_STEAM?g->s.p.reserve_steam:0;
+    return max_i(0,g->s.p.amount[id]-keep);
 }
 static inline bool unlocked(Game *g,int t){return !t||g->s.p.tech[t]||g->s.p.sandbox;}
 static inline int rank_of(Game *g){return g->s.p.sandbox?TIERS-1:g->s.p.tier;}

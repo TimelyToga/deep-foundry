@@ -181,6 +181,7 @@ bool deliver(Game *g) {
     return false;
   }
   pay(g, s->cost, COUNT(s->cost), 1);
+  if (stage == MINING_HUB) keep_hub_crew(g, false);
   if (stage < TIERS - 1) {
     g->s.p.tier = stage + 1;
     g->new_tier = stage + 1;
@@ -577,6 +578,8 @@ const char *bench_preview(Game *g, const SupplyBill *bill, BenchOrder *out) {
     int keep = supply_target(g, bill, i);
     if (i == P_BATTERY)
       keep = max_i(keep, progress->reserve_packs);
+    if (i == M_STEAM)
+      keep = max_i(keep, progress->reserve_steam);
     stock[i] = max_i(0, inventory(g, i) - keep);
   }
   for (int i = 0; i < progress->order_count; ++i) {

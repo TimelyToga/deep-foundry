@@ -1,5 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "studies.h"
+#include "procure.h"
+#include "drones.h"
 #include <unistd.h>
 
 #define CHECK(test) do { if(!(test)){ \
@@ -429,11 +431,99 @@ static bool mining(Game *g){
     return true;
 }
 
+// The Mantle extractor needs 36 real cells per batch, more than one lot.
+// A single pack can pay for all the cuts if the Guide pin is reused.
+static bool paid_mines(Game *g){
+    game_free(g);
+    game_init(g,133,PLANET,false);
+    g->silent=true;
+    g->focus_rx=g->focus_ry=48;
+    Progress *p=&g->s.p;
+    p->tier=6;
+    for(int t=1;t<=T_CORE;t++)p->tech[t]=true;
+    rect_cells(&g->w,3*TILE,0,6*TILE,TILE,M_AIR);
+    CHECK(build(g,B_ASSEMBLER,3)&&build(g,B_DEPOT,4)&&build(g,B_COMPUTER,5)&&build(g,B_LAB,6));
+    Building *ring=build(g,B_FUSION,7);
+    CHECK(ring&&stock_add(ring,M_DEUTERIUM,2)==2);
+    Point site;
+    CHECK(terrain_source(M_SOL_ORE,&site)&&matter(&g->w,site.x,site.y)==M_SOL_ORE);
+    CHECK(!studies_block(g,T_STARS));
+    p->tech[T_DRONES]=false;
+    CHECK(!studies_start_mining(g,T_STARS));
+    p->tech[T_DRONES]=true;p->tech[T_QUANTUM]=false;
+    CHECK(!studies_start_mining(g,T_STARS));
+    p->tech[T_QUANTUM]=true;
+    p->study_mine=1;
+    CHECK(!studies_valid(g));
+    p->study_mine=0;
+    supply(g,techs[T_STARS].cost,1);
+    supply(g,techs[T_STARS].cost+2,1);
+    gain(g,P_COOLANT,2);
+    gain(g,P_DRONE,2);
+    gain(g,P_BATTERY,3);
+    p->reserve_packs=2;
+    CHECK(select_manifest(g,MAN_HUB,6));
+    p->manifest_auto=1; // Unavailable Hub recipes must not redirect the program.
+    CHECK(!order_set(g,recipe_for(g,P_DRONE,false),2));
+    CHECK(!mine_order(g,0,1,3));
+    Order order=p->orders[0];
+    MineRule rule=p->mine_rules[0];
+    // Even a player's pin at exactly the right seam stays idle.
+    g->s.marks[0]=(Mark){site.x,site.y,true};
+    p->mark_radius[0]=128;
+    strcpy(p->mark_name[0],"Home");
+    g->s.marks[3]=(Mark){0,500,true};
+    p->mark_radius[3]=128;p->guide_marks=1<<3;
+    CHECK(studies_start_mining(g,T_STARS)&&studies_valid(g));
+    p->studies.craft=0;
+    CHECK(!studies_valid(g));
+    p->studies.craft=1;
+    play(g,30);
+    CHECK(g->study_fix==STUDY_STATION&&g->study_station==B_TAP&&!p->drone_ore);
+    CHECK(build(g,B_TAP,8));
+    play(g,30);
+    CHECK(g->study_fix==STUDY_DRONE&&!p->drone_ore&&!p->shipments);
+    gain(g,P_DRONE,12);
+    play(g,30);
+    CHECK(g->study_fix==STUDY_PACK&&g->study_item==M_SOL_ORE&&!p->drone_ore);
+    CHECK(inventory(g,P_DRONE)==14&&!p->shipments&&inventory(g,P_BATTERY)==3);
+    gain(g,P_BATTERY,1);
+    play(g,30);
+    CHECK(p->wings[3].drones==12&&p->wing_lot[3]==32&&inventory(g,P_DRONE)==2);
+    for(int i=0;i<90&&!p->wings[3].cargo;i++)play(g,1);
+    CHECK(p->wings[3].cargo&&p->drone_ore&&g->drone_packs==1);
+    Point cut=p->wings[3].source;
+    CHECK(matter(&g->w,cut.x,cut.y)==M_AIR&&reload(g));
+    CHECK(p->study_mine&&inventory(g,P_BATTERY)==3);
+    studies_stop(g);
+    CHECK(!p->study_mine&&!g->study_hold);
+    play(g,300);
+    CHECK(p->drone_ore==32&&inventory(g,P_DRONE)==14&&!p->shipments);
+    CHECK(studies_start_mining(g,T_STARS));
+    for(int i=0;i<1200&&!p->research;i++){
+        play(g,1);
+        CHECK(p->wing_lot[3]<=32&&inventory(g,P_BATTERY)>=2);
+    }
+    CHECK(p->research==T_STARS&&p->studies.managed&&p->study_mine);
+    CHECK(p->drone_ore==72&&p->harvested[M_SOL_ORE]==72&&p->made[M_SOL]==8);
+    CHECK(!inventory(g,M_SOL_ORE)&&!inventory(g,M_SOL)&&!inventory(g,P_COOLANT));
+    CHECK(!inventory(g,P_KIT5)&&!inventory(g,P_COMPOSITE)&&inventory(g,P_DRONE)==14);
+    CHECK(p->shipments==2&&p->shipments_left==shipment_size(g)-2&&inventory(g,P_BATTERY)==2);
+    CHECK(reload(g));
+    play(g,500);
+    CHECK(p->tech[T_STARS]&&!p->research&&!p->studies.running&&!p->study_mine&&!g->study_hold);
+    CHECK(p->shipments==2&&p->drone_ore==72&&p->guide_marks==(1<<3));
+    CHECK(!p->wings[0].charge&&g->s.marks[0].x==site.x&&g->s.marks[0].y==site.y&&!strcmp(p->mark_name[0],"Home"));
+    CHECK(p->manifest_kind==MAN_HUB&&p->manifest_id==6&&p->manifest_auto&&!p->manifest_mine);
+    CHECK(p->order_count==1&&!memcmp(&order,p->orders,sizeof order)&&!memcmp(&rule,p->mine_rules,sizeof rule));
+    return true;
+}
+
 int test_studies(void){
     Game *g=calloc(1,sizeof *g);
     if(!g)return 1;
     bool ok=curricula(g)&&activation(g)&&power(g)&&surface_bench(g)&&competing(g)&&hub(g)&&
-            craft(g,false)&&craft(g,true)&&chain(g)&&shortage(g)&&switch_control(g)&&mining(g);
+            craft(g,false)&&craft(g,true)&&chain(g)&&shortage(g)&&switch_control(g)&&mining(g)&&paid_mines(g);
     game_free(g);
     free(g);
     return ok?0:1;

@@ -46,9 +46,15 @@ int studies_next(Game *g){
     return plan.ids[0];
 }
 
+bool studies_can_mine(const Game *g){
+    const Progress *p=&g->s.p;
+    return g->w.terrain==PLANET&&!p->sandbox&&p->tech[T_DRONES]&&p->tech[T_QUANTUM];
+}
+
 bool studies_valid(const Game *g){
     const Progress *p=&g->s.p;
     const Studies *s=&p->studies;
+    if(p->study_mine&&(p->study_mine!=1||!s->running||!s->craft||!studies_can_mine(g)))return false;
     if(!s->running)return !s->goal&&!s->craft&&!s->managed&&!s->credit;
     int age=studies_age(s->goal);
     if(s->running!=1||p->sandbox||!p->tech[T_ELECTRIC]||!p->tech[T_STUDY]||age<0||age>p->tier)return false;
@@ -79,17 +85,28 @@ const char *studies_block(Game *g,int goal){
     return plan.count?NULL:"All studies complete";
 }
 
+static void clear_status(Game *g){
+    g->study_status=D_IDLE;
+    g->study_recipe=-1;
+    g->study_hold=NULL;
+    g->study_fix=g->study_item=g->study_station=0;
+}
 bool studies_start(Game *g,int goal,bool craft){
     if(studies_block(g,goal))return false;
     g->s.p.studies=(Studies){.goal=goal,.running=1,.craft=craft};
-    g->study_status=D_IDLE;
-    g->study_recipe=-1;
+    g->s.p.study_mine=0;
+    clear_status(g);
+    return true;
+}
+bool studies_start_mining(Game *g,int goal){
+    if(!studies_can_mine(g)||!studies_start(g,goal,true))return false;
+    g->s.p.study_mine=1;
     return true;
 }
 void studies_stop(Game *g){
     g->s.p.studies=(Studies){0};
-    g->study_status=D_IDLE;
-    g->study_recipe=-1;
+    g->s.p.study_mine=0;
+    clear_status(g);
 }
 
 int studies_work(Game *g){
@@ -119,6 +136,7 @@ const char *studies_status(Game *g){
     if(!t)return "Program complete";
     if(funded(g,t))return "Waiting for a free bench";
     if(!p->studies.craft)return "Waiting for materials";
+    if(p->study_mine&&g->study_hold)return g->study_hold;
     switch(g->study_status){
     case D_RUNNING:return "Preparing parts";
     case D_BUSY:return "Waiting for a free station";
@@ -144,8 +162,7 @@ void studies_tick(Game *g){
     if(funded(g,t)){
         if(research(g,t)){
             p->studies.managed=1;
-            g->study_recipe=-1;
-            g->study_status=D_IDLE;
+            clear_status(g);
         }
     }else if(p->studies.craft&&p->elapsed%6==0){
         g->study_status=studies_order(g,t);

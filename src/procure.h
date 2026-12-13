@@ -26,7 +26,10 @@ static inline int supply_stock(Game *g,const SupplyBill *bill,Id id){
 // A manual delivery can use held packs. A Dispatch target includes the reserve.
 static inline int supply_target(Game *g,const SupplyBill *bill,Id id){
     int need=bill->need[id];
-    if(need&&id==P_BATTERY&&!bill->manifest&&!bill->order_recipe)need+=g->s.p.reserve_packs;
+    if(need&&!bill->manifest&&!bill->order_recipe){
+        if(id==P_BATTERY)need+=g->s.p.reserve_packs;
+        if(id==M_STEAM)need+=g->s.p.reserve_steam;
+    }
     return need;
 }
 static inline int shortfall(Game *g,const SupplyBill *bill,Id id){
@@ -53,6 +56,8 @@ enum { MAN_NONE, MAN_STUDY, MAN_HUB, MAN_MODULE, MAN_CROWN, MAN_SHIP, MAN_DAWN, 
 bool manifest_valid(Game *g);
 bool manifest_bill(Game *g,int kind,int id,SupplyBill *bill);
 bool select_manifest(Game *g,int kind,int id);
+enum { MINING_HUB=4, EXTRA_CREW=8 };
+void keep_hub_crew(Game *g,bool keep);
 void tick_manifest(Game *g);
 
 // A stock order may borrow drones in one-time batches. Pausing the order

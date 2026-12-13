@@ -64,7 +64,7 @@ static void bench_items(App *a,Rect area,const SupplyBill *bill,const BenchOrder
     }
 }
 
-static void bench_panel(App *a,Rect area,const SupplyBill *bill){
+void bench_panel(App *a,Rect area,const SupplyBill *bill){
     Game *g=a->g;Canvas *c=&a->screen;
     BenchOrder q;
     const char *why=bench_preview(g,bill,&q);
@@ -94,8 +94,9 @@ static void bench_panel(App *a,Rect area,const SupplyBill *bill){
         "Up to 999 per product. Station upgrades, power and other work affect the time.";
     fit(c,x+16,bottom-42,w-373,REG,17,MUTED,note);
     Rect source={x+w-344,bottom-64,145,41},buy={x+w-189,bottom-64,173,41};
-    if(button(a,source,q.blocked?"View item":"View inputs",BLUE,false)){
+    if(button(a,source,q.blocked?"View item":a->panel==DISPATCHER?"Review line":"View inputs",BLUE,false)){
         if(q.blocked)pick_item(a,q.blocked);
+        else if(a->panel==DISPATCHER)a->modal=0;
         else{a->modal=0;a->focus=1;a->scroll=a->detail=0;}
         return;
     }
@@ -495,7 +496,16 @@ static void milestone(App *a,Rect area,int kind,int id,const SupplyBill *bill){
     case MAN_HABITAT:snprintf(title,sizeof title,"%s   /   %s",lands[id].name,nurseries[id].name);break;
     default:snprintf(title,sizeof title,"Crown   /   %s",crown[id].name);break;
     }
-    fit(c,x,y+50,left,BOLD,23,WHITE,title);
+    bool crew=kind==MAN_HUB&&id==MINING_HUB&&!a->sub;
+    if(crew){
+        Rect keep={x+left-169,y+46,168,36};
+        if(over(a,keep))tip(a,"First mining crew","Order 24 drones. The Hub takes 16. The extra 8 cost parts and time. A launched one-time crew counts toward the target.");
+        if(button(a,keep,g->s.p.keep_hub_crew?"Keep 8 drones   On":"Keep 8 drones   Off",CYAN,g->s.p.keep_hub_crew)){
+            keep_hub_crew(g,!g->s.p.keep_hub_crew);
+            return;
+        }
+    }
+    fit(c,x,y+50,left-(crew?182:0),BOLD,23,WHITE,title);
     table(a,(Rect){x,y+94,left,h-161},bill);
     int base=y+h-61;
     bar(c,(Rect){x,base,left-10,5},stored/(float)bill->count,CYAN);
@@ -505,7 +515,8 @@ static void milestone(App *a,Rect area,int kind,int id,const SupplyBill *bill){
         snprintf(title,sizeof title,"Mine cuts   %d / %d",cuts,crown[id].ore);
         right_text(c,x+left-10,base+15,BOLD,17,cuts<crown[id].ore?GOLD:GREEN,title);
     }
-    fit(c,x,base+40,left-10,REG,16,MUTED,kind==MAN_CROWN?
+    fit(c,x,base+40,left-10,REG,16,MUTED,crew?
+        (g->s.p.keep_hub_crew?"Target 24 drones. The Hub takes 16. Keep 8 for mining.":"The Hub takes 16 drones. Order 8 extra to start mining."):kind==MAN_CROWN?
         "Only bores and drones at this asteroid count toward mine cuts.":kind==MAN_SHIP?
         "The dock takes parts as they arrive. Order ore from the ship screen.":kind==MAN_DAWN?
         "Use Worlds to mine the ore and deliver the parts.":kind==MAN_HABITAT?

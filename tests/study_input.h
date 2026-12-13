@@ -71,6 +71,34 @@ static int study_input(App *a){
     VERIFY(!p->studies.running);
     tap_at(a,right-90,y+h/5-22);
     VERIFY(a->panel==CONSTRUCT&&a->detail==B_LAB);
-    puts("Mainframe controls, costs, goal changes, material planning and manual fallback passed.");
+
+    VERIFY(scene(a,"program"));a->paused=true;
+    tap_at(a,x+245,footer);
+    VERIFY(!a->filter&&!p->study_mine);
+    p->tier=5;
+    memset(p->tech,1,T_TELEPORT+1);p->tech[T_ALUMINIUM]=false;
+    study_view(a,T_ALUMINIUM);
+    tap_at(a,x+245,footer);
+    VERIFY(a->filter==2&&!p->study_mine&&!p->studies.running);
+    tap_at(a,x+245,footer);
+    VERIFY(a->filter==1);
+    tap_at(a,x+65,footer);
+    VERIFY(!a->filter);
+    tap_at(a,x+245,footer);
+    tap_at(a,right-88,footer);
+    VERIFY(p->studies.running&&p->studies.craft&&p->study_mine);
+    tap_at(a,x+245,footer);
+    VERIFY(p->study_mine);
+    simulate(a,35);
+    tap_at(a,right-280,footer);
+    VERIFY(a->panel==CONSTRUCT&&a->detail==B_ASSEMBLER);
+    study_view(a,T_ALUMINIUM);
+    tap_at(a,right-88,footer);
+    VERIFY(!p->study_mine&&!p->studies.running&&!a->filter);
+    VERIFY(scene(a,"programmine"));a->paused=true;
+    VERIFY(p->study_mine&&g->study_item==M_AL_ORE&&g->study_fix==STUDY_MINE);
+    tap_at(a,right-280,footer);
+    VERIFY(a->panel==DISPATCHER&&a->tab==3&&a->detail>=0&&p->wing_lot[a->detail]>0);
+    puts("Mainframe controls, costs, goal changes, study mining, crew links and manual fallback passed.");
     return 0;
 }

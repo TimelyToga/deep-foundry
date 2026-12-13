@@ -1,8 +1,10 @@
 #include "bore_art.h"
+#include "freight.h"
 #include "landmark.h"
 #include <inttypes.h>
 
 enum { PLAN, SERVICE, PICK };
+enum { BENCH=2 };
 
 void bore_view(App *a,Id raw){
     open_panel(a,DISPATCHER);
@@ -16,7 +18,7 @@ static void switch_page(App *a,int page){
     a->focus=a->sub;
     a->sub=page;a->modal=a->scroll=0;
     a->search[0]=0;a->editing=false;
-    a->bore_review=(BorePlan){0};
+    a->bore_review.item=0;
     a->bore_service=(BoreFleet){0};
     if(page==PLAN&&!a->selected)a->selected=M_CU_ORE;
 }
@@ -111,17 +113,20 @@ static bool camera_link(App *a,Rect r,const BorePlan *q){
 static Id bill(App *a,Rect r,const BorePlan *q){
     Canvas *c=&a->screen;
     Game *g=a->g;
-    int x=r.x,y=r.y,end=x+r.w,pitch=(r.h-87)/5;
+    int rows=1;
+    for(int i=0;i<COUNT(q->parts);i++)rows+=!!q->parts[i].id;
+    int x=r.x,y=r.y,end=x+r.w,pitch=(r.h-87)/rows;
     text(c,x,y,BOLD,20,CYAN,"Build cost");
     right_text(c,end-161,y+4,BOLD,14,MUTED,"NEED");
-    right_text(c,end-83,y+4,BOLD,14,MUTED,"PACK");
+    right_text(c,end-83,y+4,BOLD,14,MUTED,"FREE");
     right_text(c,end-24,y+4,BOLD,14,MUTED,"SHORT");
     Id missing=0;
-    for(int i=0;i<5;i++){
+    for(int i=0;i<rows;i++){
         Stack cost=i?q->parts[i-1]:(Stack){M_STEAM,q->dig+(q->ore?max_i(1,q->fuel):0)};
         if(!cost.id)continue;
         Rect row={x,y+31+i*pitch,r.w,pitch-5};
-        int mid=row.y+row.h/2,have=inventory(g,cost.id),lack=max_i(0,cost.n-have);
+        int have=i?automation_stock(g,cost.id):spare_steam(g);
+        int mid=row.y+row.h/2,lack=max_i(0,cost.n-have);
         int sz=min_i(row.h-6,35);
         bool on=over(a,row);
         panel_box(c,row,on?UI_HOVER:lack?0x362a29:UI_SHEET,lack?0x91633e:on?BLUE:UI_EDGE);
@@ -136,16 +141,39 @@ static Id bill(App *a,Rect r,const BorePlan *q){
         right_text(c,end-24,mid-9,MONO,17,lack?GOLD:GREEN,lack?s:"-");
         text(c,end-16,mid-9,BOLD,16,on?WHITE:DIM,">");
         if(lack&&!missing)missing=cost.id;
-        if(on)tip(a,name_of(cost.id),"Open the pack to find sources. You have %d and need %d more.",have,lack);
+        if(on)tip(a,name_of(cost.id),"%d in pack, %d available after reserves. Open the pack for sources.",inventory(g,cost.id),have);
         if(click(a,row)){pick_item(a,cost.id);return 0;}
     }
     char s[128];
-    if(q->ore)snprintf(s,sizeof s,"Steam     %d to excavate    +    %d to run the bore",q->dig,max_i(1,q->fuel));
+    if(q->ore&&q->packs)snprintf(s,sizeof s,"%d %s to dig    /    %d %s    /    %d %s left",
+        q->sites,q->sites==1?"site":"sites",q->cells,q->cells==1?"pack":"packs",q->credit,q->credit==1?"credit":"credits");
+    else if(q->ore)snprintf(s,sizeof s,"Steam     %d to excavate    +    %d to run the bore",q->dig,max_i(1,q->fuel));
     else snprintf(s,sizeof s,"Steam cost depends on the site.");
     fit(c,x,y+r.h-50,r.w,BOLD,17,WHITE,s);
-    snprintf(s,sizeof s,"One steam mines %d cells. Shipping costs extra.",BORE_CUTS);
+    if(g->s.p.reserve_steam||(q->packs&&g->s.p.reserve_packs))
+        snprintf(s,sizeof s,"Reserved    /    %d steam    /    %d cell %s",g->s.p.reserve_steam,g->s.p.reserve_packs,g->s.p.reserve_packs==1?"pack":"packs");
+    else snprintf(s,sizeof s,"One steam mines %d cells. Shipping costs extra.",BORE_CUTS);
     fit(c,x,y+r.h-24,r.w,REG,17,MUTED,s);
     return missing;
+}
+
+static void options(App *a,Rect r,BorePlan *q){
+    Game *g=a->g;
+    int split=r.w*53/100;
+    int depth=drill_depth(g,&(Building){0});
+    char basic[32],wide[32];
+    snprintf(basic,sizeof basic,"Basic  2 x %d",depth);
+    snprintf(wide,sizeof wide,"Wide  4 x %d",drill_depth(g,&(Building){.level=1}));
+    const char *bores[]={basic,wide},*dig[]={"Steam","Cell packs"};
+    Rect grade={r.x,r.y,split,36},payment={r.x+split+52,r.y,r.w-split-52,36};
+    int level=tab_buttons(a,grade,bores,2,q->level);
+    text(&a->screen,r.x+split+14,r.y+8,BOLD,16,MUTED,"Dig");
+    bool packs=tab_buttons(a,payment,dig,2,q->packs);
+    if(over(a,grade))tip(a,"Width x depth","The wide bore costs 2 extra metal plates. It cuts four cells across, works twice as fast and can use grid power when steam runs out.");
+    if(over(a,payment))tip(a,"Clear the site","Steam clears 8 ground cells per unit. After Servo control, a cell pack can clear %d machine sites. You have %d prepaid sites.",excavation_batch(g),g->s.p.excavation_credit);
+    if(level!=q->level||packs!=q->packs){
+        q->level=level;q->packs=packs;q->item=0;
+    }
 }
 
 static void planner(App *a,Rect r,Rect site,Rect costs){
@@ -153,11 +181,13 @@ static void planner(App *a,Rect r,Rect site,Rect costs){
     Canvas *c=&a->screen;
     int x=r.x,bottom=r.y+r.h,end=x+r.w;
     BorePlan *review=&a->bore_review;
+    options(a,site,review);
+    site.y+=46;site.h-=46;
     // Keep the displayed survey stable between updates. Build validates
     // that exact quote, including the site, before taking any parts.
     bool seen=review->item==a->selected;
     if(!seen||(!a->in.lc&&g->s.p.elapsed-a->quoted_tick>=(a->paused?1:10))){
-        bore_plan(g,a->selected,review);
+        bore_plan_options(g,a->selected,review->level,review->packs,review);
         a->quoted_tick=g->s.p.elapsed;
     }
     if(camera_link(a,r,review))return;
@@ -181,17 +211,26 @@ static void planner(App *a,Rect r,Rect site,Rect costs){
     }
     panel_box(c,(Rect){x,bottom-78,r.w,78},UI_SHEET,UI_EDGE);
     Rect build={end-219,bottom-62,202,46};
-    bool locked=!unlocked(g,T_BORE);
+    int locked=!unlocked(g,T_BORE)?T_BORE:review->packs&&!unlocked(g,T_ROBOTICS)?T_ROBOTICS:0;
+    bool craft=!locked&&missing&&review->ore;
+    int width=r.w-254-(craft?157:0);
     if(review->blocked){
-        fit(c,x+16,bottom-67,r.w-254,BOLD,20,GOLD,review->blocked);
+        fit(c,x+16,bottom-67,width,BOLD,20,GOLD,review->blocked);
         if(locked){
-            snprintf(s,sizeof s,"The bore runs on steam and works while you explore.");
-            if(action(a,build,"Research",GOLD,true))pick_tech(a,T_BORE);
+            snprintf(s,sizeof s,"%s",locked==T_BORE?"The bore runs on steam and works while you explore.":"Choose Steam to dig without cell packs.");
+            if(action(a,build,"Research",GOLD,true))pick_tech(a,locked);
         }else if(!review->ore){
-            snprintf(s,sizeof s,"Choose another material or move closer. Search range is %d cells.",min_i(reach(g),BORE_RADIUS));
+            snprintf(s,sizeof s,"%s Search range is %d cells.",review->level?"Move closer or try another material.":"Try a wide bore or move closer.",min_i(reach(g),BORE_RADIUS));
             if(action(a,build,"Change material",GOLD,true))switch_page(a,PICK);
         }else if(missing){
-            snprintf(s,sizeof s,"Select a missing part to see where to get it.");
+            snprintf(s,sizeof s,"Review a bench order or find the missing supplies.");
+            Rect set={build.x-157,build.y,145,build.h};
+            if(button(a,set,"Craft set",CYAN,false)){
+                a->modal=BENCH;a->bench_review.count=0;
+                a->bench_cost_scroll=a->bench_product_scroll=0;
+                return;
+            }
+            if(over(a,set))tip(a,"Craft missing parts","Review the payment for one bench order. Queued parts count toward the kit. Building the line is a separate step.");
             if(action(a,build,"Find supplies",GOLD,true))pick_item(a,missing);
         }else if(review->full){
             snprintf(s,sizeof s,"Make room for %s before digging.",name_of(review->full));
@@ -201,19 +240,20 @@ static void planner(App *a,Rect r,Rect site,Rect costs){
             action(a,build,"Build line",GOLD,false);
         }
     }else{
-        snprintf(s,sizeof s,"Pay %d steam and the listed parts",review->dig+review->fuel);
+        if(review->cells)snprintf(s,sizeof s,"Pay %d steam, %d cell %s and the listed parts",review->fuel,review->cells,review->cells==1?"pack":"packs");
+        else snprintf(s,sizeof s,"Pay %d steam and the listed parts",review->dig+review->fuel);
         fit(c,x+16,bottom-67,r.w-254,BOLD,20,CYAN,s);
         snprintf(s,sizeof s,"Collect from Live lines for 1 steam per %d units, rounded up.",BORE_FREIGHT);
         if(action(a,build,"Build line",CYAN,true)&&seen){
             const char *error=bore_build(g,review);
-            if(error){notice(g,GOLD,"%s",error);*review=(BorePlan){0};return;}
+            if(error){notice(g,GOLD,"%s",error);review->item=0;return;}
             Building *b=building_at(g,review->x,review->y);
             a->detail=b?(int)(b-g->s.buildings):-1;
             switch_page(a,SERVICE);
             return;
         }
     }
-    fit(c,x+16,bottom-37,r.w-254,REG,17,MUTED,s);
+    fit(c,x+16,bottom-37,width,REG,17,MUTED,s);
 }
 
 static Building *line_list(App *a,Rect r,BoreFleet *f,bool reveal){
@@ -264,7 +304,7 @@ static Building *line_list(App *a,Rect r,BoreFleet *f,bool reveal){
         right_text(c,end-96,mid-9,MONO,17,fuel||b->fuel?WHITE:GOLD,s);
         snprintf(s,sizeof s,"%d",stock);
         right_text(c,end-24,mid-9,MONO,17,stock?GREEN:DIM,s);
-        if(over(a,row))tip(a,name_of(b->filter),"Inspect the shaft at X %" PRId64 ", Y %" PRId64 ". Collection and refueling apply to all lines in the filter.",b->x,b->y);
+        if(over(a,row))tip(a,name_of(b->filter),"Shaft width %d, depth %d. Select to inspect X %" PRId64 ", Y %" PRId64 ". Collection and refueling apply to all lines in the filter.",2<<b->level,drill_depth(g,b),b->x,b->y);
         if(click(a,row)){
             selected=b;a->detail=j;a->modal=0;
             if(f->partial){
@@ -282,6 +322,16 @@ static void service(App *a,Rect r,Rect site,Rect list){
     Canvas *c=&a->screen;
     int x=r.x,bottom=r.y+r.h,end=x+r.w;
     BoreFleet *f=&a->bore_service;
+    bool automatic=freight_enabled(g);
+    Rect toggle={site.x,site.y,174,36};
+    if(button(a,toggle,automatic?"Auto freight   On":"Auto freight   Off",CYAN,automatic))
+        set_freight(g,!automatic);
+    if(over(a,toggle))tip(a,"Ship from all lines","An active assembler spends 1 steam per %d units, including reserved steam. Partial loads ship after 1 second without arrivals or 18 seconds total. Delivered %" PRIu64 " for %" PRIu64 " steam.",BORE_FREIGHT,g->s.p.bore_shipped,g->s.p.bore_shipping_steam);
+    char status[144];
+    if(automatic)snprintf(status,sizeof status,"All lines    /    1 steam per %d    /    %s",BORE_FREIGHT,freight_status(g));
+    else snprintf(status,sizeof status,"All lines    /    1 steam per load of up to %d",BORE_FREIGHT);
+    fit(c,site.x+186,site.y+8,site.w-186,BOLD,16,automatic?CYAN:MUTED,status);
+    site.y+=46;site.h-=46;
     bool first=!f->lines||f->item!=a->selected;
     int period=a->paused?1:f->partial?90:f->lines<32?1:10;
     if(first||(!a->in.lc&&g->s.p.elapsed-a->quoted_tick>=(unsigned)period)){
@@ -295,7 +345,7 @@ static void service(App *a,Rect r,Rect site,Rect list){
     BorePlan q={.item=a->selected};
     if(b){
         q.item=b->filter;q.x=b->x;q.y=b->y;q.dir=b->dir;
-        q.depth=drill_depth(g,b);
+        q.depth=drill_depth(g,b);q.level=b->level;
         q.ore=bore_remaining(g,b,&q.first);
         if(camera_link(a,r,&q))return;
     }
@@ -311,7 +361,7 @@ static void service(App *a,Rect r,Rect site,Rect list){
         snprintf(s,sizeof s,"%s    /    %d left in shaft    /    %" PRIu64 " mined",name_of(b->filter),q.ore,b->made);
         fit(c,x,y,site.w,BOLD,20,CYAN,s);
         const char *state=!q.ore?"No targets left in this shaft.":b->status==FULL?"Output full. Check the belt and crate.":
-            !b->fuel&&!stock_count(b,M_STEAM)&&!b->level?"Out of steam. Refill the tank below.":
+            !b->fuel&&!stock_count(b,M_STEAM)&&(!b->level||!unlocked(g,T_ELECTRIC)||b->status==NO_POWER)?"Out of steam. Refill the tank below.":
             a->paused?"Resume to mine.":b->status==WORKING?"Mining into the field crate.":"Waiting for the next cut.";
         fit(c,x,y+31,site.w,REG,17,MUTED,state);
 
@@ -324,7 +374,8 @@ static void service(App *a,Rect r,Rect site,Rect list){
         else if(f->need)snprintf(s,sizeof s,"Refill needs %d steam. You can load %d now.",f->need,f->refill);
         else snprintf(s,sizeof s,"%s",f->ore?"The tanks have enough steam for the remaining cuts.":"No more fuel needed.");
         fit(c,list.x,top+41,list.w,REG,17,f->need?GOLD:MUTED,s);
-        snprintf(s,sizeof s,"Shipping costs 1 steam per %d units, rounded up.",BORE_FREIGHT);
+        if(g->s.p.reserve_steam)snprintf(s,sizeof s,"%d reserved for shipping. %d free for fuel.",g->s.p.reserve_steam,spare_steam(g));
+        else snprintf(s,sizeof s,"Shipping costs 1 steam per %d units, rounded up.",BORE_FREIGHT);
         fit(c,list.x,top+67,list.w,REG,17,MUTED,s);
     }
     panel_box(c,(Rect){x,bottom-78,r.w,78},UI_SHEET,UI_EDGE);
@@ -351,6 +402,13 @@ static void service(App *a,Rect r,Rect site,Rect list){
 
 void bore_panel(App *a,Rect area){
     if(a->sub==PICK){picker(a,area);return;}
+    if(a->modal==BENCH){
+        SupplyBill kit;
+        bore_bill(a->g,&a->bore_review,&kit);
+        bench_panel(a,area,&kit);
+        if(a->modal!=BENCH)a->bore_review.item=0;
+        return;
+    }
     if(header(a,area))return;
     Rect site={area.x,area.y+54,area.w*54/100,area.h-213};
     Rect side={site.x+site.w+21,site.y,area.w-site.w-21,area.h-147};

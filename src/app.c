@@ -43,6 +43,7 @@ static void reset_view(App *a){
     a->shape=ROUND;a->dir=0;a->lab=a->g->s.p.scenario;
     a->kit=(Cell){0};
     a->trip_goal=a->trip_item=0;
+    a->steam_control=false;
     memset(a->paint_mode,0,sizeof(a->paint_mode));
     memset(a->paint_turn,0,sizeof(a->paint_turn));
     a->cam=(Camera){.zoom=a->prefs.zoom,.x=24,.y=-13};

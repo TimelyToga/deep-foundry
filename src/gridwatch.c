@@ -159,7 +159,7 @@ static void forecast(Game *g,GridWatch *out,int selected,int *delivery){
             q->extra_turbines=full+(rest>0);
             q->extra_steam+=full*units(output,unit)+units(rest,unit);
         }
-        q->load=min_i(q->load,automation_stock(g,M_STEAM));
+        q->load=min_i(q->load,spare_steam(g));
     }
 }
 
@@ -169,7 +169,7 @@ void grid_watch(Game *g,GridWatch *out){
 
 int grid_refuel(Game *g,int network,int quoted){
     if(!grid_ready(g)||network<1||network>g->network_count||quoted<=0||
-       quoted>automation_stock(g,M_STEAM))return 0;
+       quoted>spare_steam(g))return 0;
     int *delivery=calloc(g->s.used,sizeof *delivery);
     if(!delivery)return 0;
     GridWatch q;

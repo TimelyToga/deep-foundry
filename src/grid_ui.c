@@ -164,6 +164,31 @@ static void budget_row(App *a,Rect r,int kind,const char *link,const char *held,
     build_link(a,(Rect){r.x+r.w-142,y-17,131,34},kind,link);
 }
 
+static void steam_reserve(App *a,Rect r){
+    Game *g=a->g;
+    Progress *p=&g->s.p;
+    Canvas *c=&a->screen;
+    int x=r.x+13,y=r.y+r.h/2;
+    int levels[]={0,8,32,128};
+    char s[80];
+    text(c,x,y-10,BOLD,17,WHITE,"Freight reserve");
+    for(int i=0;i<COUNT(levels);i++){
+        Rect b={x+137+i*52,y-16,47,32};
+        snprintf(s,sizeof s,"%d",levels[i]);
+        if(button(a,b,s,CYAN,p->reserve_steam==levels[i])){
+            p->reserve_steam=levels[i];
+            if(a->grid_ui)a->grid_ui->quoted=0;
+        }
+    }
+    int stock=inventory(g,M_STEAM),spare=spare_steam(g);
+    snprintf(s,sizeof s,"%d steam held   /   %d free",stock-spare,spare);
+    fit(c,x+359,y-10,r.w-382,BOLD,17,p->reserve_steam?CYAN:MUTED,s);
+    if(over(a,r)){
+        tip(a,"Steam for shipping","Keep up to %d steam in the pack for freight. Turbine loads and automatic production can use the other %d. Shipping can use all %d.",
+            p->reserve_steam,spare,stock);
+    }
+}
+
 static void transfer(App *a,Rect r,const GridWatch *q){
     GridUI *ui=a->grid_ui;
     Game *g=a->g;Canvas *c=&a->screen;
@@ -177,6 +202,7 @@ static void transfer(App *a,Rect r,const GridWatch *q){
         !q->turbines?"Build a steam turbine":
         q->remote==q->turbines?"Move closer to load":
         !stock?"Make steam in a boiler":
+        !spare_steam(g)?"Held for freight":
         !q->load?"No room in reach":
         q->load<q->extra_steam?"Partial top-up":"Full top-up";
     fit(c,x+206,y-10,r.w-511,REG,17,MUTED,hint);
@@ -203,7 +229,7 @@ static void transfer(App *a,Rect r,const GridWatch *q){
 
 static void budget(App *a,Rect r,const GridWatch *q){
     Canvas *c=&a->screen;
-    int step=(r.h-102)/3;
+    int step=(r.h-143)/3;
     char held[96],plan[96];
     panel_box(c,r,UI_SHEET,UI_EDGE);
     int x=r.x+14,y=r.y+12;
@@ -244,6 +270,8 @@ static void budget(App *a,Rect r,const GridWatch *q){
         tip(a,"Steam turbines","The estimate counts fuel already burning and stored steam. Add turbines if the current ones cannot deliver enough watts.");
     row.y+=step;
     box(c,row.x+1,row.y,row.w-2,r.y+r.h-row.y-3,UI_DARK);
+    steam_reserve(a,(Rect){row.x,row.y,row.w,46});
+    row.y+=41;
     transfer(a,(Rect){row.x,row.y,row.w,r.y+r.h-row.y},q);
 }
 
@@ -280,6 +308,7 @@ static void empty_page(App *a,Rect r){
     build_link(a,(Rect){mid-246,y+60,157,38},B_TURBINE,"turbine");
     build_link(a,(Rect){mid-78,y+60,157,38},B_SOLAR,"array");
     build_link(a,(Rect){mid+90,y+60,157,38},B_POLE,"pole");
+    steam_reserve(a,(Rect){mid-340,y+117,680,48});
 }
 
 void grid_panel(App *a,Rect r){
@@ -306,7 +335,7 @@ void grid_panel(App *a,Rect r){
     if(a->panel!=FLEET)return;
     r.x+=left+18;r.w-=left+18;
     summary(a,(Rect){r.x,r.y,r.w,42},q);
-    int h=236+(r.h-497)/3;
+    int h=262+(r.h-497)/3;
     solar_chart(a,(Rect){r.x,r.y+48,r.w,r.h-h-58},q);
     budget(a,(Rect){r.x,r.y+r.h-h,r.w,h},q);
 }

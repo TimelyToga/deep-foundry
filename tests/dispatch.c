@@ -224,6 +224,34 @@ static bool waste(Game *g) {
     return true;
 }
 
+static bool protected_steam(Game *g) {
+    start(g,1);
+    Progress *p=&g->s.p;
+    CHECK(build(g,B_ASSEMBLER,0));
+    int valve=recipe_for(g,P_VALVE,false);
+    CHECK(valve>=0&&recipes[valve].machine==B_ASSEMBLER);
+    p->reserve_steam=8;
+    gain(g,P_TUBE,1);gain(g,P_PLATE,1);
+    gain(g,M_STEAM,9);
+    CHECK(!order_set(g,valve,5));
+    play(g,15);
+    CHECK(reload(g)&&p->reserve_steam==8&&inventory(g,M_STEAM)==9);
+    CHECK(!p->shipments&&!g->s.job_count&&inventory(g,P_TUBE)==1);
+    gain(g,M_STEAM,1);
+    play(g,60);
+    CHECK(p->shipments==1&&inventory(g,P_VALVE)==5);
+    CHECK(inventory(g,M_STEAM)==8&&!spare_steam(g)&&!inventory(g,P_TUBE));
+    // The reserve exists to pay freight. A steam order can start even
+    // with only one reserved unit left, and can top up a depleted floor.
+    CHECK(build(g,B_BOILER,4));
+    p->shipments_left=0;p->amount[M_STEAM]=1;
+    gain(g,M_WATER,4);gain(g,M_COAL,1);
+    CHECK(!order_set(g,recipe_for(g,M_STEAM,false),8));
+    play(g,128);
+    CHECK(p->shipments==2&&inventory(g,M_STEAM)==8&&!inventory(g,M_COAL));
+    return true;
+}
+
 static bool freight(Game *g) {
     start(g, 5);
     CHECK(order_limit(g) == MAX_TARGETS && shipment_size(g) == 512);
@@ -388,7 +416,7 @@ static bool orbital(Game *g) {
 int test_dispatch(void) {
     Game *g = calloc(1, sizeof *g);
     if (!g) return 1;
-    bool ok = orders(g) && capacity(g) && automatic(g) && drones(g) && waste(g) && freight(g) && orbital(g);
+    bool ok = orders(g) && capacity(g) && automatic(g) && drones(g) && waste(g) && protected_steam(g) && freight(g) && orbital(g);
     game_free(g);
     free(g);
     return !ok;

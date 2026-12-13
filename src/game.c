@@ -4,6 +4,7 @@
 #include "relay.h"
 #include "drones.h"
 #include "procure.h"
+#include "freight.h"
 #include "studies.h"
 #include "crown.h"
 #include "convoy.h"
@@ -861,6 +862,7 @@ void tick_game(Game *g,int ax,int ay,bool thrust){
     if(g->s.used)tick_factory(g);
     else g->network_count=g->lift_watts=0;
     tick_wings(g);
+    if(g->s.p.bore_freight)tick_freight(g);
     if(g->s.p.crown_project)crown_tick(g);
     if(g->s.p.port.active||g->s.p.port.flight)port_tick(g);
     if(g->s.p.convoy.running)convoy_tick(g);

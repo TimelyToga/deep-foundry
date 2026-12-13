@@ -1,6 +1,6 @@
 # Growing a fleet from planetary deposits
 
-**24 survey drones grew to 24,576 in 21,553 ticks** on planet 2177. That is 11 minutes 58 seconds at 30 Hz. Three stock orders ran unattended. The crews removed and delivered 58,825 cells, and the factory made 24,552 new drones. All crews returned.
+**24 survey drones grew to 24,576 in 21,613 ticks** on planet 2177. That is 12 minutes at 30 Hz. Three stock orders ran unattended. The crews removed and delivered 59,508 cells, and the factory made 24,552 new drones. All crews returned.
 
 ## Starting equipment and supplies
 
@@ -32,7 +32,7 @@ To enter the same orders by hand, set these targets in sequence. Check each batc
 
 For each saved order, open **Inputs**, select **256 / crew** and **East 64**, then choose **Start mining**. Resume play. The crew size is a limit. Dispatch divides the available drones among missing materials. A crew can move east up to 64 times if it exhausts a region. Each move costs one pack.
 
-The first batch of drones finished at tick 2,791. The fleet passed 1,000 drones at tick 4,354 and had at most 1,087 working away from the depot at once. Dispatch counts drones on one-time runs toward the fleet target. For a manual order, click **Keep stocked** to change it to **Pause at target**. This prevents the workshop from replacing drones that you deploy permanently.
+The first batch of drones finished at tick 2,791. The fleet passed 1,000 drones at tick 4,354 and had at most 1,136 working away from the depot at once. Dispatch counts drones on one-time runs toward the fleet target. For a manual order, click **Keep stocked** to change it to **Pause at target**. This prevents the workshop from replacing drones that you deploy permanently.
 
 ## If production stops
 
@@ -42,18 +42,18 @@ For an exhausted or out-of-range crew, check the [route and depot range](ground.
 
 ## Cost and verification
 
-The grid produced 10,560 W even at midnight. Peak load was 8,830 W. Production and mining used 149,990,294 watt-ticks.
+The grid produced 10,560 W even at midnight. Peak load was 8,928 W. Production and mining used 150,471,910 watt-ticks.
 
 | Cell packs | Units |
 |---|---:|
 | Starting stock | 5 |
-| Made by the factory | 1,808 |
+| Made by the factory | 1,816 |
 | Used in power cores | 1,638 |
-| Used for drilling | 46 |
-| Used to move mining regions | 54 |
-| Used to ship 818 jobs | 2 |
+| Used for drilling | 45 |
+| Used to move mining regions | 57 |
+| Used to ship 837 jobs | 2 |
 | Used for travel | 1 |
-| Left in storage | 72 |
+| Left in storage | 78 |
 
 The headless test starts at midnight. The arrays start at (−160, −272) and extend east. Each of four groups occupies two columns below the arrays. Fill each group left to right, then down, in the equipment order above. Place the five remaining machines in one column immediately east of the groups. The paid landing is at (168, −380). Timing starts after one setup tick.
 
@@ -69,11 +69,11 @@ The short test grows to 384 drones. The full run targets 24,576. Both check powe
 
 Select **49,152** in **Factory orders → Drone foundry** after restoring Pyra. This is enough for twelve crews of 4,096 with all upgrades. The test starts with 16 of each orbital module, all eight Crown sections, one ship of each type and all four worlds restored in the first system. It includes the historical ore credit for the Crown and ships. The same 67 sites, 24 drones, five packs and 32 Heartwood start the run.
 
-**All 49,152 drones were in storage after 17,913 ticks** (9 minutes 57 seconds at 30 Hz). The fleet passed 1,000 at tick 3,549 and reached 24,576 at tick 10,588, counting deployed drones. The factory made 49,128 new drones from 114,896 cells delivered by its crews.
+**All 49,152 drones were in storage after 17,777 ticks** (9 minutes 53 seconds at 30 Hz). The fleet passed 1,000 at tick 3,549 and reached 24,576 at tick 10,588, counting deployed drones. The factory made 49,128 new drones from 114,689 cells delivered by its crews.
 
-The factory made 3,484 packs and finished with 80. The lowest stock was two, exactly the reserve. Power cores used 3,276 packs, drilling used 23, moving crews used 107, travel used one and shipping 1,638 jobs used two.
+The factory made 3,476 packs and finished with 73. The lowest stock was two, exactly the reserve. Power cores used 3,276 packs, drilling used 23, moving crews used 106, travel used one and shipping 1,611 jobs used two.
 
-The main delay was getting ingredients. Of 5,971 checks of the drone order, Dispatch reported missing inputs 4,300 times and busy stations or a full queue 231 times. Peak demand was 9,702 W against 31,680 W available. The preset used up to 256 drones per crew and deployed at most 1,523 at once. In separate runs with limits of 2,048 and 4,096 per crew, the largest crew used only 750. Both finished in 17,389 ticks, about 17 seconds faster than the preset.
+The main delay was getting ingredients. Of 5,925 checks of the drone order, Dispatch reported missing inputs 4,283 times and busy stations or a full queue 256 times. Peak demand was 9,702 W against 31,680 W available. The preset used up to 256 drones per crew and deployed at most 1,523 at once. The 256 limit applies to each crew. Dispatch may start several at once.
 
 ```sh
 make -s OUT=build/megamill-study check

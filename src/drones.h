@@ -5,6 +5,12 @@
 // drones are commissioned and actual world cells are removed.
 enum { W_READY,W_POWER,W_EMPTY,W_STOCK,W_PAUSED,W_FUEL,W_GRID,W_PORT,W_FLY,W_MINING,W_SEARCH,W_FULL,W_RANGE };
 extern const char *wing_states[];
+// Only crews dispatched with the refinery option hold back these packs.
+enum { REFINERY_PACKS=2 };
+static inline bool wing_fuel(const Game *g,int i){
+    int keep=(g->s.p.refinery_guard&(1<<i))?REFINERY_PACKS:0;
+    return automation_stock(g,P_BATTERY)>keep;
+}
 bool wing_material(const Game *g,Id raw);
 int wing_limit(const Game *g); // drones per region
 int wing_reach(const Game *g); // depot to mark max distance
@@ -21,6 +27,8 @@ void restore_wing_depots(Game *g,const int docks[MAX_MARKS]);
 const char *wing_assign(Game *g,int i,Id raw,int drones,int goal); // NULL success, drones = new total, requires an active, non-point mark. May change target when cargo is empty.
 const char *wing_order(Game *g,int i,Id raw,int drones,int goal,bool once);
 int guide_mine(Game *g,Point site,Id raw,bool create);
+// With guide_only, leave idle player pins alone even at an exact site match.
+int guide_pin(Game *g,Point site,Id raw,bool create,bool guide_only);
 enum { MAX_GROUND_MOVES=64 };
 Point ground_origin(const Game *g,Id raw,Point fallback);
 bool ground_region(const Game *g,int i);

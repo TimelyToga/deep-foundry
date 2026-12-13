@@ -40,7 +40,9 @@ Building *bore_crate(Game *g,Building *b){
 typedef struct {int cells,loads;bool partial;} Budget;
 // The longest existing shaft may start outside building range. Track the
 // lanes it covers where a new shaft could cross or oppose it.
-typedef struct {uint8_t half[2];} Lanes;
+// A relay extends the shaft by half a tile. Store its two halves separately
+// so a second bore can still reach an unclaimed cell at the far end.
+typedef struct {uint8_t half[2][2];} Lanes;
 typedef struct {Pos x,y;int side;Lanes *cells;} Claims;
 
 static Lanes *lanes(Claims *c,Pos x,Pos y){
@@ -52,7 +54,8 @@ static bool claimed(Claims *c,Pos x,Pos y){
     Lanes *l=lanes(c,x,y);
     if(!l)return false;
     int u=mod(x,TILE)-TILE/2,v=mod(y,TILE)-TILE/2;
-    return (u>=-l->half[1]&&u<l->half[1])||(v>=-l->half[0]&&v<l->half[0]);
+    int vertical=l->half[1][v>=0],horizontal=l->half[0][u>=0];
+    return (u>=-vertical&&u<vertical)||(v>=-horizontal&&v<horizontal);
 }
 
 // Mirror factory.c drill(): lanes start in the centre and alternate sides.
@@ -103,7 +106,7 @@ int bore_remaining(Game *g,Building *b,Point *first){
     return remaining(g,b,first,NULL,NULL);
 }
 
-typedef struct {bool blocked;uint16_t counts[COUNT(rock)];} Tile;
+typedef struct {bool blocked,cut;uint16_t counts[COUNT(rock)];} Tile;
 typedef struct {Pos x,y;int side;Tile *tiles;} Survey;
 static Tile *tile(Survey *s,Pos x,Pos y){
     Pos i=(x-s->x)/TILE,j=(y-s->y)/TILE;
@@ -122,7 +125,8 @@ static void exclusions(Game *g,Survey *s,Claims *c,Id item){
         Building *b=&g->s.buildings[i];
         if(b->kind>=B_KILN_ROOM&&b->kind<=B_PLASMA_ROOM)protect(s,b->x,b->y,3,3);
         if(b->kind!=B_DRILL)continue;
-        int depth=drill_depth(g,b);
+        int level=target_level(g,b);
+        int depth=drill_depth(g,&(Building){.level=level});
         if(b->x+depth<c->x||b->x-depth>c->x+c->side*TILE||
            b->y+depth<c->y||b->y-depth>c->y+c->side*TILE)continue;
         for(int n=0;n<depth;n+=TILE){
@@ -133,8 +137,10 @@ static void exclusions(Game *g,Survey *s,Claims *c,Id item){
             if(t)t->blocked=true;
             Lanes *l=lanes(c,x,y);
             if(l&&(!b->filter||mined(b->filter)==item)){
-                int axis=b->dir&1;
-                l->half[axis]=max_i(l->half[axis],1<<b->level);
+                uint8_t *half=l->half[b->dir&1];
+                int near=b->dir>=2;
+                half[near]=max_i(half[near],1<<level);
+                if(depth-n>=TILE)half[!near]=max_i(half[!near],1<<level);
             }
         }
     }
@@ -148,7 +154,7 @@ static void exclusions(Game *g,Survey *s,Claims *c,Id item){
     }
 }
 
-static void survey(Game *g,Survey *s,int radius){
+static void survey(Game *g,Survey *s,int radius,bool packs){
     int cut[MAT_COUNT]={0};
     for(int i=0;i<COUNT(rock);i++)if(diggable(rock[i],rank_of(g)))cut[rock[i]]=i+1;
     Pos bx=(Pos)floor(g->s.bot.x),by=(Pos)floor(g->s.bot.y);
@@ -169,8 +175,12 @@ static void survey(Game *g,Survey *s,int radius){
             Id raw=site[v*CH+u].id;
             if(!raw)continue;
             if(!cut[raw]){t->blocked=true;break;}
+            // A casing can replace grass alone without a construction
+            // credit. As with a ghost site, that earns no harvested grass.
+            t->cut|=raw!=M_GRASS;
             t->counts[cut[raw]-1]++;
         }
+        if(packs&&!t->cut)memset(t->counts,0,sizeof t->counts);
     }
 }
 
@@ -182,25 +192,31 @@ static bool better(const BorePlan *a,const BorePlan *b){
     int work=min_i(a->ore,a->fuel*BORE_CUTS),old=min_i(b->ore,b->fuel*BORE_CUTS);
     if(work!=old)return work>old;
     if(a->ore!=b->ore)return a->ore>b->ore;
+    if(a->packs&&a->sites!=b->sites)return a->sites<b->sites;
     if(a->dig!=b->dig)return a->dig<b->dig;
     if(a->discard!=b->discard)return a->discard<b->discard;
     return a->stone<b->stone;
 }
 
-static void quote(Game *g,Id item,BorePlan *out,Spoil *spoil){
-    *out=(BorePlan){.item=item,.depth=drill_depth(g,&(Building){0})};
+static void quote(Game *g,Id item,int level,bool packs,BorePlan *out,Spoil *spoil){
+    *out=(BorePlan){.item=item,.level=level,.packs=packs};
+    if(level<0||level>1){out->blocked="Choose a basic or wide bore.";return;}
+    out->depth=drill_depth(g,&(Building){.level=level});
     int n=0;
     for(int k=0;k<COUNT(line);k++)for(int j=0;j<3;j++){
         Stack part=machines[line[k]].cost[j];
         if(!part.n)continue;
         int i=0;
         while(i<n&&out->parts[i].id!=part.id)i++;
-        if(i>=COUNT(out->parts)){out->blocked="Review machine parts.";return;}
+        if(i>=COUNT(out->parts)-2){out->blocked="Review machine parts.";return;}
         if(i==n)n++;
         out->parts[i].id=part.id;
         out->parts[i].n+=part.n;
     }
+    if(level)out->parts[n++]=(Stack){P_PLATE,2};
     if(g->s.p.sandbox||!unlocked(g,T_BORE)){out->blocked="Research Shale auger in campaign.";return;}
+    if(level&&rank_of(g)<1){out->blocked="Reach Steam & bloom for the wide bore.";return;}
+    if(packs&&!unlocked(g,T_ROBOTICS)){out->blocked="Research Servo control for cell pack excavation.";return;}
     if(!bore_item(item)){out->blocked="Choose a mining material.";return;}
     if(!diggable(item,rank_of(g))){out->blocked="A higher drill grade is required.";return;}
     int available=MAX_BUILDINGS-g->s.used;
@@ -217,17 +233,18 @@ static void quote(Game *g,Id item,BorePlan *out,Spoil *spoil){
         out->blocked="Insufficient survey memory.";return;
     }
     exclusions(g,&s,&c,item);
-    survey(g,&s,r);
+    survey(g,&s,r,packs);
     int space[COUNT(rock)];
     for(int k=0;k<COUNT(rock);k++)space[k]=free_space(g,rock[k]);
-    int steam=inventory(g,M_STEAM);
+    int steam=spare_steam(g),batch=excavation_batch(g);
+    int credit=g->s.p.excavation_credit,available_packs=automation_stock(g,P_BATTERY);
     for(int j=0;j<side;j++)for(int i=0;i<side;i++)for(int d=0;d<4;d++){
         Pos x=s.x+i*TILE,y=s.y+j*TILE;
         Tile *site[3]={&s.tiles[j*side+i],tile(&s,x-dx[d]*TILE,y-dy[d]*TILE),
             tile(&s,x-dx[d]*2*TILE,y-dy[d]*2*TILE)};
         if(site[0]->blocked||!site[1]||site[1]->blocked||!site[2]||site[2]->blocked)continue;
-        Building bore={.x=x,.y=y,.kind=B_DRILL,.dir=d,.filter=item};
-        BorePlan p={.item=item,.x=x,.y=y,.dir=d,.depth=out->depth};
+        Building bore={.x=x,.y=y,.kind=B_DRILL,.dir=d,.filter=item,.level=level};
+        BorePlan p={.item=item,.x=x,.y=y,.dir=d,.depth=out->depth,.level=level,.packs=packs};
         p.ore=remaining(g,&bore,&p.first,NULL,&c);
         if(!p.ore)continue;
         Spoil cut={0};
@@ -241,28 +258,56 @@ static void quote(Game *g,Id item,BorePlan *out,Spoil *spoil){
             }
             p.discard+=cut.drop[k];
         }
-        p.dig=(p.stone+BORE_CUTS-1)/BORE_CUTS;
-        p.fuel=min_i(max_i(0,steam-p.dig),(p.ore+BORE_CUTS-1)/BORE_CUTS);
-        if(!p.fuel)p.blocked="Keep steam for clearance and at least one cut.";
+        p.sites=site[0]->cut+site[1]->cut+site[2]->cut;
+        if(packs){
+            // This line installs immediately. Pending ghost plans have not
+            // yet paid, so only unused credit in the pack counts here.
+            p.cells=(max_i(0,p.sites-credit)+batch-1)/batch;
+            p.credit=credit+p.cells*batch-p.sites;
+            if(p.cells>available_packs)p.blocked="Need more cell packs above reserve.";
+        }else p.dig=(p.stone+BORE_CUTS-1)/BORE_CUTS;
+        p.fuel=min_i(BATCH,min_i(max_i(0,steam-p.dig),(p.ore+BORE_CUTS-1)/BORE_CUTS));
+        if(!p.fuel)p.blocked="Keep enough steam above reserve to start mining.";
         if(!better(&p,out))continue;
-        memcpy(p.parts,out->parts,sizeof p.parts);
+        memcpy(p.parts,out->parts,n*sizeof *p.parts);
+        if(p.cells)p.parts[n]=(Stack){P_BATTERY,p.cells};
         *out=p;*spoil=cut;
     }
     free(s.tiles);
     free(c.cells);
     if(!out->ore)out->blocked="No clear line here. Move closer to a deposit.";
-    else if(!afford(g,out->parts,COUNT(out->parts),1))out->blocked="Gather the missing machine parts.";
+    else if(!afford(g,out->parts,n,1))out->blocked="Gather the missing machine parts.";
+}
+
+void bore_plan_options(Game *g,Id item,int level,bool packs,BorePlan *out){
+    Spoil spoil;
+    quote(g,item,level,packs,out,&spoil);
 }
 
 void bore_plan(Game *g,Id item,BorePlan *out){
-    Spoil spoil;
-    quote(g,item,out,&spoil);
+    bore_plan_options(g,item,0,false,out);
+}
+
+void bore_bill(Game *g,const BorePlan *p,SupplyBill *out){
+    *out=(SupplyBill){0};
+    for(int i=0;i<COUNT(p->parts);i++){
+        Stack s=p->parts[i];
+        if(!s.n)continue;
+        out->ids[out->count++]=s.id;
+        out->need[s.id]=s.n;
+    }
+    if(p->ore){
+        out->ids[out->count++]=M_STEAM;
+        out->need[M_STEAM]=p->dig+max_i(1,p->fuel);
+    }
+    supply_snapshot(g,out);
 }
 
 static bool same_plan(const BorePlan *a,const BorePlan *b){
     for(int i=0;i<COUNT(a->parts);i++)
         if(a->parts[i].id!=b->parts[i].id||a->parts[i].n!=b->parts[i].n)return false;
     return !a->blocked&&a->x==b->x&&a->y==b->y&&a->dir==b->dir&&a->depth==b->depth&&
+        a->level==b->level&&a->packs==b->packs&&a->sites==b->sites&&a->cells==b->cells&&a->credit==b->credit&&
         a->first.x==b->first.x&&a->first.y==b->first.y&&a->ore==b->ore&&a->fuel==b->fuel&&
         a->dig==b->dig&&a->stone==b->stone&&a->discard==b->discard;
 }
@@ -270,7 +315,7 @@ static bool same_plan(const BorePlan *a,const BorePlan *b){
 const char *bore_build(Game *g,const BorePlan *approved){
     if(!approved)return "Choose a line first.";
     BorePlan p;Spoil cut;
-    quote(g,approved->item,&p,&cut);
+    quote(g,approved->item,approved->level,approved->packs,&p,&cut);
     if(p.blocked)return p.blocked;
     if(!same_plan(approved,&p))return "Site or bill changed. Review the new line.";
     // Every place() precondition was checked together, including machine
@@ -285,7 +330,8 @@ const char *bore_build(Game *g,const BorePlan *approved){
             before[i][j][k]=read_cell(&g->w,x+k,y+j);
         rect_cells(&g->w,x,y,TILE,TILE,M_AIR);
         built[i]=place(g,line[i],x,y,i?d:p.dir,false);
-        if(!built[i]){
+        if(!built[i]||(!i&&p.level&&!upgrade_machine(g,built[i]))){
+            if(built[i])remove_building(g,built[i]);
             for(int j=i-1;j>=0;j--)remove_building(g,built[j]);
             for(int j=0;j<=i;j++)for(int v=0;v<TILE;v++)for(int u=0;u<TILE;u++)
                 put(&g->w,p.x+dx[d]*j*TILE+u,p.y+dy[d]*j*TILE+v,before[j][v][u]);
@@ -294,6 +340,11 @@ const char *bore_build(Game *g,const BorePlan *approved){
         built[i]->filter=p.item;
     }
     g->s.p.amount[M_STEAM]-=p.dig+p.fuel;
+    if(p.packs){
+        g->s.p.amount[P_BATTERY]-=p.cells;
+        g->s.p.excavation_credit=p.credit;
+        g->s.p.cleared_sites+=p.sites;
+    }
     built[0]->slots[STOCK-1]=(Stack){M_STEAM,p.fuel};
     for(int k=0;k<COUNT(rock);k++)if(cut.keep[k]){
         Id id=rock[k];
@@ -308,7 +359,7 @@ const char *bore_build(Game *g,const BorePlan *approved){
 
 // Two opposing bores can feed one crate. Count each material there once,
 // even if a player also connected a different material to the same crate.
-static bool first_feed(Game *g,Building *b,Building *box){
+bool bore_first_feed(Game *g,Building *b,Building *box){
     for(int d=0;d<b->dir;d++){
         Building *other=building_at(g,box->x+dx[d]*2*TILE,box->y+dy[d]*2*TILE);
         if(other&&other->dir==d&&other->filter==b->filter&&bore_crate(g,other)==box)return false;
@@ -322,8 +373,8 @@ static void manifest(Game *g,Id item,BoreFleet *out,Transfer *moves,int start,bo
     *out=(BoreFleet){.item=item,.start=start};
     if(g->s.p.sandbox||!unlocked(g,T_BORE)||(item&&!bore_item(item)))return;
     int packed[MAT_COUNT]={0};
-    int steam=inventory(g,M_STEAM);
-    int freight=min_i(steam,INT_MAX/BORE_FREIGHT)*BORE_FREIGHT;
+    int steam=spare_steam(g);
+    int freight=min_i(inventory(g,M_STEAM),INT_MAX/BORE_FREIGHT)*BORE_FREIGHT;
     // A fully upgraded bore can span hundreds of pages. Keep mass surveys
     // bounded, and let the player collect from every crate independently.
     Budget budget={10*1024*1024,1024,false};
@@ -344,7 +395,7 @@ static void manifest(Game *g,Id item,BoreFleet *out,Transfer *moves,int start,bo
             int full=(max_i(0,ore-b->fuel)+BORE_CUTS-1)/BORE_CUTS;
             need=max_i(0,min_i(BATCH,full)-fuel);
         }
-        int stored=first_feed(g,b,box)?stock_count(box,id):0;
+        int stored=bore_first_feed(g,b,box)?stock_count(box,id):0;
         int room=min_i(stored,max_i(0,free_space(g,id)-packed[id]));
         packed[id]+=room;
         int collect=min_i(room,freight-out->collect);

@@ -422,16 +422,30 @@ void dispatch_panel(App *a,Rect area){
     else snprintf(sum,sizeof sum,"%llu shipments    /    %d %s in progress",
         (unsigned long long)g->s.p.shipments,g->s.job_count,g->s.job_count==1?"order":"orders");
     int start=area.x+(planet?554:399),end=area.x+area.w;
-    if(!g->s.p.sandbox&&unlocked(g,T_CELLS)&&(a->tab==0||a->tab==3)){
+    bool packs=unlocked(g,T_CELLS);
+    if(!g->s.p.sandbox&&((!a->tab&&order_limit(g))||(packs&&a->tab==3))){
         Rect hold={end-206,area.y,206,38};
-        int *n=&g->s.p.reserve_packs,delta=a->in.ctrl?100:a->in.shift?10:1;
-        if(button(a,(Rect){end-206,area.y,34,38},"-",MUTED,false))*n=max_i(0,*n-delta);
-        if(button(a,(Rect){end-34,area.y,34,38},"+",CYAN,false))*n=min_i(storage_capacity(g,P_BATTERY),*n+delta);
+        bool steam=!packs||(!a->tab&&a->steam_control);
+        int *n=steam?&g->s.p.reserve_steam:&g->s.p.reserve_packs;
+        Id fuel=steam?M_STEAM:P_BATTERY;
+        int delta=steam?(a->in.ctrl?1:a->in.shift?32:8):(a->in.ctrl?100:a->in.shift?10:1);
+        if(button(a,(Rect){hold.x,area.y,34,38},"-",MUTED,false))*n=max_i(0,*n-delta);
+        if(button(a,(Rect){end-34,area.y,34,38},"+",CYAN,false))*n=min_i(storage_capacity(g,fuel),*n+delta);
+        Rect selector={end-168,area.y,130,38};
+        bool both=packs&&!a->tab;
+        if(both){
+            panel_box(c,selector,over(a,selector)?UI_HOVER:UI_SHEET,UI_EDGE);
+            if(click(a,selector))a->steam_control=!steam;
+        }
         char label[44];snprintf(label,sizeof label,"Reserve  %d",*n);
-        icon(c,P_BATTERY,end-164,area.y+6,26);
-        fit(c,end-135,area.y+10,96,BOLD,16,*n?GOLD:WHITE,label);
-        if(over(a,hold))tip(a,"Keep cell packs for personal use",
-            "Automation leaves %d packs. Flight, drilling and manual payments can spend them. Shift changes 10. Ctrl changes 100.",*n);
+        icon(c,fuel,end-164,area.y+6,26);
+        fit(c,end-135,area.y+10,93,BOLD,16,*n?GOLD:WHITE,label);
+        if(over(a,hold)){
+            if(steam)tip(a,"Steam for shipping","Protect %d steam from recipes, bores and turbine loads. Freight can use it. Shift changes 32. Ctrl changes 1.%s",
+                    *n,both?" Click the number to switch to packs.":"");
+            else tip(a,"Cell packs for personal use","Automation leaves %d packs. Shift changes 10. Ctrl changes 100.%s",
+                    *n,both?" Click the number to switch to steam.":" Flight and manual payments can use them.");
+        }
         end=hold.x-12;
         if(a->tab==3){
             int n=0;for(int i=0;i<MAX_MARKS;i++)n+=g->s.p.wings[i].drones;

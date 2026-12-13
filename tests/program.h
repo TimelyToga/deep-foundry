@@ -1,4 +1,4 @@
-// Additional pilot for TIMTECH_JOURNEY=program. Same live world and ledger as bench.
+// Additional pilot for TIMTECH_JOURNEY=program and industry. Same live world and ledger as bench.
 #include "probe.h"
 #include "studies.h"
 
@@ -55,24 +55,33 @@ static bool pilot_program(Trip *t, int goal, bool craft_parts) {
     int done = p->mastered, tier = p->tier, jobs = t->jobs;
     uint32_t start = g->w.tick;
     memcpy(t->expected, p->amount, sizeof t->expected);
-    CHECK(plan.count && !g->s.job_count && studies_start(g, goal, craft_parts), "program %d: %s", goal,
-          studies_block(g, goal));
+    ProgramCrew crew = {.mining = t->industry && tier >= 6};
+    CHECK(plan.count && !g->s.job_count && (crew.mining ? studies_start_mining(g, goal)
+                                                       : studies_start(g, goal, craft_parts)),
+          "program %d: %s", goal, studies_block(g, goal));
+    if (crew.mining) {
+        CHECK(p->study_mine && p->studies.craft && !p->order_count && !returning_drones(g), "mining setup");
+        ++t->mine_programs;
+        t->mine_studies += plan.count;
+    }
     ++t->goals;
     for (int j = 0; j < plan.count; ++j) {
         int tech = plan.ids[j];
         const Tech *row = &techs[tech];
-        int idle = 0;
+        int idle = 0, lots = t->study_lots;
         while (!p->research) {
-            CHECK(dispatch_tick(t), "program shipment");
-            idle = g->s.job_count ? 0 : idle + 1;
-            CHECK(idle < 90 && g->w.tick - start < 54000, "%s: %s, %d steam, %d packs", row->name,
-                  studies_status(g), inventory(g, M_STEAM), inventory(g, P_BATTERY));
+            CHECK(program_tick(t, &crew), "program shipment");
+            idle = g->s.job_count || crew.active ? 0 : idle + 1;
+            CHECK(idle < 90 && g->w.tick - start < 54000, "%s: %s (%s), %d steam, %d packs",
+                  row->name, studies_status(g), name_of(g->study_item), inventory(g, M_STEAM),
+                  inventory(g, P_BATTERY));
         }
+        if (t->study_lots > lots) ++t->mined_studies;
         CHECK(p->research == tech && p->studies.managed && studies_valid(g), "study start %s", row->name);
         for (int k = 0; k < COUNT(row->cost); k++) t->expected[row->cost[k].id] -= row->cost[k].n;
         uint32_t begun = g->w.tick;
         while (!unlocked(g, tech)) {
-            CHECK(g->w.tick - begun < 10800 && dispatch_tick(t), "program stalled on %s", row->name);
+            CHECK(g->w.tick - begun < 10800 && program_tick(t, &crew), "program stalled on %s", row->name);
         }
         int elapsed = g->w.tick - begun;
         ++t->accelerated;
@@ -80,9 +89,13 @@ static bool pilot_program(Trip *t, int goal, bool craft_parts) {
         t->powered_ticks += elapsed;
         t->study += elapsed;
     }
-    while (p->studies.running || g->s.job_count) {
-        CHECK(g->w.tick - start < 54000 && dispatch_tick(t), "unfinished program");
+    while (p->studies.running || g->s.job_count || crew.active ||
+           (crew.mining && p->drone_ore != p->delivered)) {
+        CHECK(g->w.tick - start < 54000 && program_tick(t, &crew), "unfinished program");
     }
+    if (crew.mining)
+        CHECK(!p->study_mine && p->delivered == (uint64_t)t->wing_cells && wings_valid(g),
+              "program mining totals");
     CHECK(paid(t) && studies_valid(g) && p->mastered == done + plan.count && tier == p->tier && !p->won &&
               !p->research,
           "program invoice or Hub advanced");
@@ -115,7 +128,8 @@ static bool program_age(Trip *t, int tier) {
     case 5:
         // Pin north of the tantalum seam. Its center would fall beyond
         // 768 cells, but the crew can still search 128 cells past the pin.
-        return craft(t, P_DRONE, 8) && deep_mine(t, M_NB_ORE, (Point){135, 1780}, 192, false) &&
+        if (!t->industry && !craft(t, P_DRONE, 8)) return false;
+        return deep_mine(t, M_NB_ORE, (Point){135, 1780}, 192, false) &&
                deep_mine(t, M_DEEPSTONE, (Point){16, 1720}, 10, false) &&
                deep_mine(t, M_ZR_ORE, (Point){-124, 1762}, 96, false) &&
                deep_mine(t, M_IR_ORE, (Point){-38, 1853}, 64, false) &&
@@ -123,8 +137,15 @@ static bool program_age(Trip *t, int tier) {
                deep_mine(t, M_ECHO, (Point){36, 1794}, 80, false) && pilot_program(t, T_CRYO, true) &&
                pilot_program(t, T_FUSION, true) && pilot_program(t, STUDY_HUB + tier, true);
     default:
-        // The coordinator can mine missing materials for Order once. Programs
-        // leave all mining to the player, so order the parts first.
+        if (t->industry) {
+            Game *g = t->g;
+            CHECK(select_manifest(g, MAN_HUB, tier), "preview next Hub");
+            // Stop for the extractor, synthesizer and particle ring.
+            if (tier == 6 && !(pilot_program(t, T_CORE, true) && pilot_program(t, T_PHASE, true) &&
+                               pilot_program(t, T_SPIN, true))) return false;
+            return pilot_program(t, STUDY_AGE + tier, true);
+        }
+        // The original program route orders parts separately with Order once.
         for (int i = 1; i < TECH_COUNT; ++i) {
             if (tech_tier(i) != tier) continue;
             const Tech *p = &techs[i];

@@ -225,6 +225,7 @@ static void estimate(Game *g,const SupplyBill *bill,Sourcing *out,bool forecast)
     const Progress *p=&g->s.p;
     int keep[ITEM_COUNT]={0},missing[ITEM_COUNT]={0};
     keep[P_BATTERY]=p->reserve_packs;
+    keep[M_STEAM]=p->reserve_steam;
     for(int i=0;i<p->order_count;i++){
         Order o=p->orders[i];
         Id id=recipes[o.recipe].out.id;

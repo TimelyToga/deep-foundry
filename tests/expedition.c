@@ -154,6 +154,12 @@ static bool migrate(Game *g, const char *path) {
     CHECK(g->w.tick == 20 && g->s.p.wing_power[0] == 800 && g->wing_dock[0] == 0);
     CHECK(g->s.p.wings[0].cargo == 8 && g->s.p.wings[0].charge == 88);
     CHECK(!g->s.p.studies.running && !g->s.p.studies.goal && !g->s.p.studies.managed);
+    CHECK(offsetof(Progress, reserve_steam) == 43064);
+    CHECK(load_game(g, "tests/fixtures/starfall-v10.timtech"));
+    CHECK(g->w.tick == 21 && g->s.p.wing_power[0] == 900 && g->wing_dock[0] == 0);
+    CHECK(g->s.p.wings[0].cargo == 8 && g->s.p.wings[0].charge == 88);
+    CHECK(!g->s.p.bore_freight && !g->s.p.reserve_steam && !g->s.p.study_mine);
+    CHECK(!g->s.p.keep_hub_crew && !g->s.p.refinery_guard);
     CHECK(save_game(g, path) && load_game(g, path));
     for (int i = 0; i < 140 && inventory(g, M_CU_ORE) < 13; i++) tick_game(g, 0, 0, false);
     CHECK(inventory(g, M_CU_ORE) == 13 && inventory(g, P_DRONE) == 8 && g->s.p.drone_ore == 13);

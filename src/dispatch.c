@@ -147,7 +147,7 @@ int shipment_size(Game *g){
     int base=unlocked(g,T_QUANTUM)?512:unlocked(g,T_DRONES)?128:32;
     return base*(project_done(g,3)?2:1)*(1+dawn_reward(g,PELAGOS));
 }
-static int issue_order(Game *g,Order o,int held,bool study){
+static int issue_order(Game *g,Order o,int held,int held_steam,bool study){
     if(o.recipe<0||o.recipe>=recipe_count||o.target<1||o.target>100000000)return D_MISSING;
     Recipe *check=&recipes[o.recipe];
     if(!check->machine||!unlocked(g,check->tech)||!unlocked(g,machines[check->machine].tech))return D_STATION;
@@ -194,6 +194,10 @@ static int issue_order(Game *g,Order o,int held,bool study){
     bool refill=!p->sandbox&&!p->shipments_left;
     if(refill&&!p->amount[fuel])return D_FUEL;
     if(refill)p->amount[fuel]--;
+    // Steam can pay for a shipment. The rest of the floor is protected
+    // from direct and recursive ingredients until that decision returns.
+    int saved_steam=bound(p->reserve_steam-held_steam,0,p->amount[M_STEAM]);
+    p->amount[M_STEAM]-=saved_steam;
     // A single rule may use multiple machines, but only when each has
     // capacity. Keep four open queue slots for direct player requests.
     n-=pending;
@@ -208,6 +212,7 @@ static int issue_order(Game *g,Order o,int held,bool study){
         if(failure&&batches>1)failure=plan_job(g,o.recipe,1);
     }
     g->silent=silent;
+    p->amount[M_STEAM]+=saved_steam;
     if(failure){
         if(refill)p->amount[fuel]++;
         return D_MISSING;
@@ -222,7 +227,7 @@ static int issue_order(Game *g,Order o,int held,bool study){
     ++p->shipments;
     return D_RUNNING;
 }
-int dispatch_protected(Game *g,Order o,int held_packs,bool study){
+int dispatch_protected(Game *g,Order o,int held_packs,int held_steam,bool study){
     // Building and delivery planners may already have protected some packs.
     // Keep the same reserve for both the shipping fee and recursive recipes.
     Progress *p=&g->s.p;
@@ -230,13 +235,13 @@ int dispatch_protected(Game *g,Order o,int held_packs,bool study){
     p->amount[P_BATTERY]-=held;
     // Mainframes may order intermediates for a study at the existing
     // batch size. Drone research still unlocks chains for all other orders.
-    int status=issue_order(g,o,held,study);
+    int status=issue_order(g,o,held,held_steam,study);
     p->amount[P_BATTERY]+=held;
     return status;
 }
 static int stock_order(Game *g,Order o,Id *blocked){
     int jobs=g->s.job_count,credit=g->s.p.shipments_left;
-    int state=dispatch_protected(g,o,0,false);
+    int state=dispatch_protected(g,o,0,0,false);
     Id full=check_shipment(g,jobs,credit,NULL);
     // A large batch may overflow the byproduct bin while a smaller one fits.
     if(full){
@@ -244,7 +249,7 @@ static int stock_order(Game *g,Order o,Id *blocked){
         int single=inventory(g,out.id)+order_pending(g,out.id)+out.n;
         if(o.target>single){
             o.target=single;
-            state=dispatch_protected(g,o,0,false);
+            state=dispatch_protected(g,o,0,0,false);
             full=check_shipment(g,jobs,credit,NULL);
         }
         if(full)state=D_FULL;

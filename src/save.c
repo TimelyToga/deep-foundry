@@ -24,7 +24,7 @@
  * objects as fixed-size records. The layout signature rejects saves made by
  * an incompatible build before any record is used. */
 enum {
-  SAVE_VERSION = 10,
+  SAVE_VERSION = 11,
   SAVE_MAX_CHUNKS = 100000,
   SAVE_MAX_BYTES = 512 * 1024 * 1024
 };
@@ -116,6 +116,12 @@ static bool validate_game(Game *g) {
       !bool_array_valid(g->s.p.tech, TECH_COUNT))
     return false;
   if(!studies_valid(g)||!manifest_valid(g)||!crown_valid(g)||!port_valid(g)||!convoy_valid(g)||!dawn_valid(g)||p->reserve_packs<0||p->reserve_packs>100000000)return false;
+  if(p->reserve_steam<0 || p->reserve_steam>100000000 ||
+     p->freight_cursor<0 || p->freight_cursor>=MAX_BUILDINGS ||
+     (unsigned)p->bore_freight>1 || (p->bore_freight&&(p->sandbox||!p->tech[T_BORE]||!order_limit(g))) ||
+     (unsigned)p->study_mine>1 || (unsigned)p->keep_hub_crew>1 ||
+     (p->keep_hub_crew&&(p->sandbox||p->tier>MINING_HUB)) ||
+     p->refinery_guard<0 || p->refinery_guard>=(1<<MAX_MARKS))return false;
   if(p->supply_cursor<0 || p->supply_cursor>=ITEM_COUNT || p->auto_supply<0 || p->auto_supply>1 ||
      (p->auto_supply && (p->sandbox||!p->tech[T_DRONES]||!p->tech[T_NETWORK])))return false;
   if (!dispatch_valid(g) || !bool_array_valid(p->discard_excess,MAT_COUNT) ||
@@ -349,9 +355,10 @@ bool load_game(Game *g, const char *path) {
   bool seventh = h.version == 7 && h.progress_size == offsetof(Progress,dawn);
   bool eighth = h.version == 8 && h.progress_size == offsetof(Progress,convoy);
   bool ninth = h.version == 9 && h.progress_size == offsetof(Progress,studies);
+  bool tenth = h.version == 10 && h.progress_size == offsetof(Progress,reserve_steam);
   bool current = h.version == SAVE_VERSION && h.progress_size == sizeof(Progress);
   if (!s.ok || memcmp(got_magic, magic, sizeof(magic)) ||
-      (!initial && !second && !third && !fourth && !fifth && !sixth && !seventh && !eighth && !ninth && !current) || h.endian != 0x01020304 ||
+      (!initial && !second && !third && !fourth && !fifth && !sixth && !seventh && !eighth && !ninth && !tenth && !current) || h.endian != 0x01020304 ||
       h.cell_size != sizeof(Cell) || h.bool_size != sizeof(bool) ||
       h.material_count != MAT_COUNT || h.item_count != ITEM_COUNT ||
       h.tech_count != TECH_COUNT ||
@@ -389,7 +396,7 @@ bool load_game(Game *g, const char *path) {
   record(&s, tmp->s.jobs, (size_t)jobs * sizeof(Job), false);
   record(&s, tmp->s.marks, sizeof(tmp->s.marks), false);
   int docks[MAX_MARKS];
-  if (current || ninth || eighth || seventh || sixth || fifth) record(&s, docks, sizeof(docks), false);
+  if (current || tenth || ninth || eighth || seventh || sixth || fifth) record(&s, docks, sizeof(docks), false);
   record(&s, &tmp->s.target_item, sizeof(tmp->s.target_item), false);
   record(&s, &tmp->s.target_tech, sizeof(tmp->s.target_tech), false);
   record(&s, &tmp->s.achievements, sizeof(tmp->s.achievements), false);
@@ -467,7 +474,7 @@ bool load_game(Game *g, const char *path) {
   tmp->silent=g->silent;
   tmp->focus_rx=340;tmp->focus_ry=213;
   rebuild_sites(tmp);
-  if (current || ninth || eighth || seventh || sixth || fifth) restore_wing_depots(tmp, docks);
+  if (current || tenth || ninth || eighth || seventh || sixth || fifth) restore_wing_depots(tmp, docks);
   game_free(g);
   *g = *tmp;
   free(tmp);

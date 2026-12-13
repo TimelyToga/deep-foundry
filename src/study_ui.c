@@ -2,6 +2,7 @@
 #include "procure.h"
 #include "studies.h"
 #include "study_art.h"
+#include "drones.h"
 
 // The panel holds a draft goal and a selection within its cost preview.
 // Only Start and Stop change the active program.
@@ -67,6 +68,18 @@ static void hardware(App *a,Rect r,int kind){
     if(click(a,r))visit(a,kind,i);
 }
 
+static int study_wing(Game *g){
+    for(int i=0;i<MAX_MARKS;i++){
+        const Wing *wing=&g->s.p.wings[i];
+        if(wing->drones&&mined(wing->raw)==g->study_item)return i;
+    }
+    return -1;
+}
+
+static bool mine_status(Game *g){
+    return g->s.p.study_mine&&!g->s.p.research&&g->study_hold&&studies_speed(g)&&has_lab(g);
+}
+
 static void dashboard(App *a,Rect r,int left,int right,const char *block){
     Game *g=a->g;
     Progress *p=&g->s.p;
@@ -92,7 +105,17 @@ static void dashboard(App *a,Rect r,int left,int right,const char *block){
     const char *state=running?studies_status(g):block?block:t?"Manual study in progress":
         !speed?"Supply power to run the program":"Choose a goal, then start the program";
     char hold[120];
-    if(running&&!busy&&!t&&speed&&g->study_recipe>=0&&g->study_recipe<recipe_count){
+    if(mine_status(g)){
+        int i=study_wing(g);
+        if(g->study_fix==STUDY_STATION){
+            int kind=g->study_station;
+            snprintf(hold,sizeof hold,"%s %s",g->placed[kind]?"Power":"Build",machines[kind].name);
+        }else if(g->study_fix==STUDY_MINE&&i>=0&&p->wing_lot[i]>0){
+            const Wing *wing=&p->wings[i];
+            snprintf(hold,sizeof hold,"%s %s   %d / %d",state,name_of(g->study_item),wing->goal-p->wing_lot[i],wing->goal);
+        }else snprintf(hold,sizeof hold,"%s   /   %s",state,name_of(g->study_item));
+        state=hold;
+    }else if(running&&!busy&&!t&&speed&&has_lab(g)&&g->study_recipe>=0&&g->study_recipe<recipe_count){
         const Recipe *recipe=&recipes[g->study_recipe];
         if(g->study_status==D_STATION||g->study_status==D_OFF){
             snprintf(hold,sizeof hold,"%s %s",g->study_status==D_STATION?"Build":"Enable or power",machines[recipe->machine].name);
@@ -109,7 +132,7 @@ static void dashboard(App *a,Rect r,int left,int right,const char *block){
         right_text(c,x+w,y+10,MONO,16,BLUE,s);
         w-=50;
     }
-    fit(c,x,y+10,w,BOLD,17,busy?GREEN:block||!speed||running?GOLD:MUTED,state);
+    fit(c,x,y+10,w,BOLD,17,busy?GREEN:mine_status(g)&&g->study_fix==STUDY_MINE?CYAN:block||!speed||running?GOLD:MUTED,state);
     int h=(r.h-22)/2;
     hardware(a,(Rect){r.x+r.w-right,r.y+8,right-9,h},B_COMPUTER);
     if(a->panel==RESEARCH&&a->sub==7)hardware(a,(Rect){r.x+r.w-right,r.y+14+h,right-9,h},B_LAB);
@@ -336,26 +359,67 @@ static void details(App *a,Rect r,const Curriculum *plan){
     if(button(a,prep,"Prepare parts",CYAN,false))prepare_manifest(a,MAN_STUDY,t);
 }
 
+static void mine_link(App *a,Rect link){
+    Game *g=a->g;
+    int kind=g->study_station;
+    switch(g->study_fix){
+    case STUDY_RANGE:
+        if(button(a,link,"Build depot",GOLD,false))pick_building(a,B_DEPOT);
+        if(over(a,link))tip(a,"Depot range","Build a powered depot within %d cells of the %s deposit.",wing_reach(g),name_of(g->study_item));
+        break;
+    case STUDY_STATION:{
+        int site=station(g,kind);
+        if(button(a,link,site<0?"Build station":"View station",GOLD,false))visit(a,kind,site);
+        break;
+    }
+    case STUDY_PACK:
+        if(button(a,link,"Get cell packs",GOLD,false))pick_item(a,P_BATTERY);
+        break;
+    case STUDY_DRONE:
+        if(button(a,link,"Get drones",GOLD,false))pick_item(a,P_DRONE);
+        break;
+    case STUDY_ITEM:
+        if(button(a,link,"View sources",GOLD,false))pick_item(a,g->study_item);
+        break;
+    default:{
+        int i=study_wing(g);
+        if(button(a,link,i<0?"View crews":"View crew",g->study_fix==STUDY_MINE?CYAN:GOLD,false))choose_wing(a,i,0);
+    }
+    }
+}
+
 static void controls_row(App *a,Rect r,const char *block){
     Game *g=a->g;
     Canvas *c=&a->screen;
-    bool running=g->s.p.studies.running,craft=running?g->s.p.studies.craft:a->filter;
+    bool running=g->s.p.studies.running,craft=running?g->s.p.studies.craft:a->filter!=0;
+    bool available=studies_can_mine(g),mine=running?g->s.p.study_mine:a->filter==2;
     int cy=r.y+r.h/2,right=r.x+r.w;
     box(c,r.x,r.y,r.w,1,UI_EDGE);
-    Rect toggle={r.x,cy-20,171,42};
+    Rect toggle={r.x,cy-20,available?150:171,42};
     if(button(a,toggle,craft?"Auto craft    ON":"Auto craft    OFF",CYAN,craft)&&!running)a->filter=!craft;
-    if(over(a,toggle))tip(a,"Auto craft","%sOrders missing parts for the next study from available stock. Requires a Steam assembler. Dispatch shipping charges apply. No mining or Hub delivery.",running?"Stop to change this setting. ":"");
-    int x=r.x+185,w=r.w-185-365;
-    char freight[96];
-    if(unlocked(g,T_NETWORK))snprintf(freight,sizeof freight,"Dispatch uses 1 spare cell pack per %d shipments.",shipment_size(g));
-    else snprintf(freight,sizeof freight,"Dispatch uses 1 steam per shipment.");
-    fit(c,x,cy-20,w,BOLD,16,WHITE,craft?"Craft from stock. No automatic mining.":"Use parts from stock");
-    fit(c,x,cy+2,w,REG,16,MUTED,craft?freight:"Each study spends parts above your reserve.");
+    if(over(a,toggle))tip(a,"Auto craft","%sOrder missing parts from a Steam assembler. Standard freight applies. Turning this off also disables mining.",running?"Stop to change this setting. ":"");
+    int x=toggle.x+toggle.w+14;
+    if(available){
+        Rect mining={x-6,cy-20,211,42};
+        if(button(a,mining,mine?"Mine missing inputs   ON":"Mine missing inputs   OFF",CYAN,mine)&&!running)
+            a->filter=mine?1:2;
+        if(over(a,mining))tip(a,"Mine missing inputs","%sIncludes Auto craft. A powered depot sends spare drones for up to 32 units at a time. Mining uses grid power and spare cell packs. Existing orders stay in place.",running?"Stop to change this setting. ":"");
+        x=mining.x+mining.w+12;
+    }
+    int w=right-x-365;
+    char freight[96],cuts[64];
+    snprintf(cuts,sizeof cuts,"1 pack per %d cuts",wing_pack(g));
+    if(unlocked(g,T_NETWORK))snprintf(freight,sizeof freight,"1 pack per %d shipments",shipment_size(g));
+    else snprintf(freight,sizeof freight,"1 steam per shipment");
+    fit(c,x,cy-20,w,BOLD,16,WHITE,mine?cuts:craft?"Craft from stock":"Use parts from stock");
+    fit(c,x,cy+2,w,REG,16,MUTED,craft?freight:"Reserves stay in stock.");
     Rect link={right-354,cy-19,140,40},run={right-202,cy-21,202,44};
     if(!running&&a->age>rank_of(g)){
         if(button(a,link,"Hub delivery",GOLD,false))open_panel(a,GUIDE);
     }else if(!running&&!unlocked(g,T_ELECTRIC)){
         if(button(a,link,"Learn electricity",GOLD,false))pick_tech(a,T_ELECTRIC);
+    }else if(mine_status(g)){
+        mine_link(a,link);
     }else if(running&&craft&&!g->s.p.research&&g->study_status==D_FUEL){
         bool packs=unlocked(g,T_NETWORK);
         if(button(a,link,packs?"Get cell packs":"Get steam",GOLD,false))pick_item(a,packs?P_BATTERY:M_STEAM);
@@ -365,6 +429,9 @@ static void controls_row(App *a,Rect r,const char *block){
         if(g->study_status==D_MISSING){
             if(button(a,link,"View recipe",GOLD,false))pick_recipe(a,g->study_recipe);
         }else if(button(a,link,g->study_status==D_OFF?"View station":"Build station",GOLD,false))visit(a,kind,station(g,kind));
+    }else if(mine&&g->placed[B_ASSEMBLER]&&g->study_status!=D_ASSEMBLER){
+        int site=station(g,B_DEPOT);
+        if(button(a,link,site<0?"Build depot":"View depot",site<0?GOLD:CYAN,false))visit(a,B_DEPOT,site);
     }else if(craft){
         int site=station(g,B_ASSEMBLER);
         if(button(a,link,site<0?"Build assembler":"View assembler",site<0?GOLD:CYAN,false))visit(a,B_ASSEMBLER,site);
@@ -372,11 +439,12 @@ static void controls_row(App *a,Rect r,const char *block){
         if(button(a,link,"Fuel reserve",MUTED,false))choose_wing(a,-1,0);
     }else if(button(a,link,"Hub guide",MUTED,false))open_panel(a,GUIDE);
     if(running){
-        if(over(a,run))tip(a,"Stop program","A paid study continues by hand. Craft jobs already placed stay in the queue.");
+        if(over(a,run))tip(a,"Stop program","A paid study continues by hand. Existing craft jobs and mining orders finish normally.");
         if(action(a,run,"Stop program",RED,true))studies_stop(g);
     }else{
         if(over(a,run))tip(a,"Start program","%s",block?block:"Learn prerequisites first. Each study spends its normal price. Hub deliveries stay manual.");
-        if(action(a,run,"Start program",CYAN,!block)&&studies_start(g,a->selected,craft)){
+        if(action(a,run,"Start program",CYAN,!block)&&
+           (mine?studies_start_mining(g,a->selected):studies_start(g,a->selected,craft))){
             a->filter=a->focus=a->scroll=a->tab=a->modal=0;
         }
     }

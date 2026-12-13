@@ -25,11 +25,11 @@ The first age teaches firing, smelting and casting. Steam opens the first produc
 
 - **G** shows the next paid step. **Plan trips** estimates what you still need for the age. When **Trip for 40** appears beside a smaller request, choose it to keep tracking that material through the next few jobs. **C** can queue an entire chain. The queue reserves inputs, uses available machines and returns unused materials on cancellation. The Guide can [suggest a trip while you wait](docs/night-shift.md).
 - **G → Field kit** compares [equipment for the first descent](docs/descent.md). **Tunnel lights** adds a headlamp and improves storage, reach and drilling. **Courier thrusters** make deep shafts easier to climb. You can discard excess ordinary rock for one descent.
-- **J → Stock orders → Steam bores** finds [a filtered bore, belt and crate site](docs/boreline.md) within reach. Check the forecast before paying for clearance. **Live lines** collects the ore for steam.
-- **T → Program** lets a powered [research mainframe](docs/studies.md) work through a study, a Hub goal or an entire age. It pays for one study at a time. **Auto craft** orders missing parts. Keep steam or cell packs for shipping. The [program pilot](docs/program-run.md) reached the first satellite with 79 manual fabrication orders on seed 2177.
+- **J → Stock orders → Steam bores** finds [a filtered bore, belt and crate site](docs/boreline.md) within reach. Check the forecast before paying for clearance. Choose **Wide** to add two plates and reach a larger deposit. **Live lines → Auto freight** [ships up to 64 ore for one steam](docs/freight.md). Set a steam reserve in **J** to keep the line running.
+- **T → Program** lets a powered [research mainframe](docs/studies.md) work through a study, a Hub goal or an entire age. It pays for one study at a time. **Auto craft** orders missing parts. **Mine missing inputs** also hires crews after Quantum memory. Keep steam or cell packs for shipping. The [program pilot](docs/program-run.md) reached the first satellite with 79 manual fabrication orders on seed 2177.
 - **N → Grids → Forecast** checks [night power](docs/power.md) at the present load. Move steam from your pack to turbines or build more capacity.
 - **L** opens twelve layouts plus your saved designs. Upgrades cost plates. Expedition blueprints transfer settings and start with empty tanks. Ctrl-click to [send it to a powered depot](docs/fieldwork.md). Hold Shift too to pay for excavation.
-- **U** opens [Supplies](docs/construction.md). Prepare one study, delivery or launch, or fill multiple building plans. With a research bench, **Craft set** combines several missing parts in one paid order. **Inputs** shows missing materials, station requirements and [mining orders](docs/sourcing.md).
+- **U** opens [Supplies](docs/construction.md). Prepare one study, delivery or launch, or fill multiple building plans. With a research bench, **Craft set** combines several missing parts in one paid order. **Inputs** shows missing materials, station requirements and [mining orders](docs/sourcing.md). Choose **Keep 8 drones** on the fifth repair to build an extra crew before delivery.
 - **J** sets stock targets and tracks eight optional factory projects. Restocking needs a steam assembler, working stations, materials and shipping fuel. Click the target to type a quantity, then select **Inputs** to estimate the raw materials. After Quantum memory, choose **Start mining** to let spare drones fetch ingredients from the planet.
 - When drilling fills storage, **E** selects the blocking material. Move it into production, add a field crate or choose **Discard excess** for that material. If a solar array stops, inspect its four strips with **F**. A glass cover keeps shallow rain off the array.
 - **J → Signals** tracks eight field stations. Solve a physical puzzle in each station, pay for the repair and open a return route. Every connection extends all bores.
@@ -39,7 +39,7 @@ The first age teaches firing, smelting and casting. Steam opens the first produc
 - **M → Lifts** connects [powered orbital lifts](docs/lifts.md). Both stations spend their charge. The same lifts allow your Starport to use up to eight times its normal power.
 - **N → Flow** shows a [minute of production and pack history](docs/flow.md). Find falling stock, inspect the queue and jump to stalled machines. **N** also shows blocked machines and power networks. Select a region on **M** to manage part of the fleet. Set drill filters and upgrade or pause groups.
 - **O** launches orbital modules after the Hub receives a reply. They improve solar output at night, bore reach, storage, construction range and station speed.
-- **O → Asteroid belt** opens the [Crown and Starport](docs/starport.md). Each ship needs two mines, manufactured parts and sustained grid power. Complete the Crown to open paid routes between sectors. **Starport → Mine fleet** splits the next ship’s ore order among crews and estimates the additional power and packs.
+- **O → Asteroid belt** opens the [Crown and Starport](docs/starport.md). Each ship needs two mines, manufactured parts and sustained grid power. Complete the Crown to open paid routes between sectors. **Starport → Mine fleet** splits the next ship’s ore order among crews according to demand and estimates the additional power and packs. Use [Keep refinery running](docs/fuel-guard.md) to leave a route, drones and fuel for input mining.
 
 - **Starport → Queue** schedules [up to eight launches of each class](docs/convoys.md). Powered depots load paid stock and build ships. Each automatic launch uses a charged lift and a cell pack above your reserve.
 - **Mine fleet → Outposts** sends up to twelve depots from one screen. Review the sites, parts and power first. A delivery spends a drone and two spare packs per site. You still pay for the machines and upgrades. See the [twelve-outpost run](docs/settlement.md) for a ship supplied by 24,576 drones.
@@ -48,7 +48,7 @@ The first age teaches firing, smelting and casting. Steam opens the first produc
 
 Open **O → Worlds**. Each class of ship opens a different route. Grow a reef, freeze a clock, plant a canopy or cast a bronze contact. Restore a colony by shipping real ore and parts and keeping its local grid online. Light all four worlds to bring a second sun to Nacre. [Plan the first colony](docs/worlds.md) or [try the reactions](docs/nursery.md) in a generated Sandbox.
 
-The [full campaign test](docs/stars.md) reached the second sun in 152 simulated minutes from 32 wood. The script knew the terrain and operated game functions directly. Human play time will vary.
+The [full campaign test](docs/stars.md) reached the second sun in 152 simulated minutes from 32 wood. The [industry route](docs/industry-pilot.md) with paid mining and freight took 139.5 simulated minutes, starting with the same 32 wood. The scripts knew the terrain and operated game functions directly. Human play time will vary.
 
 ![The landing on Pelagos](docs/starfall/land0.png)
 
@@ -59,7 +59,7 @@ After **Remote construction** and **Quantum memory**, press **L** to [place a fa
 ![Reviewing the three orders for a drone foundry](docs/starfall/foundry.png)
 
 - The [Cell refinery](docs/refinery.md) mines its own ingredients. Keep at least two spare packs above your personal reserve to start it.
-- The [Drone foundry](docs/mill.md) grew from 24 to 24,576 drones in 11 minutes 58 seconds of simulation on seed 2177. The trial started with an equipped 67-site factory and 16 heliostats. It mined 58,825 cells and paid for each shipment. The drone order pauses at the target. Fuel and chips stay on order. The [expanded foundry run](docs/mill.md) uses a restored star system to reach 49,152 drones in 9 minutes 57 seconds.
+- The [Drone foundry](docs/mill.md) grew from 24 to 24,576 drones in 12 minutes of simulation on seed 2177. The trial started with an equipped 67-site factory and 16 heliostats. It mined 59,508 cells and paid for each shipment. The drone order pauses at the target. Fuel and chips stay on order. The [expanded foundry run](docs/mill.md) uses a restored star system to reach 49,152 drones in 9 minutes 53 seconds.
 - For a factory with raw materials already in storage, see [the 116-machine production run](docs/foundry.md).
 
 ![The twelve routes with 49,152 drones](docs/starfall/trafficbusy.png)
@@ -117,6 +117,7 @@ make tutorial
 make journey
 TIMTECH_JOURNEY=stars make journey
 TIMTECH_JOURNEY=program make journey
+TIMTECH_JOURNEY=industry make journey
 make balance
 TIMTECH_SWEEP=1 make balance
 TIMTECH_SCALE=1 build/check Industrial
@@ -131,4 +132,4 @@ make screenshots
 
 `make verify` runs the engine tests, synthetic input checks and hidden SDL loops. `make bench` measures simulation and CPU rendering without display presentation or audio. The 20,000 and 65,536 site render tests use real ore, steam, generation and transport with simplified machine footprints. The Industrial test checks every footprint and includes power loss and a save. See [the 65,536-site trial](docs/scale.md).
 
-For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.11 loads saves from 1.0 through 1.10. Existing orders and devices keep their settings. Older versions cannot open the new laboratories or operate new circuit modes. Keep a copy before opening an old world if you plan to run the older app again.
+For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.12 loads saves from 1.0 through 1.11. Existing orders and devices keep their settings. New automation options start off. Older versions cannot open a 1.12 save. Keep a copy before opening an old world if you plan to run the older app again.

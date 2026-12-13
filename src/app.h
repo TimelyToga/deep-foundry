@@ -6,6 +6,7 @@
 #include "mining_plan.h"
 #include "outpost.h"
 #include "probe.h"
+#include "procure.h"
 #include "boreline.h"
 #include "circuit.h"
 #include <SDL.h>
@@ -72,7 +73,7 @@ typedef struct App {
     uint8_t paint_mode[MAT_COUNT],paint_turn[MAT_COUNT];
     int last_slot,selection,mode,settings_tab,boot;
     uint64_t last_saved;
-    bool pending_save, resume_started,wing_once;
+    bool pending_save, resume_started,wing_once,steam_control;
     int wing_step,ground_moves,ground_original,age_lot;
     struct GridUI *grid_ui;
     Stencil stencil;
@@ -129,6 +130,7 @@ void new_game(App *a,uint32_t seed,bool sandbox,int terrain,int lab);
 void open_panel(App *a,Panel panel);
 void open_stencil(App *a,Point center,Cell device);
 void stencil_panel(App *a,Rect area);
+void bench_panel(App *a,Rect area,const SupplyBill *bill);
 void place_example(App *a,bool commit);
 bool edit_stencil(App *a,Point center,const Point *to,const Cell *cells,int count);
 void pick_item(App *a,Id id);

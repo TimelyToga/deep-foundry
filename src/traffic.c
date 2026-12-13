@@ -80,7 +80,8 @@ static const char *instruction(Game *g,int i,int s){
     case W_POWER:return "Restore power to the depot.";
     case W_GRID:return "More grid power speeds up this route.";
     case W_FULL:return w->cargo?"Clear space at the depot.":"Make room for the next delivery.";
-    case W_FUEL:return "Make packs or lower the reserve.";
+    case W_FUEL:return (g->s.p.refinery_guard&(1<<i))?
+        "Two spare packs held for the refinery.":"Make packs or lower the reserve.";
     case W_EMPTY:return "Choose a new target or rescan.";
     case W_RANGE:return "Extend depot coverage along this route.";
     case W_STOCK:return "Waiting for stock to fall.";

@@ -5,6 +5,8 @@
 #include "drones.h"
 #include "crown.h"
 #include "procure.h"
+#include "freight.h"
+#include "contracts.h"
 #include "convoy.h"
 #include "studies.h"
 #include "solar.h"
@@ -140,7 +142,17 @@ static bool bore_scene(App *a,const char *name){
         const char *err=bore_build(g,&q);
         if(err){fprintf(stderr,"Bore scene: %s\n",err);return false;}
         simulate(a,142);
+        if(strstr(name,"freight")){
+            p->tech[T_LOGISTICS]=true;
+            if(!example_machine(g,B_ASSEMBLER,80))return false;
+            set_freight(g,true);simulate(a,5);
+        }
         bore_view(a,0);a->selected=0;a->sub=1;
+    }else if(strstr(name,"wide")){
+        p->tier=3;memset(p->tech,1,T_ROBOTICS+1);
+        gain(g,P_PLATE,2);gain(g,P_BATTERY,2);
+        gain(g,M_STEAM,16);p->reserve_steam=8;
+        bore_view(a,M_SN_ORE);a->bore_review.level=1;a->bore_review.packs=true;
     }else{
         bore_view(a,M_CU_ORE);
         if(strstr(name,"pick")){a->sub=2;a->focus=0;}
@@ -213,6 +225,14 @@ static bool study_scene(App *a,const char *name){
     }
     gain(g,M_QUARTZ,5);gain(g,M_GLASS,4);gain(g,P_KIT1,3);
     simulate(a,3);
+    if(strstr(name,"mine")){
+        p->tier=5;memset(p->tech,1,T_TELEPORT+1);p->tech[T_ALUMINIUM]=false;
+        if(!example_machine(g,B_ASSEMBLER,96)||!example_machine(g,B_DEPOT,112))return false;
+        gain(g,P_KIT2,3);gain(g,M_GRAPHITE,3);gain(g,P_DRONE,4);gain(g,P_BATTERY,6);
+        p->reserve_packs=2;simulate(a,4);
+        if(!studies_start_mining(g,T_ALUMINIUM))return false;
+        simulate(a,76);study_view(a,T_ALUMINIUM);return true;
+    }
     if(strstr(name,"run")||strstr(name,"low")||strstr(name,"bay")){
         if(!studies_start(g,STUDY_AGE+2,true))return false;
         simulate(a,63);
@@ -486,6 +506,11 @@ static bool scene(App *a,const char *name){
                 for(int k=0;k<2;k++)p->belt_ore[ships[j].site[k]]+=127*(8192>>k);
             }
             open_mining_plan(a);a->qty=8;a->recipe=2048;a->wing_step=1;
+            if(strstr(name,"guardfleet")){
+                gain(g,P_DRONE,8192);p->amount[P_BATTERY]=38;p->reserve_packs=2;
+                if(start_factory(g,PACK_REFINERY,32))return false;
+                a->qty=12;a->group_review.guard=true;
+            }
         }
     }else if(!strcmp(name,"rain")||!strcmp(name,"covered")||!strcmp(name,"cells")){
         new_game(a,2177,false,PLANET,-1);
@@ -601,6 +626,14 @@ static bool scene(App *a,const char *name){
     }else if(!strcmp(name,"keys")){
         if(a->page!=START)exit_to_title(a);
         push_page(a,SETTINGS);a->settings_tab=1;
+    }else if(!strcmp(name,"keepcrew")){
+        new_game(a,seed,false,PLANET,-1);
+        Game *g=a->g;Progress *p=&g->s.p;
+        p->tier=MINING_HUB;p->elapsed=8500;memset(p->tech,1,T_SHIELDS+1);
+        if(!example_machine(g,B_LAB,48)||!example_machine(g,B_ASSEMBLER,64))return false;
+        for(int i=0;i<4;i++){Stack s=stages[MINING_HUB].cost[i];gain(g,s.id,s.n);}
+        gain(g,M_STEAM,18);gain(g,P_CORE,2);gain(g,P_ARM,4);gain(g,P_ARRAY,2);
+        simulate(a,4);keep_hub_crew(g,true);prepare_manifest(a,MAN_HUB,MINING_HUB);
     }else if(!strcmp(name,"supplies")||!strcmp(name,"manifest")||!strcmp(name,"inputs")){
         new_game(a,seed,false,PLANET,-1);
         Game *g=a->g;Progress *p=&g->s.p;p->tier=5;p->elapsed=2400;
@@ -940,6 +973,7 @@ static void tap_at(App *a,int x,int y){
 #include "../tests/grid_input.h"
 #include "../tests/descent_input.h"
 #include "../tests/bore_input.h"
+#include "../tests/industry_input.h"
 #include "../tests/convoy_input.h"
 static int orbit_input(App *a){
     Game *g=a->g;
@@ -1269,6 +1303,7 @@ static int selftest(App *a){
     VERIFY(!grid_input(a));
     VERIFY(!descent_input(a));
     VERIFY(!bore_input(a));
+    VERIFY(!industry_input(a));
     VERIFY(!convoy_input(a));
     VERIFY(!logistics_input(a));
     VERIFY(!supply_input(a));
@@ -1294,6 +1329,7 @@ int game_diagnostics(App *a,const char *capture,const char *image,const char *ga
             "land0","land1","land2","land3","land0hud","land0panel","land1panel","land2panelsprout","land3panelcolony","land0drop","land3fusion",
             "flotilla0","flotilla1","flotilla2","flotilla3","flotilla4","flotilla4wide","traffic","trafficbusy","trafficlow","trafficempty",
             "descent","descentready","descentbuilt","lampon","lampoff",
+            "borewide","borelivefreight","programmine","portship0guardfleet","keepcrew",
             "bore","borelive","borepick","borelow","borelocked","power","powerempty","powerlarge","programtree","programstation",
             "probe","probelow","probeempty","program","programrun","programlow","programempty","programbay","programbaywide",
             "lifts","liftstation","liftbay","liftbaywide","liftlow","liftempty","convoy","convoyrun","convoylow","convoyempty",

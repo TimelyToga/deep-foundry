@@ -71,7 +71,9 @@ void draw_bore_line(App *a,Rect r,const BorePlan *q,Building *live){
     if(q->ore){
         int mark=x-(depth-skip)*scale+scale/2;
         int left=max_i(r.x+5,x-(q->depth-skip)*scale);
-        int half=scale<<(live?live->level:0);
+        int half=scale<<q->level;
+        int lane=(int)((q->first.x-front.x)*dy[q->dir]-(q->first.y-front.y)*dx[q->dir]);
+        int hit=mid+lane*scale+scale/2;
         for(int s=-1;s<=1;s+=2)box(c,left,mid+s*(half+2),x-left,1,GOLD);
         shade(c,left,mid-half,x-left,half*2,GOLD,55);
         for(int k=x-15+(int)fmod(t*32,15);k>=mark+10;k-=15){
@@ -79,14 +81,14 @@ void draw_bore_line(App *a,Rect r,const BorePlan *q,Building *live){
         }
         for(int k=0;k<2;k++){
             int px=mark+(k?11:-11);
-            box(c,px,mid-10,2,21,GOLD);
-            box(c,px-3,mid,8,1,GOLD);
+            box(c,px,hit-10,2,21,GOLD);
+            box(c,px-3,hit,8,1,GOLD);
         }
-        glow(c,mark,mid,23,GOLD,100);
+        glow(c,mark,hit,23,GOLD,100);
         if(skip)for(int i=0;i<2;i++)
             line(c,x-12+i*5,mid+11,x-7+i*5,mid-11,WHITE);
         Rect tag={bound(mark-60,r.x+10,x-140),y-38,120,26};
-        line(c,mark,mid-10,tag.x+60,tag.y+tag.h,GOLD);
+        line(c,mark,hit-10,tag.x+60,tag.y+tag.h,GOLD);
         panel_box(c,tag,UI_DARK,0x8e6940);
         char dist[42];snprintf(dist,sizeof dist,"%d %s ahead",depth,depth==1?"cell":"cells");
         center(c,tag,BOLD,15,GOLD,dist);
@@ -106,7 +108,7 @@ void draw_bore_line(App *a,Rect r,const BorePlan *q,Building *live){
         Color ink=n==2?GREEN:CYAN;
         shade(c,u,y,size,size,terrain?ink:UI_DARK,terrain?36:215);
         if(!terrain){
-            if(!n)auger(c,u,y,size,t,running,live?live->level:0);
+            if(!n)auger(c,u,y,size,t,running,q->level);
             else machine_art(c,n==1?B_BELT:B_CRATE,u,y,size,0,0,t,running,n==1?cargo:0);
         }
         border(c,u,y,size,size,mix(UI_DARK,ink,130));

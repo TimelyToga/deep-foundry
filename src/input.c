@@ -161,6 +161,7 @@ void leave_panel(App *a){
     else if(a->panel==GUIDE&&a->sub==8)open_panel(a,GUIDE);
     else if(a->panel==FLEET&&a->sub==8){open_panel(a,FLEET);a->tab=2;}
     else if(a->panel==RESEARCH&&a->sub==7)pick_tech(a,a->detail>0?a->detail:a->age*8);
+    else if(a->panel==DISPATCHER&&a->tab==7&&a->modal==2)a->modal=0;
     else if(a->panel==DISPATCHER&&a->tab==7&&a->sub==2){
         a->sub=a->focus;a->scroll=0;a->search[0]=0;a->editing=false;
     }else if(a->panel==DISPATCHER&&a->tab==6)choose_wing(a,a->detail,a->selected);

@@ -33,7 +33,20 @@ static bool night(Game *g,GridWatch *out){
     CHECK(q->extra_steam==1350&&q->extra_banks==90&&q->load==20);
     CHECK(!grid_refuel(g,id,19)&&!grid_refuel(g,id,21)&&!grid_refuel(g,other->network,20));
     CHECK(!grid_refuel(g,0,20)&&inventory(g,M_STEAM)==20);
-    CHECK(grid_refuel(g,id,20)==20&&!inventory(g,M_STEAM));
+    // The price must still be valid when confirmed, including a reserve
+    // change made since the preview. Night demand is independent of stock.
+    g->s.p.reserve_steam=32;
+    CHECK(!grid_refuel(g,id,20));
+    grid_watch(g,out);
+    CHECK(!q->load&&q->extra_steam==1350&&inventory(g,M_STEAM)==20);
+    g->s.p.reserve_steam=8;
+    grid_watch(g,out);
+    CHECK(q->load==12&&q->extra_steam==1350&&!grid_refuel(g,id,13));
+    CHECK(grid_refuel(g,id,12)==12&&inventory(g,M_STEAM)==8);
+    CHECK(stock_count(a,M_STEAM)==6&&stock_count(b,M_STEAM)==6);
+    CHECK(!grid_refuel(g,id,8));
+    g->s.p.reserve_steam=0;
+    CHECK(grid_refuel(g,id,8)==8&&!inventory(g,M_STEAM));
     CHECK(stock_count(a,M_STEAM)==10&&stock_count(b,M_STEAM)==10&&!stock_count(other,M_STEAM));
     CHECK(!grid_refuel(g,id,20));
     g->s.p.amount[M_STEAM]=1400;
