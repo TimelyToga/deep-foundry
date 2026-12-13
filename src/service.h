@@ -14,3 +14,13 @@ typedef struct {
 bool fuel_site(Game *g,int depot,FuelSite *site);
 const char *set_tender(Game *g,int depot,bool enabled);
 void service_depots(Game *g); // once a second, after the factory and drone turns
+
+enum { FUEL_NACRE, FUEL_BELT, FUEL_COLONIES, FUEL_GROUPS };
+enum { FLEET_FIT, FLEET_RESUME, FLEET_PAUSE };
+typedef struct {
+    int group,sites,manual,running,paused,low,active,stopped;
+    int64_t waiting;
+} FuelFleet;
+int fuel_group(const Building *b);
+void fuel_fleet(Game *g,int group,FuelFleet *out);
+const char *order_fuel_fleet(Game *g,const FuelFleet *review,int action);

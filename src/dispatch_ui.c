@@ -465,7 +465,7 @@ void dispatch_panel(App *a,Rect area){
             if(button(a,fuel,g->stranded?"Fuel !":"Fuel",g->stranded?GOLD:BLUE,g->stranded>0)){
                 service_view(a,a->detail);return;
             }
-            if(over(a,fuel))tip(a,"Fuel service","Check underground depots for stranded cargo and fit automatic oil delivery.");
+            if(over(a,fuel))tip(a,"Fuel service","Check depots for stranded cargo. Fit automatic oil delivery by site or across a region.");
             start+=fuel.w+8;
         }
     }

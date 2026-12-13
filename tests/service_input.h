@@ -23,5 +23,35 @@ static int service_input(App *a){
     tap_at(a,x+(w-44)*34/100+80,bottom-194);
     VERIFY(a->panel==STATION&&a->selected==q.generator);
     puts("Installed, paused and resumed fuel service. Opened the generator after the last three ore arrived.");
+    VERIFY(scene(a,"probefuelregions"));a->paused=true;render(a,0);
+    FuelFleet belt,worlds,home;
+    fuel_fleet(g,FUEL_BELT,&belt);fuel_fleet(g,FUEL_COLONIES,&worlds);
+    VERIFY(belt.manual==8&&belt.waiting==2666&&belt.stopped==2&&worlds.manual==4);
+    int center=y+83+(h-119-137)/3+((h-119-137)/3-9)/2;
+    int packs=inventory(g,P_BATTERY);
+    tap_at(a,end-215,center-20);render(a,0);
+    VERIFY(!inventory(g,P_DRONE)&&order_fuel_fleet(g,&belt,FLEET_FIT));
+    VERIFY(order_fuel_fleet(g,&worlds,FLEET_FIT));
+    fuel_fleet(g,FUEL_BELT,&belt);VERIFY(belt.running==8);
+    simulate(a,60);
+    tap_at(a,end-110,center+21);render(a,0);
+    fuel_fleet(g,FUEL_BELT,&belt);VERIFY(belt.paused==8);
+    simulate(a,90);
+    VERIFY(inventory(g,M_OIL)==320&&inventory(g,P_BATTERY)==packs);
+    tap_at(a,end-324,center+21);render(a,0);
+    // The first paid flight starts both generators. A base depot then
+    // transfers at most 16 units every four powered ticks.
+    simulate(a,240);
+    fuel_fleet(g,FUEL_BELT,&belt);fuel_fleet(g,FUEL_COLONIES,&worlds);fuel_fleet(g,FUEL_NACRE,&home);
+    VERIFY(belt.running==8&&!belt.waiting&&worlds.manual==4&&home.manual==1&&home.waiting==3);
+    VERIFY(inventory(g,M_OIL)==256&&inventory(g,P_BATTERY)==packs-2);
+    VERIFY(inventory(g,M_FE_ORE)>0&&inventory(g,M_CU_ORE)<1450);
+    simulate(a,270);
+    VERIFY(inventory(g,M_OIL)==256&&inventory(g,P_BATTERY)==packs-2);
+    VERIFY(inventory(g,M_FE_ORE)==1216&&inventory(g,M_CU_ORE)==1450);
+    tap(a,SDL_SCANCODE_ESCAPE);render(a,0);
+    VERIFY(a->tab==8&&!a->sub);
+    tap_at(a,x+320,y+16);render(a,0);VERIFY(a->sub==1);
+    puts("Equipped eight asteroid depots, paused and restarted service. Two paid trips recovered 2,666 ore.");
     return 0;
 }

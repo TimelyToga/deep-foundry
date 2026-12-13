@@ -12,8 +12,8 @@ typedef struct {
     int mine_programs, mine_studies, mined_studies, study_lots, study_cells, study_packs;
     uint32_t gold_start, gold_end;
     int goals, accelerated, normal_ticks, powered_ticks, steam_fees, probes, mine_dock;
-    int sets[MAN_HABITAT + 1], reviews, stacks, chains;
-    int requests[MAN_HABITAT + 1], topups, shipments, fees, auto_batches, auto_steps;
+    int sets[MAN_HELIOS + 1], reviews, stacks, chains;
+    int requests[MAN_HELIOS + 1], topups, shipments, fees, auto_batches, auto_steps;
     int discards, drill_packs;
     int mining, coordinated, managed_cells, managed_lots, managed_packs;
     int cuts, jobs, batches, recalls, night, wing_cells, wing_packs, assignments, ticks, unpowered, study;
@@ -1094,10 +1094,12 @@ static bool complete_crown(Trip *t) {
 }
 
 #include "stars.h"
+#include "helios_run.h"
 
 int test_journey(void) {
     const char *run = getenv("TIMTECH_JOURNEY");
-    bool industry = run && !strcmp(run, "industry");
+    bool helios = run && !strcmp(run, "helios");
+    bool industry = helios || (run && !strcmp(run, "industry"));
     bool program = industry || (run && !strcmp(run, "program"));
     bool stars = program || (run && !strcmp(run, "stars"));
     bool bench = stars || (run && !strcmp(run, "bench"));
@@ -1106,7 +1108,7 @@ int test_journey(void) {
     bool belt = automatic || (run && !strcmp(run, "crown"));
     if (!belt && (!run || strcmp(run, "1"))) {
         puts("Live planet skipped. Set TIMTECH_JOURNEY to 1, crown, auto, exact, full, bench, stars, program or "
-             "industry. See docs/journey.md.");
+             "industry or helios. See docs/journey.md.");
         return 0;
     }
     Game *g = calloc(1, sizeof *g);
@@ -1165,6 +1167,7 @@ int test_journey(void) {
                trip.sets[MAN_SHIP], trip.sets[MAN_DAWN], trip.sets[MAN_HABITAT], trip.requests[MAN_SHIP],
                trip.requests[MAN_DAWN], trip.requests[MAN_HABITAT]);
     }
+    if (ok && helios) ok = raise_helios(&trip);
     game_free(g);
     free(g);
     return !ok;

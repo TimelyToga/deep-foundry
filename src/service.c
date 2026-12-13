@@ -1,5 +1,6 @@
 #include "service.h"
 #include "belt_world.h"
+#include "lands.h"
 #include "crown.h"
 
 static bool ready(Game *g){
@@ -8,13 +9,34 @@ static bool ready(Game *g){
 
 static bool offline(const Building *b){return b->disabled||b->status==PAUSED;}
 
+int fuel_group(const Building *b){
+    if(b->y>=LAND_TOP&&b->y<LAND_BOTTOM)return FUEL_COLONIES;
+    if(b->y>=BELT_TOP&&b->y<BELT_BOTTOM)return FUEL_BELT;
+    return FUEL_NACRE;
+}
+
+// Accept the three expeditions' layouts: a probe has a generator one bay
+// east, a Crown mine three east and a habitat one west. The nearest on
+// this row wins, east on ties. Never reach past an intervening depot.
+static Building *paired(Game *g,const Building *b){
+    bool stop[2]={0};
+    for(int d=1;d<=3;d++)for(int side=0;side<2;side++){
+        if(stop[side])continue;
+        Building *gen=building_at(g,b->x+(side?-1:1)*d*TILE,b->y);
+        if(!gen||gen->ghost)continue;
+        if(gen->kind==B_DEPOT)stop[side]=true;
+        if(gen->kind==B_GENERATOR)return gen;
+    }
+    return NULL;
+}
+
 bool fuel_site(Game *g,int depot,FuelSite *q){
     *q=(FuelSite){.depot=depot,.generator=-1};
     if(depot<0||depot>=g->s.used)return false;
     Building *b=&g->s.buildings[depot];
-    if(b->kind!=B_DEPOT||b->ghost||b->y<=BELT_BOTTOM)return false;
-    Building *gen=building_at(g,b->x+TILE,b->y);
-    if(!gen||gen->kind!=B_GENERATOR||gen->ghost)return false;
+    if(b->kind!=B_DEPOT||b->ghost)return false;
+    Building *gen=paired(g,b);
+    if(!gen)return false;
     q->generator=(int)(gen-g->s.buildings);
     int unit=machines[B_GENERATOR].watts*(1+installed(g,C_HEAT));
     q->energy=gen->fuel;
@@ -45,6 +67,9 @@ bool fuel_site(Game *g,int depot,FuelSite *q){
     else if(!q->demand)q->blocked="Idle until a crew or cargo arrives";
     else if(q->cargo&&!can_unload)q->blocked="Make space for depot cargo";
     else if(!q->low)q->blocked="Enough fuel for now";
+    else if(b->fraction==100&&gen->status!=WORKING&&b->network>0&&b->network<=g->network_count&&
+            g->networks[b->network].generated>=g->networks[b->network].demand)
+        q->blocked="Grid has enough other generation";
     else if(!automation_stock(g,P_BATTERY))q->blocked="Need a pack above reserve";
     else if(!surplus_packs(g))q->blocked="Two packs held for refinery inputs";
     else if(automation_stock(g,M_OIL)<TENDER_OIL)q->blocked="Need 32 oil in storage";
@@ -57,7 +82,7 @@ bool fuel_site(Game *g,int depot,FuelSite *q){
 
 const char *set_tender(Game *g,int depot,bool enabled){
     FuelSite q;
-    if(!fuel_site(g,depot,&q)||!ready(g))return "Choose a depot with a gas generator on its right.";
+    if(!fuel_site(g,depot,&q)||!ready(g))return "Choose a gas generator within three bays of a depot on the same row.";
     Building *b=&g->s.buildings[depot];
     if(!enabled){
         if(b->tender)b->tender=TENDER_OFF;
@@ -85,6 +110,11 @@ void service_depots(Game *g){
         int i=(start+j)%n;
         Building *b=&g->s.buildings[i];
         if(b->kind!=B_DEPOT||b->ghost)continue;
+        if(b->tender!=TENDER_ON){
+            bool cargo=false;
+            for(int j=0;j<STOCK;j++)if(b->slots[j].n){cargo=true;break;}
+            if(!cargo)continue;
+        }
         FuelSite q;
         if(!fuel_site(g,i,&q)){
             b->service_time=0;
@@ -110,4 +140,42 @@ void service_depots(Game *g){
     if(alerts&&(!g->stranded||g->s.p.elapsed%1800==0))
         notice(g,0xffc475,"Depot %d has cargo and no power   /   J > Drones > Fuel",first);
     g->stranded=alerts;
+}
+
+void fuel_fleet(Game *g,int group,FuelFleet *out){
+    *out=(FuelFleet){.group=group};
+    for(int i=0;i<g->s.used;i++){
+        Building *b=&g->s.buildings[i];
+        if(b->kind!=B_DEPOT||fuel_group(b)!=group)continue;
+        FuelSite q;
+        if(!fuel_site(g,i,&q))continue;
+        out->sites++;
+        if(!b->tender)out->manual++;
+        else if(b->tender==TENDER_ON)out->running++;
+        else out->paused++;
+        out->active+=q.demand;
+        out->low+=q.demand&&q.low;
+        if(q.cargo&&!b->fraction){out->stopped++;out->waiting+=q.cargo;}
+    }
+}
+
+const char *order_fuel_fleet(Game *g,const FuelFleet *review,int action){
+    if(!review||(unsigned)review->group>=FUEL_GROUPS||(unsigned)action>FLEET_PAUSE||!ready(g))
+        return "Select a region with fuel service.";
+    FuelFleet live;
+    fuel_fleet(g,review->group,&live);
+    if(live.sites!=review->sites||live.manual!=review->manual||live.running!=review->running||
+       live.paused!=review->paused)return "Service list changed. Review the cost again.";
+    int count=action==FLEET_FIT?live.manual:action==FLEET_PAUSE?live.running:live.paused;
+    if(!count)return "No matching depots in this region.";
+    if(action==FLEET_FIT&&count>automation_stock(g,P_DRONE))return "Need one spare drone per new installation.";
+    int from=action==FLEET_FIT?NO_TENDER:action==FLEET_PAUSE?TENDER_ON:TENDER_OFF;
+    if(action==FLEET_FIT)g->s.p.amount[P_DRONE]-=count;
+    for(int i=0;i<g->s.used;i++){
+        Building *b=&g->s.buildings[i];
+        if(b->kind!=B_DEPOT||b->ghost||b->tender!=from||fuel_group(b)!=live.group||!paired(g,b))continue;
+        b->tender=action==FLEET_PAUSE?TENDER_OFF:TENDER_ON;
+        b->service_time=0;
+    }
+    return NULL;
 }

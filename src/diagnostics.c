@@ -189,6 +189,30 @@ static bool power_scene(App *a,const char *name){
     grid_view(a,strstr(name,"large")?-1:0);
     return true;
 }
+static bool service_regions(App *a){
+    Game *g=a->g;
+    for(int j=0;j<12;j++){
+        bool land=j>=BELT_COUNT;
+        Point q=land?land_site(g->w.seed,j-BELT_COUNT,0):belt_site(g->w.seed,j,0);
+        for(int i=0;i<2;i++){
+            int kind=i?B_GENERATOR:B_DEPOT;
+            for(int n=0;n<3;n++){
+                Stack cost=machines[kind].cost[n];
+                if(cost.id)gain(g,cost.id,cost.n);
+            }
+            Building *b=place(g,kind,q.x+TILE*(i?(land?-3:1):-2),q.y-TILE,0,false);
+            if(!b)return false;
+            if(!i&&(j==4||j==5)){
+                if(stock_add(b,j==4?M_FE_ORE:M_CU_ORE,j==4?1216:1450)!=(j==4?1216:1450))return false;
+            }
+        }
+    }
+    gain(g,M_OIL,320);gain(g,P_BATTERY,43);gain(g,P_DRONE,8);
+    simulate(a,62);
+    service_view(a,-1);a->sub=1;
+    return true;
+}
+
 static bool probe_scene(App *a,const char *name){
     new_game(a,2177,false,PLANET,-1);
     Game *g=a->g;Progress *p=&g->s.p;
@@ -219,6 +243,7 @@ static bool probe_scene(App *a,const char *name){
         stock_take(gen,M_OIL,32);
         gen->fuel=0;
         gain(g,P_BATTERY,5);p->reserve_packs=2;
+        if(strstr(name,"regions"))return service_regions(a);
         gain(g,M_OIL,64);gain(g,P_DRONE,1);
         simulate(a,60);
         if(strstr(name,"auto")){
@@ -1415,7 +1440,7 @@ int game_diagnostics(App *a,const char *capture,const char *image,const char *ga
             "borewide","borelivefreight","programmine","portship0guardfleet","keepcrew",
             "heliosshort","helios","heliosgrid","heliosonline","heliossky","heliosskynight",
             "bore","borelive","borepick","borelow","borelocked","power","powerempty","powerlarge","programtree","programstation",
-            "probe","probelow","probeempty","probefuel","probefuelauto","probefuelautodone","program","programrun","programlow","programempty","programbay","programbaywide",
+            "probe","probelow","probeempty","probefuel","probefuelauto","probefuelautodone","probefuelregions","program","programrun","programlow","programempty","programbay","programbaywide",
             "lifts","liftstation","liftbay","liftbaywide","liftlow","liftempty","convoy","convoyrun","convoylow","convoyempty",
             "land2moon","land2ruins","land3panelonline","land0panelreset","land1panelonlinenext","twin","twinnight",
             "relay0","relay2","relay7","signals","relay2online","drones","wings","working","dronefield"};

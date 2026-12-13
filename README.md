@@ -34,7 +34,7 @@ The first age teaches firing, smelting and casting. Steam opens the first produc
 - When drilling fills storage, **E** selects the blocking material. Move it into production, add a field crate or choose **Discard excess** for that material. If a solar array stops, inspect its four strips with **F**. A glass cover keeps shallow rain off the array.
 - **J → Signals** tracks eight field stations. Solve a physical puzzle in each station, pay for the repair and open a return route. Every connection extends all bores.
 - **J → Drones** assigns mining crews to named regions. A crew takes cell packs and power. Drones mine real deposits and deliver to a construction depot. The Crown supports [2,048 drones per region](docs/armada.md). Restoring Pyra doubles the total to [49,152 across twelve regions](docs/settlement.md). A [Helios ring](docs/helios.md) with a rank-eight Prospector takes you to 98,304. Set a fuel reserve in Dispatch to leave packs for personal travel. Choose **East** or **West** to [continue mining when a deposit runs out](docs/ground.md). Each move costs a spare pack.
-- **J → Drones → Deep station** sends [a depot and an oil generator](docs/probe.md) up to 2,048 cells from a powered depot. Pay for both machines, the delivery drone, oil, excavation and the flight. Keep spare drones and packs to staff the site. Open [Drones → Fuel](docs/service.md) to check stranded cargo or fit a service drone. It can deliver 32 oil for one spare pack, even to an unpowered station.
+- **J → Drones → Deep station** sends [a depot and an oil generator](docs/probe.md) up to 2,048 cells from a powered depot. Pay for both machines, the delivery drone, oil, excavation and the flight. Keep spare drones and packs to staff the site. Open [Drones → Fuel](docs/service.md) to check stranded cargo or fit a service drone. It can deliver 32 oil for one spare pack, even to an unpowered station. **Fleet service** can equip an entire region in one order.
 - **J → Drones → Routes** puts all twelve [mining crews on one screen](docs/traffic.md). Inspect cargo in flight, find shared depots and power shortages, pause crews or change the fuel reserve.
 - **M → Lifts** connects [powered orbital lifts](docs/lifts.md). Both stations spend their charge. The same lifts allow your Starport to use up to eight times its normal power.
 - **N → Flow** shows a [minute of production and pack history](docs/flow.md). Find falling stock, inspect the queue and jump to stalled machines. **N** also shows blocked machines and power networks. Select a region on **M** to manage part of the fleet. Set drill filters and upgrade or pause groups.
@@ -52,7 +52,7 @@ After the second sun rises, open **O → Helios**. [Build a ring around the new 
 
 ![The completed Helios ring above Nacre](docs/starfall/heliossky.png)
 
-The [full campaign test](docs/stars.md) reached the second sun in 152 simulated minutes from 32 wood. The [industry route](docs/industry-pilot.md) with paid mining and freight took 139.5 simulated minutes, starting with the same 32 wood. The scripts knew the terrain and operated game functions directly. Human play time will vary.
+The [full campaign test](docs/stars.md) reached the second sun in 152 simulated minutes from 32 wood. The [industry route](docs/industry-pilot.md) with paid mining and freight took 139.5 simulated minutes, starting with the same 32 wood. Continuing from there, the [Helios pilot](docs/helios.md) completed the ring in 176.99 simulated minutes from landing. The scripts knew the terrain and operated game functions directly. Human play time will vary.
 
 ![The landing on Pelagos](docs/starfall/land0.png)
 
@@ -122,6 +122,7 @@ make journey
 TIMTECH_JOURNEY=stars make journey
 TIMTECH_JOURNEY=program make journey
 TIMTECH_JOURNEY=industry make journey
+TIMTECH_JOURNEY=helios make journey
 make balance
 TIMTECH_SWEEP=1 make balance
 TIMTECH_SCALE=1 build/check Industrial

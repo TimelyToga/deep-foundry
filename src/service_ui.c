@@ -93,7 +93,7 @@ static int rows(App *a,Rect r){
         panel_box(c,row,selected?mix(UI_DARK,tint,33):over(a,row)?UI_HOVER:UI_SHEET,selected?tint:UI_EDGE);
         machine_art(c,B_DEPOT,row.x+7,row.y+10,43,0,b->level,a->prefs.reduced?0:a->time,b->fraction>0,0);
         char s[82];
-        snprintf(s,sizeof s,"Depot %02d",i+1);
+        snprintf(s,sizeof s,"%s  %02d",fuel_group(b)==FUEL_BELT?"Belt":fuel_group(b)==FUEL_COLONIES?"Colony":"Nacre",i+1);
         fit(c,row.x+58,row.y+9,row.w-134,BOLD,18,WHITE,s);
         right_text(c,row.x+row.w-11,row.y+10,BOLD,15,b->tender==TENDER_ON?CYAN:MUTED,
                    b->tender==TENDER_ON?"Auto":b->tender?"Off":"Manual");
@@ -159,7 +159,7 @@ static void details(App *a,Rect r,FuelSite *q){
         open_panel(a,STATION);a->selected=q->depot;return;
     }
     if(button(a,right,"View site",CYAN,false)){
-        select_tool(a,DRILL,0);focus_camera(a,b->x+TILE,b->y+TILE/2);return;
+        select_tool(a,DRILL,0);focus_camera(a,(b->x+g->s.buildings[q->generator].x)/2+TILE/2,b->y+TILE/2);return;
     }
     y+=106;
     bool on=b->tender==TENDER_ON,fit_drone=b->tender!=NO_TENDER;
@@ -184,16 +184,71 @@ static void details(App *a,Rect r,FuelSite *q){
     fit(c,x+14,y+119,w-28,BOLD,17,q->low&&q->demand?GOLD:CYAN,s);
 }
 
+static const char *zones[FUEL_GROUPS]={"Nacre","Asteroid belt","Colonies"};
+
+static void control_fleet(App *a,Rect r,FuelFleet q,int mode,const char *label,bool enabled){
+    Game *g=a->g;
+    if(action(a,r,label,mode==FLEET_PAUSE?GOLD:CYAN,enabled)){
+        const char *why=order_fuel_fleet(g,&q,mode);
+        if(why)notice(g,GOLD,"%s",why);
+        else notice(g,CYAN,"%s    /    %s",zones[q.group],mode==FLEET_FIT?"Drones installed":mode==FLEET_PAUSE?"Service paused":"Service resumed");
+    }
+    if(over(a,r)){
+        if(mode==FLEET_FIT)tip(a,"Permanent installation","One drone per manual site. New service starts immediately. Paused sites are left alone.");
+        else if(mode==FLEET_PAUSE)tip(a,"Pause this region","Cancel oil flights in this region. No in-flight load has been charged. Installed drones stay.");
+        else tip(a,"Resume paid service","Enable the installed drones in this region. Idle sites will wait for cargo or a crew.");
+    }
+}
+
+static void fleet_view(App *a,Rect area){
+    Game *g=a->g;Canvas *c=&a->screen;
+    int x=area.x,y=area.y,w=area.w,bottom=y+area.h;
+    int h=(area.h-137)/3;
+    fit(c,x,y+51,w,REG,17,MUTED,"Each automatic delivery takes 3 s and spends 32 oil and 1 spare pack. Idle sites wait for a crew or cargo.");
+    for(int k=0;k<FUEL_GROUPS;k++){
+        FuelFleet q;fuel_fleet(g,k,&q);
+        Rect row={x,y+83+h*k,w,h-9};
+        Color color=k==FUEL_NACRE?GREEN:k==FUEL_BELT?GOLD:BLUE;
+        panel_box(c,row,UI_SHEET,q.stopped?GOLD:UI_EDGE);
+        int center=row.y+row.h/2,u=x+18,right=x+w-16;
+        int controls=right-410;
+        int radius=min_i(row.h-24,80);
+        icon(c,k==FUEL_NACRE?M_LUMEN:k==FUEL_BELT?M_STARMETAL:P_SAIL,u,center-radius/2,radius);
+        int left=u+radius+15,room=controls-left-10;
+        char s[148];
+        snprintf(s,sizeof s,"%s    /    %d paired depot%s",zones[k],q.sites,q.sites==1?"":"s");
+        fit(c,left,center-41,room,BOLD,20,color,s);
+        snprintf(s,sizeof s,"%d auto    /    %d paused    /    %d manual    /    %d active",q.running,q.paused,q.manual,q.active);
+        fit(c,left,center-9,room,REG,17,WHITE,s);
+        if(q.stopped)snprintf(s,sizeof s,"%" PRId64 " item%s waiting at %d unpowered site%s",q.waiting,q.waiting==1?"":"s",q.stopped,q.stopped==1?"":"s");
+        else if(q.sites)snprintf(s,sizeof s,"%d active site%s low on fuel",q.low,q.low==1?"":"s");
+        else snprintf(s,sizeof s,"No nearby gas generators");
+        fit(c,left,center+17,room,REG,16,q.stopped?GOLD:MUTED,s);
+        snprintf(s,sizeof s,"Install %d service drone%s",q.manual,q.manual==1?"":"s");
+        if(!q.manual)snprintf(s,sizeof s,"%s",q.sites?"All depots equipped":"No sites");
+        else if(q.manual>automation_stock(g,P_DRONE))
+            snprintf(s,sizeof s,"Need %d more drones",q.manual-automation_stock(g,P_DRONE));
+        control_fleet(a,(Rect){controls,center-37,410,34},q,FLEET_FIT,s,q.manual>0&&q.manual<=automation_stock(g,P_DRONE));
+        snprintf(s,sizeof s,"Resume %d",q.paused);
+        control_fleet(a,(Rect){controls,center+5,201,34},q,FLEET_RESUME,q.paused?s:"Resume",q.paused>0);
+        snprintf(s,sizeof s,"Pause %d",q.running);
+        control_fleet(a,(Rect){controls+209,center+5,201,34},q,FLEET_PAUSE,q.running?s:"Pause",q.running>0);
+    }
+    fit(c,x,bottom-42,w,BOLD,16,CYAN,"Pair a depot with a gas generator up to three tiles away on the same row. The closest one gets the fuel.");
+}
+
 void service_panel(App *a,Rect r){
     Game *g=a->g;Canvas *c=&a->screen;
     int x=r.x,y=r.y,w=r.w;
     if(button(a,(Rect){x,y,112,38},"<  Drones",CYAN,false)){choose_wing(a,a->detail,0);return;}
     text(c,x+130,y+3,BOLD,24,WHITE,"Depot fuel");
+    if(button(a,(Rect){x+272,y,148,38},a->sub?"View depots":"Fleet service",CYAN,a->sub))a->sub=!a->sub;
     char s[128];
     snprintf(s,sizeof s,"%d oil    /    %d spare packs    /    %d reserved    /    %d spare drones",
         inventory(g,M_OIL),automation_stock(g,P_BATTERY),g->s.p.reserve_packs,inventory(g,P_DRONE));
-    int tw=min_i(w-328,width(BOLD,17,s));
+    int tw=min_i(w-436,width(BOLD,17,s));
     fit(c,x+w-tw,y+9,tw,BOLD,17,CYAN,s);
+    if(a->sub){fleet_view(a,r);return;}
     Rect list={x,y+55,w*34/100,r.h-55},rgt={x+list.w+13,y+55,w-list.w-13,r.h-55};
     FuelSite q;
     int total=rows(a,list);
@@ -204,7 +259,7 @@ void service_panel(App *a,Rect r){
         machine_art(c,B_GENERATOR,x+list.w/2,y+list.h/2,96,0,0,0,true,0);
         text(c,rgt.x,rgt.y+18,BOLD,23,WHITE,"No paired depots yet");
         wrap(c,rgt.x,rgt.y+61,rgt.w-30,REG,19,MUTED,
-          "Build a gas generator directly to the right of a construction depot on the planet. You can also pick a mining region and send a Deep station with both machines and 32 oil.");
+          "Place a gas generator on the same row, within three tiles of a depot. You can also pick a mining region and send a Deep station with both machines and 32 oil.");
         if(button(a,(Rect){rgt.x,rgt.y+176,207,40},"Deep station",CYAN,false))probe_view(a,a->detail,0);
         return;
     }

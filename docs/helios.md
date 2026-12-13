@@ -31,6 +31,19 @@ Keep a repeating cell pack order running with input mining enabled. Overdrive an
 
 ![The ring in the sky over the home Hub](starfall/heliossky.png)
 
+## From a fresh landing
+
+On seed 2177 the [industry pilot](industry-pilot.md) continued after the second sun without grants. The ring came online at tick 318,582, **176.99 simulated minutes from landing**. The pilot still had 100 HP, 257 drones and 33 packs. This is an engine test that knows the terrain and recipe routes. It starts with 32 wood.
+
+Run `TIMTECH_JOURNEY=helios make journey` to repeat it.
+
+1. Return to the original workshop. Load 32 heavy water in its stellar ring, upgrade it twice and install a level-two orbital lift on the depot grid.
+2. Prepare 265 drones, about 120 packs and at least 384 oil. **J → Drones → Fuel → Fleet service** spends eight drones to equip the belt. The eight mining orders in this run needed eleven refueling flights. They used 352 oil and eleven spare packs.
+3. Build in the order Forge, Carrier, Prospector, Sailship. For each class, prepare the parts and use two crews of 128 for the second ship. Complete its relay with the same crews. The pilot used earlier cuts for 36 units of the Sailship cargo.
+4. Build a stellar ring two tiles west of each original colony depot. Upgrade it once and load two heavy water. Together the four grids sustained all four relays at full power for 60 seconds.
+
+The pilot recorded 173 manual fabrication orders in all. That count excludes travel, structure placement, other controls and automatic orders.
+
 ## Reproduce the large tests
 
 ```sh
