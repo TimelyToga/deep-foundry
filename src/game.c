@@ -634,7 +634,10 @@ bool spray(Game *g,Pos x,Pos y,int radius,Id id){
 bool spray_configured(Game *g,Pos x,Pos y,int radius,Id id,int mode,int turn){
     if(!id||id>=MAT_COUNT||id==M_FRAME)return false;
     Cell sample=circuit_cell(id,mode,turn);
-    if(!g->s.p.sandbox)sample=deposited(sample);
+    if(!g->s.p.sandbox){
+        if(id==M_COPY&&circuit_setting(sample)==LOOM_PAIR)return false;
+        sample=deposited(sample);
+    }
     bool painted=false;
     for(int j=-radius;j<=radius;j++)for(int i=-radius;i<=radius;i++){
         if(i*i+j*j>radius*radius)continue;

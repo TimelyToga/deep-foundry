@@ -151,14 +151,14 @@ static void choose_world(App *a){
 static void labs_menu(App *a){
     Canvas *c=&a->screen;Rect r=menu_shell(a,988,min_i(710,c->h-50),"Laboratory");
     int x=r.x,y=r.y;
-    const char *pages[]={"Matter & factories","Circuits & fields","Workshop"};
+    const char *pages[]={"Matter & factories","Circuits & fields","Workshop","Mechanisms"};
     if(key(a,SDL_SCANCODE_TAB))a->lab_page=mod(a->lab_page+(a->in.shift?-1:1),COUNT(pages));
     for(int i=0;i<COUNT(pages);i++){
-        if(button(a,(Rect){x+i*196,y,186,32},pages[i],i==2?GOLD:i?LILAC:CYAN,a->lab_page==i)){
+        if(button(a,(Rect){x+i*174,y,166,32},pages[i],i==3?GREEN:i==2?GOLD:i?LILAC:CYAN,a->lab_page==i)){
             a->lab_page=i;a->selection=0;
         }
     }
-    fit(c,x+598,y+5,r.w-606,REG,17,MUTED,"Tab   /   Arrows to select   /   Enter to play");
+    fit(c,x+704,y+5,r.w-712,REG,16,MUTED,"Tab   /   Arrows   /   Enter to play");
     y+=43;
     if(key(a,SDL_SCANCODE_LEFT)||key(a,SDL_SCANCODE_RIGHT))a->selection^=1;
     if(key(a,SDL_SCANCODE_UP))a->selection=(a->selection+8)%10;
@@ -170,7 +170,7 @@ static void labs_menu(App *a){
         Rect row={x+(j%2)*(w+14),y+(j/2)*h,w,h-8};
         if(over(a,row)&&(a->in.mx!=a->in.px||a->in.my!=a->in.py))a->selection=j;
         bool selected=a->selection==j;
-        Color accent=i<8?CYAN:i<10||i>=20?GOLD:LILAC;
+        Color accent=i>=30?GREEN:i<8?CYAN:i<10||i>=20?GOLD:LILAC;
         panel_box(c,row,selected?UI_HOVER:UI_SHEET,selected?accent:UI_EDGE);
         int zz=min_i(52,row.h-24),cy=row.y+row.h/2;
         int ph=min_i(row.h-10,84),left=14+ph*2;
@@ -180,7 +180,7 @@ static void labs_menu(App *a){
             left=82;
         }
         char lab_id[40];
-        snprintf(lab_id,sizeof(lab_id),"%02d  /  %s",i+1,i<8?"PARTICLES":i<10?"AUTOMATION":i<17?"CIRCUITS":i<20?"FIELDS":"WORKSHOP");
+        snprintf(lab_id,sizeof(lab_id),"%02d  /  %s",i+1,i<8?"PARTICLES":i<10?"AUTOMATION":i<17?"CIRCUITS":i<20?"FIELDS":i<30?"WORKSHOP":i<34?"KINETICS":i<37?"SORTING":"LOOMS");
         text(c,row.x+left,cy-23,MONO,14,accent,lab_id);
         fit(c,row.x+left,cy-3,row.w-left-32,BOLD,22,WHITE,lab_title(i));
         if(selected)right_text(c,row.x+w-16,cy-12,BOLD,22,accent,">");

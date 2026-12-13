@@ -566,7 +566,7 @@ static void circuit_marks(App *a,Painter *p){
         const Cell *row=p->cells+(j+2)*p->pitch+2;
         for(int i=0;i<a->view.w;i++){
             Cell v=row[i];
-            if(v.id!=M_DIODE&&v.id!=M_PUMP&&v.id!=M_SUNSTONE&&v.id!=M_SOLAR&&v.id!=M_MIRROR)continue;
+            if(v.id!=M_DIODE&&v.id!=M_PUMP&&v.id!=M_SUNSTONE&&v.id!=M_SOLAR&&v.id!=M_MIRROR&&v.id!=M_COPY)continue;
             int x=i*z+z/2,y=j*z+z/2,s=(z-1)/2;
             if(v.id==M_MIRROR){
                 int t=circuit_turn(v)?1:-1;
@@ -574,7 +574,9 @@ static void circuit_marks(App *a,Painter *p){
             }
             int d=circuit_facing(v);
             if(d<0)continue;
-            Color ink=v.id==M_SOLAR&&!v.aux?WHITE:0x162034;
+            bool jam=(v.id==M_PUMP||v.id==M_COPY)&&circuit_setting(v)&&v.vy;
+            if(jam)border(c,i*z,j*z,z,z,RED);
+            Color ink=jam?RED:v.id==M_SOLAR&&!v.aux?WHITE:0x162034;
             for(int n=0;n<1+(v.id==M_DIODE&&circuit_setting(v)==GATE_CROSS);n++){
                 int u=dx[d],w=dy[d],m=s-1;
                 line(c,x-s*u,y-s*w,x+m*u,y+m*w,ink);

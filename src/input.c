@@ -91,6 +91,26 @@ static void toggle(App *a,Panel p){
 }
 static void inspect(App *a,bool copy){
     Game *g=a->g;
+    // A sample slot is one pixel wide. Shift + Scan snaps to the closest
+    // editable device, even on a dense laboratory circuit at low zoom.
+    if(!copy&&a->in.shift){
+        int radius=bound(38/a->cam.zoom,5,18),best=radius*radius+1;
+        Point p={0};
+        Cell found={0};
+        for(int j=-radius;j<=radius;j++)for(int i=-radius;i<=radius;i++){
+            int d=i*i+j*j;
+            if(d>=best)continue;
+            Cell c=read_cell(&g->w,a->wx+i,a->wy+j);
+            if(!circuit_samples(c))continue;
+            if(!check_range(a,a->wx+i,a->wy+j)&&!unlocked(g,T_SONAR))continue;
+            p=(Point){a->wx+i,a->wy+j};found=c;best=d;
+        }
+        if(found.id){
+            a->paint_mode[found.id]=circuit_setting(found);
+            a->paint_turn[found.id]=circuit_turn(found);
+            open_stencil(a,p,found);return;
+        }
+    }
     Building *b=building_at(g,a->wx,a->wy);
     if(b){
         if(copy){select_tool(a,BUILD,b->kind);a->dir=b->dir;}
@@ -104,7 +124,11 @@ static void inspect(App *a,bool copy){
     discover(g,id);
     if(circuit_modes(id)){
         a->paint_mode[id]=circuit_setting(v);a->paint_turn[id]=circuit_turn(v);
-        if(!copy){choose_circuit(a,id);return;}
+        if(!copy){
+            if(circuit_samples(v))open_stencil(a,(Point){a->wx,a->wy},v);
+            else choose_circuit(a,id);
+            return;
+        }
     }
     if(copy)select_tool(a,PAINT,id);else pick_item(a,id);
 }
@@ -117,7 +141,7 @@ static void shortcut(App *a){
         if(save_slot(a,a->slot))chime(a->g,SND_SAVE);
         return;
     }
-    if(key(a,SDL_SCANCODE_F))a->editing=a->panel==PACK||a->panel==PALETTE||a->panel==CONSTRUCT||a->panel==STATION||a->panel==FABRICATE||a->panel==FLEET||(a->panel==SURVEY&&a->sub==9)||(a->panel==DISPATCHER&&(((a->tab==0||a->tab==3)&&a->sub)||(a->tab==7&&a->sub==2)));
+    if(key(a,SDL_SCANCODE_F))a->editing=a->panel==STENCIL||a->panel==PACK||a->panel==PALETTE||a->panel==CONSTRUCT||a->panel==STATION||a->panel==FABRICATE||a->panel==FLEET||(a->panel==SURVEY&&a->sub==9)||(a->panel==DISPATCHER&&(((a->tab==0||a->tab==3)&&a->sub)||(a->tab==7&&a->sub==2)));
 }
 // The tools occupy part of the image. Keep the scene centered in the free
 // space without moving the saved camera or changing which chunks simulate.
@@ -330,7 +354,7 @@ void frame(App *a,double dt){
     if(a->alert>0)a->alert--;
     if(a->transition>0)a->transition--;
     viewport(a);controls(a);
-    if(a->page==RUNNING)advance(a,dt);
+    if(a->page==RUNNING&&a->panel!=STENCIL)advance(a,dt);
     viewport(a);
     paint_world(a);
     if(a->page==RUNNING){

@@ -1,8 +1,8 @@
-#include "app.h"
+#include "kinetic_art.h"
 
 // Each pinned tool stores its own settings. Changing a brush never rewrites
 // a placed device or its running counter.
-static const Id devices[]={M_DIODE,M_CELL,M_SOLAR,M_THERMAL,M_PUMP,M_SUNSTONE,M_MIRROR};
+static const Id devices[]={M_DIODE,M_CELL,M_SOLAR,M_THERMAL,M_PUMP,M_SUNSTONE,M_MIRROR,M_COPY};
 static const char *directions[]={"East","South","West","North"};
 static bool has_side(int mode){
     return mode==GATE_AND||mode==GATE_XOR||mode==GATE_OR||mode==GATE_LATCH||
@@ -24,15 +24,29 @@ void circuit_caption(Cell v,char *buf,int size){
         snprintf(buf,size,"%s  /  %s  /  %s",circuit_mode(v.id,mode),tip,v.age?"On":"Off");
     else if(v.id==M_DIODE&&(mode==GATE_DIV2||mode==GATE_DIV4))
         snprintf(buf,size,"%s  /  %s  /  %d",circuit_mode(v.id,mode),tip,v.age);
-    else snprintf(buf,size,"%s  /  %s",circuit_mode(v.id,mode),tip);
+    else if((v.id==M_PUMP||v.id==M_COPY)&&mode){
+        const char *state=NULL;
+        if(v.vy)state="Jam";
+        else if(v.id==M_PUMP&&mode==PUMP_SHUTTLE)state=v.age&1?"Pull":"Push";
+        if(state)snprintf(buf,size,"%s / %s / %s",circuit_mode(v.id,mode),tip,state);
+        else snprintf(buf,size,"%s / %s / %u",circuit_mode(v.id,mode),tip,(unsigned)v.age);
+    }else snprintf(buf,size,"%s  /  %s",circuit_mode(v.id,mode),tip);
 }
 void choose_circuit(App *a,Id id){
     open_panel(a,CIRCUITS);a->detail=circuit_modes(id)?id:M_DIODE;
 }
+static bool restricted(App *a,Id id,int mode){
+    return !a->g->s.p.sandbox&&id==M_COPY&&mode==LOOM_PAIR;
+}
+static void step_mode(App *a,Id id,int step){
+    int n=circuit_modes(id),next=mod(a->paint_mode[id]+step,n);
+    if(restricted(a,id,next))next=mod(next+step,n);
+    a->paint_mode[id]=next;
+}
 void circuit_tweak(App *a,Id id,bool mode){
     int n=circuit_modes(id),t=circuit_turns(id);
     if(!n)return;
-    if(n>1&&(mode||t==1||(id==M_SOLAR&&!a->paint_mode[id])))a->paint_mode[id]=(a->paint_mode[id]+1)%n;
+    if(n>1&&(mode||t==1||(id==M_SOLAR&&!a->paint_mode[id])))step_mode(a,id,1);
     else a->paint_turn[id]=(a->paint_turn[id]+1)%t;
     if(id==a->material&&a->tool==PAINT)a->hotkey=-1;
 }
@@ -41,7 +55,8 @@ void circuit_hud(App *a){
     Id id=a->material;
     if(a->tool!=PAINT||!circuit_modes(id))return;
     Cell v=brush_sample(a);
-    Rect r={a->screen.w-239,lab?106:150,224,78};
+    bool sampled=circuit_samples(v)>0;
+    Rect r={a->screen.w-239,lab?106:150,224,sampled?104:78};
     if(over(a,r))a->in.ui=true;
     panel_box(&a->screen,r,UI_BG,UI_EDGE);
     Rect mode={r.x+7,r.y+7,124,30},turn={r.x+136,r.y+7,81,30};
@@ -51,6 +66,10 @@ void circuit_hud(App *a){
     else if(button(a,turn,bearing(v),GOLD,false))circuit_tweak(a,id,false);
     if(over(a,turn))tip(a,"Direction","R rotates the output. Shift + R selects the next mode.");
     if(button(a,(Rect){r.x+7,r.y+42,210,29},"Z   Configure circuit",LILAC,false))choose_circuit(a,id);
+    if(sampled){
+        char label[80];snprintf(label,sizeof label,"Shift + %s    Edit nearby samples",binding(a,"Scan"));
+        fit(&a->screen,r.x+10,r.y+79,203,BOLD,15,CYAN,label);
+    }
 }
 // Pin positions rotate with the actual cell. Vertical and horizontal pins use
 // separate spans so the diagram stays legible on a small display.
@@ -144,7 +163,10 @@ static void scope(App *a,Rect r,Cell probe){
     }
 }
 static void part_action(App *a,Id id){
-    if(a->g->s.p.sandbox||inventory(a->g,id))select_tool(a,PAINT,id);
+    if(a->g->s.p.sandbox||inventory(a->g,id)){
+        select_tool(a,PAINT,id);
+        a->shape=ROUND;a->radius=0;
+    }
     else{
         int q=recipe_for(a->g,id,false);
         if(q<0)for(int i=0;i<recipe_count;i++)if(recipes[i].out.id==id){q=i;break;}
@@ -190,17 +212,25 @@ void circuit_panel(App *a,Rect r){
     }
     Id id=a->detail;
     int modes=circuit_modes(id);
+    if(restricted(a,id,a->paint_mode[id]))a->paint_mode[id]=LOOM_COPY;
     if(key(a,SDL_SCANCODE_UP)||key(a,SDL_SCANCODE_DOWN))
-        a->paint_mode[id]=mod(a->paint_mode[id]+(key(a,SDL_SCANCODE_UP)?-1:1),modes);
+        step_mode(a,id,key(a,SDL_SCANCODE_UP)?-1:1);
     x+=w+17;
     text(c,x,y,BOLD,16,MUTED,"MODE");
     right_text(c,x+mw,y,MONO,14,DIM,"Shift + R");
     int my=y+29,step=min_i(49,(h-27)/(GATE_CROSS+1));
     for(int i=0;i<modes;i++){
         Rect box_={x,my+i*step,mw,step-5};
-        if(button(a,box_,circuit_mode(id,i),LILAC,i==a->paint_mode[id]))a->paint_mode[id]=i;
+        if(restricted(a,id,i)){
+            panel_box(c,box_,UI_DARK,UI_EDGE);
+            center(c,box_,BOLD,15,DIM,"Pair   /   Sandbox only");
+            if(over(a,box_))tip(a,circuit_mode(id,i),"%s",circuit_help(id,i));
+        }else if(button(a,box_,circuit_mode(id,i),LILAC,i==a->paint_mode[id]))a->paint_mode[id]=i;
     }
-    if(modes<=6){
+    bool kinetic=id==M_COPY||(id==M_PUMP&&a->paint_mode[id]!=PUMP_LIFT);
+    int parts_y=my+modes*step+11;
+    Rect parts={x,parts_y,mw,y+h-parts_y};
+    if(!kinetic&&modes<=7){
         int t=my+modes*step+18;
         box(c,x,t,mw,1,UI_EDGE);
         wrap(c,x,t+14,mw,REG,16,MUTED,"Q copies a placed device. F opens its settings. Press Tab twice to see electric pulses.");
@@ -219,10 +249,13 @@ void circuit_panel(App *a,Rect r){
         char rot[44];snprintf(rot,sizeof rot,"R    %s",bearing(v));
         if(button(a,(Rect){x+w-136,y,136,32},rot,GOLD,false))circuit_tweak(a,id,false);
     }else right_text(c,x+w,y+6,MONO,15,MUTED,"ALL SIDES");
-    int lines=wrap(c,x,y+43,w,REG,18,WHITE,circuit_help(id,mode));
+    int lines=wrap(c,x,y+43,w,REG,h<550?17:18,WHITE,circuit_help(id,mode));
     int top=y+max_i(112,lines+53);
     int panel_h=bottom-top-89;
-    if(id==M_DIODE){
+    if(kinetic){
+        Id part=kinetic_example(a,(Rect){x,top,w,panel_h},parts,v);
+        if(part){part_action(a,part);return;}
+    }else if(id==M_DIODE){
         int graph_h=bound(panel_h*4/10,110,158);
         diagram(a,(Rect){x,top,w,panel_h-graph_h-13},v);
         scope(a,(Rect){x,top+panel_h-graph_h,w,graph_h},v);
@@ -239,7 +272,27 @@ void circuit_panel(App *a,Rect r){
     if(at<0)text(c,x,bottom-75,REG,16,MUTED,"Press 1 to 0 to pin this setting to the hotbar.");
     else textf(c,x,bottom-75,BOLD,16,CYAN,"Pinned to %d     /     Press 1 to 0 to pin another copy.",at);
     int left=(w-9)*4/10;
-    if(button(a,(Rect){x,bottom-43,left,43},a->g->s.p.sandbox?"Matter library":"View in pack",CYAN,false)){
+    Rect starter={x,bottom-43,left,43};
+    if(kinetic){
+        if(over(a,starter)){
+            char summary[196]={0};
+            CircuitPart kit[CIRCUIT_KIT];
+            int n=circuit_kit(v,a->g->s.p.sandbox,kit);
+            for(int i=0;i<n;i++)if(kit[i].id){
+                int count=1;
+                for(int j=i+1;j<n;j++)if(kit[i].id==kit[j].id){count++;kit[j].id=M_AIR;}
+                int len=(int)strlen(summary);
+                snprintf(summary+len,sizeof summary-len,"%s%d %s",len?", ":"",count,name_of(kit[i].id));
+            }
+            tip(a,a->g->s.p.sandbox?"Place a working example":"Cost per example","%s",summary);
+        }
+        if(button(a,starter,"Use example",CYAN,false)){
+            select_tool(a,PASTE,0);
+            a->kit=v;
+            notice(a->g,CYAN,"Find open space. R rotates the example. Right-click cancels.");
+            return;
+        }
+    }else if(button(a,starter,a->g->s.p.sandbox?"Matter library":"View in pack",CYAN,false)){
         open_panel(a,a->g->s.p.sandbox?PALETTE:PACK);a->detail=id;return;
     }
     bool stock=a->g->s.p.sandbox||inventory(a->g,id);

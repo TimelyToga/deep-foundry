@@ -140,6 +140,31 @@ static inline void observe_pulse(Grid *g, int x, int y) {
             m->high |= 1u << i;
 }
 
+// A fresh print keeps a sampled device's program and temperature, but no
+// queued pulse, cooldown, latch or provenance from the source.
+static Cell fresh_copy(Cell sample) {
+    Cell c = circuit_cell(sample.id, circuit_setting(sample), circuit_turn(sample));
+    c.t = sample.t;
+    return c;
+}
+static bool print_sample(Grid *g, int x, int y, int dx, int dy, bool triggered) {
+    Cell sample = *ref(g, x - dx, y - dy);
+    if (!sample.id || sample.id == M_FRAME || sample.id == M_COPY || ref(g, x + dx, y + dy)->id)
+        return false;
+    if (triggered) sample = fresh_copy(sample);
+    // Local left holds finite feedstock. Copies cannot satisfy mining contracts.
+    if (!g->w->creative) {
+        if (ref(g, x + dy, y - dx)->id != M_STARDUST || busy(g, x + dy, y - dx)) return false;
+        change(g, x + dy, y - dx, cell(M_AIR));
+        sample = deposited(sample);
+    }
+    if (sample.vx < 64 || !circuit_modes(sample.id)) {
+        sample.vx = dx * 2;
+        if (dy || triggered) sample.vy = dy * 2;
+    }
+    change(g, x + dx, y + dy, sample);
+    return true;
+}
 static void field(Grid *g, int x, int y, Cell *p) {
     int id = p->id;
     World *w = g->w;
@@ -170,22 +195,12 @@ static void field(Grid *g, int x, int y, Cell *p) {
             if (m && !rigid(m) && !frozen(g, u, v)) change(g, u, v, cell(M_AIR));
         }
         break;
-    case M_COPY: {
-        Cell sample = *ref(g, x - 1, y);
-        if (time % 3 == 0 && sample.id && sample.id != M_FRAME && sample.id != M_COPY &&
-            !ref(g, x + 1, y)->id) {
-            // The campaign loom transmutates a finite feed. In the lab it
-            // is a source for building unlimited particle experiments.
-            if (!w->creative) {
-                if (ref(g,x,y-1)->id != M_STARDUST || frozen(g,x,y-1)) break;
-                change(g,x,y-1,cell(M_AIR));
-                sample=deposited(sample);
-            }
-            if (sample.vx < 64 || !circuit_modes(sample.id)) sample.vx = 2;
-            change(g, x + 1, y, sample);
+    case M_COPY:
+        if (time % 3 == 0) {
+            int turn = circuit_turn(*p);
+            print_sample(g, x, y, xstep[turn], ystep[turn], false);
         }
         break;
-    }
     case M_GEYSER:
         if (!ref(g, x, y - 1)->id && time % 2 == 0) {
             Cell a = cell(M_WATER);
@@ -252,7 +267,10 @@ static void field(Grid *g, int x, int y, Cell *p) {
 // Passive wires retain their 12 tick refractory period. Logic ports collect
 // independent arrivals without marking the gate moved or losing other inputs.
 static void receive(Grid *g, int x, int y, Cell *q, int k, bool light) {
-    if (q->id == M_DIODE) {
+    if ((q->id == M_COPY || q->id == M_PUMP) && circuit_setting(*q)) {
+        int offset = q->id == M_COPY || circuit_setting(*q) < PUMP_SORT ? 3 : 0;
+        if (light || k != ((circuit_turn(*q) + offset) & 3)) return;
+    } else if (q->id == M_DIODE) {
         int port = (k + 4 - circuit_turn(*q)) & 3;
         if (circuit_setting(*q)) {
             if (port < 2) {
@@ -284,7 +302,8 @@ static void energize(Grid *g, int x, int y, Id source, int output) {
         int u = x + xstep[k], v = y + ystep[k];
         Cell *q = ref(g, u, v);
         if (busy(g, u, v) || q->id == M_FRAME) continue;
-        if (has(q->id, WIRE) || q->id == M_SUNSTONE) receive(g, u, v, q, k, false);
+        if (has(q->id, WIRE) || q->id == M_SUNSTONE || (q->id == M_COPY && circuit_setting(*q)))
+            receive(g, u, v, q, k, false);
         if (source == M_HEATER || source == M_COOLER) {
             if (q->id && !has(q->id, WIRE | PROOF)) {
                 q->t = cap_temp(q->t + (source == M_HEATER ? 550 : -100));
@@ -434,9 +453,8 @@ static Cell product(Id from, Id id, int temp) {
     if (id == M_WATER) temp = bound(temp, 3, 95);
     return phase_cell(from, id, temp);
 }
-static bool contact_pair(Grid *g, int x, int y, Cell *p, int u, int v, Cell *q, uint32_t rng) {
+static bool table_reaction(Grid *g, int x, int y, Cell *p, int u, int v, Cell *q, uint32_t rng) {
     Id a = p->id, b = q->id;
-    if (a == b || !b || b == M_FRAME || busy(g, u, v)) return false;
     int key = contact[a][b];
     if (key) {
         const Reaction *r = &reactions[abs(key) - 1];
@@ -458,6 +476,12 @@ static bool contact_pair(Grid *g, int x, int y, Cell *p, int u, int v, Cell *q, 
             return true;
         }
     }
+    return false;
+}
+static bool contact_pair(Grid *g, int x, int y, Cell *p, int u, int v, Cell *q, uint32_t rng) {
+    Id a = p->id, b = q->id;
+    if (a == b || !b || b == M_FRAME || busy(g, u, v)) return false;
+    if (contact[a][b] && table_reaction(g, x, y, p, u, v, q, rng)) return true;
     if (a == M_NEGATIVE && !has(b, PROOF) && b != M_VOID && b != M_NEGATIVE) {
         change(g, x, y, cell(M_ION));
         change(g, u, v, cell(M_DUSK));
@@ -944,6 +968,92 @@ static void flow(Grid *g, int x, int y, Cell *p, uint32_t r) {
         return;
     }
 }
+// A stroke validates the whole row before moving any part. Pulls can
+// detach a movable row from a fixed stop, including an opposing piston.
+static bool stroke(Grid *g, int x, int y, int dx, int dy, bool pull) {
+    int first = pull ? 2 : 1, i = first;
+    if (pull && (ref(g, x + dx, y + dy)->id || busy(g, x + dx, y + dy))) return false;
+    for (;; i++) {
+        int u = x + i * dx, v = y + i * dy;
+        Id id = ref(g, u, v)->id;
+        if (!circuit_piece(id)) {
+            if (!pull && (id || busy(g, u, v))) return false;
+            break;
+        }
+        if (i - first >= 12 || busy(g, u, v)) return false;
+    }
+    if (i == first) return false;
+    int step = pull ? -1 : 1, last = i - 1;
+    for (int j = pull ? first : last; j >= first && j <= last; j -= step)
+        change(g, x + (j + step) * dx, y + (j + step) * dy, *ref(g, x + j * dx, y + j * dy));
+    int gap = pull ? last : first;
+    change(g, x + gap * dx, y + gap * dy, cell(M_AIR));
+    return true;
+}
+static bool read_sample(Grid *g, int x, int y, Cell device, int slot, Cell *out) {
+    Point at = circuit_slot(device, (Point){x,y}, slot);
+    Cell c = *ref(g, at.x, at.y);
+    if (!circuit_specimen(c.id) || !frozen(g, at.x, at.y)) return false;
+    *out = c;
+    return true;
+}
+static bool pump(Grid *g, int x, int y, Cell p, int mode) {
+    int k = (circuit_turn(p) + 3) & 3, dx = xstep[k], dy = ystep[k];
+    if (mode < PUMP_SORT)
+        return stroke(g, x, y, dx, dy, mode == PUMP_PULL || (mode == PUMP_SHUTTLE && (p.age & 1)));
+    Cell input = *ref(g, x - dx, y - dy), sample;
+    if (!input.id || rigid(input.id) || busy(g, x - dx, y - dy) ||
+        !read_sample(g, x, y, p, 0, &sample)) return false;
+    bool match = input.id == sample.id;
+    if (mode == PUMP_FAMILY && mat[sample.id].base) match = mat[sample.id].base == mat[input.id].base;
+    if (mode == PUMP_HEAT) match = input.t >= sample.t;
+    int du = match ? dx : -dy, dv = match ? dy : dx;
+    if (ref(g, x + du, y + dv)->id || busy(g, x + du, y + dv)) return false;
+    input.vx = 3 * du;
+    input.vy = 3 * dv;
+    change(g, x + du, y + dv, input);
+    change(g, x - dx, y - dy, cell(M_AIR));
+    return true;
+}
+static bool weave(Grid *g, int x, int y, Cell p, int mode) {
+    int k = circuit_turn(p), dx = xstep[k], dy = ystep[k];
+    if (mode == LOOM_PULSE) return print_sample(g, x, y, dx, dy, true);
+    int a = x - dx, b = y - dy, u = x + dx, v = y + dy;
+    Cell *left = ref(g, a, b), *right = ref(g, u, v);
+    if (!left->id || !right->id || busy(g, a, b) || busy(g, u, v)) return false;
+    if (mode == LOOM_PAIR) {
+        if (!g->w->creative) return false;
+        Cell spec[4];
+        for (int i = 0; i < 4; i++)
+            if (!read_sample(g, x, y, p, i, &spec[i])) return false;
+        if (left->id != spec[0].id || right->id != spec[1].id) return false;
+        change(g, a, b, fresh_copy(spec[2]));
+        change(g, u, v, fresh_copy(spec[3]));
+        return true;
+    }
+    // Catalysts use exactly the same heat, dilution and odds as direct
+    // contact. A failed attempt leaves the feed and both inputs intact.
+    if (!g->w->creative && (ref(g, x + dy, y - dx)->id != M_STARDUST || busy(g, x + dy, y - dx)))
+        return false;
+    uint32_t rng = hash2(g->x0 + x, g->y0 + y, g->w->tick * 374761393u + g->w->seed);
+    if (!table_reaction(g, a, b, left, u, v, right, rng)) return false;
+    if (!g->w->creative) change(g, x + dy, y - dx, cell(M_AIR));
+    return true;
+}
+static void mechanism(Grid *g, int x, int y, Cell *p) {
+    if (p->aux == 12) {
+        int mode = circuit_setting(*p);
+        observe_pulse(g, x, y);
+        bool ok = p->id == M_PUMP ? pump(g, x, y, *p, mode) : weave(g, x, y, *p, mode);
+        if (ok) ++p->age;
+        p->vy = !ok;
+    }
+    if (!--p->aux) p->vy = 0;
+    // During a stroke the actuator took its turn. Do not conduct heat
+    // straight back into a just-sorted grain or erase an empty outlet.
+    mark(g, x, y, p->aux == 11);
+}
+
 static void update(Grid *g, int x, int y) {
     Cell *p = &g->ch->c[y * CH + x];
     Id a = p->id;
@@ -967,7 +1077,7 @@ static void update(Grid *g, int x, int y) {
     } else if (has(a, PULSE)) energize(g, x, y, a, -1);
     if (a == M_DIODE && circuit_setting(*p)) logic(g, x, y, p);
     else if (a == M_SOLAR && circuit_setting(*p)) sensor(g, x, y, p);
-    else if (has(a, WIRE) && p->aux) {
+    else if (has(a, WIRE) && p->aux && !(a == M_PUMP && circuit_setting(*p))) {
         if (p->aux == 12) energize(g, x, y, a, a == M_DIODE ? circuit_turn(*p) : -1);
         --p->aux;
         mark(g, x, y, false);
@@ -1036,6 +1146,11 @@ static bool process(World *w, Chunk *c, enum Pass pass) {
                         // Reuse the field pass; sleeping gates need no work.
                         fields = true;
                         if (pass == FIELDS && !frozen(&g, x, y)) p->vy = (p->vy & 3) << 2;
+                    } else if ((p->id == M_PUMP || p->id == M_COPY) && circuit_setting(*p)) {
+                        if (p->aux) {
+                            fields = true;
+                            if (pass == FIELDS && !busy(&g, x, y)) mechanism(&g, x, y, p);
+                        }
                     } else if (has(p->id, FIELD)) {
                         fields = true;
                         if (pass == FIELDS) field(&g, x, y, p);

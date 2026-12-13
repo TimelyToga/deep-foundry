@@ -45,8 +45,28 @@ static const Mode sensors[] = {
     {"Occupied", "If the rear pixel is occupied, pulse forward every 16 ticks. Detect a growing crystal or a pile of sediment.", -1}
 };
 static const Mode pumps[] = {
-    {"Lift", "A pulse on any side moves one liquid pixel from rear to front if clear. Feed power from the side. The pulse also passes to adjacent wires."}
+    [PUMP_LIFT] = {"Lift", "A pulse on any side moves one liquid pixel from rear to front if clear. Feed power from the side. The pulse also passes to adjacent wires."},
+    [PUMP_PUSH] = {"Push", "Pulse the rear to push a row of up to 12 pieces by one pixel. Leave a gap ahead. Try glass or a mirror."},
+    [PUMP_PULL] = {"Pull", "Leave a gap ahead of the pump. A rear pulse draws up to 12 pieces one pixel closer."},
+    [PUMP_SHUTTLE] = {"Shuttle", "Each rear pulse alternates push and pull. Place a mirror in front and connect a clock behind to sweep a beam."},
+    [PUMP_SORT] = {"Sort", "Send matching material forward and other material to the right. Put the sample in time ice and pulse from the left side."},
+    [PUMP_FAMILY] = {"Metal family", "Match every form of the sampled metal, from ore to vapour. Other samples match exactly. Feed at the rear."},
+    [PUMP_HEAT] = {"Heat sort", "Send material at or above the sample temperature forward. Cooler material leaves to the right."}
 };
+static const Mode looms[] = {
+    [LOOM_COPY] = {"Copy", "Print a copy of the rear sample every three ticks. In expeditions each print costs one stardust on the left side."},
+    [LOOM_PULSE] = {"Pulse print", "Pulse the right side to print one copy of the rear sample. Expeditions use one stardust from the left side."},
+    [LOOM_PAIR] = {"Custom pair", "Sandbox only. Set four samples in time ice. Pulse the right side to transform the two matching inputs into your products."},
+    [LOOM_REACT] = {"Catalyst", "A pulse on the right side tests the two inputs for a contact reaction. Expeditions use one stardust per successful reaction."}
+};
+bool circuit_piece(Id id) {
+    switch (id) {
+    case M_PLASTEEL: case M_HULL_GLASS: case M_GLASS: case M_MIRROR: case M_INSULATOR:
+    case M_MEMBRANE: case M_SIEVE: case M_VENT: case M_SPONGE: case M_FULL_SPONGE:
+        return true;
+    default: return false;
+    }
+}
 static const Mode mirrors[] = {
     {"Reflect", "An eastbound beam turns north at a slash mirror or south at a backslash mirror. Rotate the mirror to aim at a photo cell."}
 };
@@ -55,7 +75,7 @@ typedef struct { const Mode *options; int count, turns; } Device;
 static const Device devices[] = {
     DEVICE(DIODE, gates, 4), DEVICE(CELL, clocks, 1), DEVICE(THERMAL, thermostats, 1),
     DEVICE(SUNSTONE, optics, 4), DEVICE(MIRROR, mirrors, 2), DEVICE(PUMP, pumps, 4),
-    DEVICE(SOLAR, sensors, 4)
+    DEVICE(SOLAR, sensors, 4), DEVICE(COPY, looms, 4)
 };
 #undef DEVICE
 int circuit_modes(Id id) { return id < COUNT(devices) ? devices[id].count : 0; }
@@ -139,4 +159,69 @@ int circuit_logic(Cell *p, int inputs) {
         return 1;
     default: return rear;
     }
+}
+
+// Sample slots are real world cells. Both the preview and the simulator
+// use this transform, even after rotating and pasting a blueprint.
+int circuit_samples(Cell c) {
+    if (c.id == M_COPY && circuit_setting(c) == LOOM_PAIR) return 4;
+    if (c.id == M_PUMP && circuit_setting(c) >= PUMP_SORT) return 1;
+    return 0;
+}
+bool circuit_specimen(Id id) {
+    return id > M_FRAME && id < MAT_COUNT && id != M_COPY && id != M_STASIS;
+}
+Point circuit_offset(Cell c, Point center, int forward, int right) {
+    static const int dx[] = {1, 0, -1, 0}, dy[] = {0, 1, 0, -1};
+    int d = (circuit_turn(c) + (c.id == M_PUMP ? 3 : 0)) & 3;
+    return (Point){center.x + forward * dx[d] - right * dy[d],
+                   center.y + forward * dy[d] + right * dx[d]};
+}
+Point circuit_slot(Cell c, Point center, int i) {
+    static const int slots[] = {-2, -1, 1, 2};
+    if (i < 0) return circuit_offset(c, center, 0, -8);
+    return circuit_offset(c, center, c.id == M_COPY ? slots[i & 3] : 1, -7);
+}
+
+// The diagram, stamp and gravity tests share a layout. Enclosing each
+// loose input on all four sides keeps it in place until the clock ticks.
+int circuit_kit(Cell device,bool sandbox,CircuitPart parts[CIRCUIT_KIT]) {
+    int mode=circuit_setting(device),n=0;
+    bool pump=device.id==M_PUMP,loom=device.id==M_COPY;
+    if((!pump&&!loom)||(pump&&!mode)||(loom&&mode==LOOM_PAIR&&!sandbox))return 0;
+#define AT(f,s,m) parts[n++]=(CircuitPart){(f),(s),(m)}
+    AT(0,0,device.id);
+    if(pump&&mode<=PUMP_SHUTTLE){
+        int gap=mode==PUMP_PULL;
+        AT(-1,0,M_CELL);
+        AT(gap?1:4,0,M_AIR);
+        AT(1+gap,0,M_PLASTEEL);AT(2+gap,0,M_GLASS);AT(3+gap,0,M_SPONGE);
+    }else if(pump){
+        AT(0,-1,M_CELL);AT(0,-8,M_STASIS);
+        AT(1,-7,mode==PUMP_HEAT?M_WATER:mode==PUMP_FAMILY?M_CU:M_SAND);
+        AT(-1,0,mode==PUMP_HEAT?M_STEAM:mode==PUMP_FAMILY?M_CU_DUST:M_SAND);
+        AT(-2,0,M_INSULATOR);AT(-1,-1,M_INSULATOR);AT(-1,1,M_INSULATOR);
+        AT(1,0,M_AIR);AT(0,1,M_AIR);
+    }else{
+        if(mode)AT(0,1,M_CELL);
+        if(mode==LOOM_PAIR){
+            AT(0,-8,M_STASIS);
+            AT(-2,-7,M_AMETHYST);AT(-1,-7,M_GLASS);
+            AT(1,-7,M_RUBY);AT(2,-7,M_SAPPHIRE);
+            AT(-1,0,M_AMETHYST);AT(1,0,M_GLASS);
+        }else if(mode==LOOM_REACT){
+            AT(-1,0,M_WATER);AT(1,0,M_LIME);
+            for(int i=-1;i<=1;i+=2){
+                AT(i*2,0,M_INSULATOR);AT(i,1,M_INSULATOR);AT(i,-1,M_INSULATOR);
+            }
+        }else{
+            AT(-1,0,M_AMETHYST);AT(1,0,M_AIR);
+        }
+        if(!sandbox){
+            AT(0,-1,M_STARDUST);AT(0,-2,M_INSULATOR);
+            if(mode!=LOOM_REACT){AT(1,-1,M_INSULATOR);AT(-1,-1,M_INSULATOR);}
+        }
+    }
+#undef AT
+    return n;
 }

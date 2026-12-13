@@ -12,8 +12,9 @@ On a Mac with the development libraries installed, run `make app` and open `buil
 
 - **New expedition** starts the campaign. Walk left to the red clay under the tree. Hold the left mouse button to dig. Press **G** to act on the next instruction. **Warm clay** is the first study. Aim at your feet to cut a shaft wide enough to enter. Hold **S** while drilling below you to keep the shaft centered.
 - **Sandbox** offers the generated planet, a flat platform or empty space. Press **X** for 437 paintable materials. Build a vessel, pour molten metal, add a cooling loop or wire a gate.
-- **Laboratory** has 30 editable scenes. Try **The Copper Twins** to compare [casting and cooling rates](docs/casting.md), **Solar mine** to inspect a 237-machine factory or **Daylight Mine** to wire a light-controlled bore. Press **Z** to configure [pixel circuits](docs/circuits.md).
+- **Laboratory** has 40 editable scenes. Try **The Copper Twins** to compare [casting and cooling rates](docs/casting.md), **Solar mine** to inspect a 237-machine factory or **Daylight Mine** to wire a light-controlled bore. Press **Z** to configure [pixel circuits](docs/circuits.md).
 
+- In **Mechanisms** try **Rain Harp** for moving shutters or **The Frozen Recipe** to [program your own reaction](docs/kinetics.md). Point near the center loom and press **Shift + F**. Choose the products and select **One pulse** to test it.
 - In **Rain on Demand**, open **Scope**, choose **Set start**, drop water into the funnel and press **P**. Choose **Reset** to [compare two runs](docs/experiments.md). In creative worlds **L → Copy contents** can [save a working experiment](docs/creative-plans.md) with its starting stock.
 
 ![The two copper casting experiments](docs/starfall/lab2.png)
@@ -83,6 +84,7 @@ After **Remote construction** and **Quantum memory**, press **L** to [place a fa
 | G / T | Guide and research |
 | U / O | Supplies and orbital program |
 | X / Z | Matter and circuits |
+| Shift + F | Edit the samples of the nearest sorter or custom loom |
 | F / Q / R | Inspect, pick a tool, rotate |
 | 1–0 / Backspace | Select a shortcut / dismantle |
 | M / N / J | Survey and waypoints, fleet, dispatch |
@@ -129,4 +131,4 @@ make screenshots
 
 `make verify` runs the engine tests, synthetic input checks and hidden SDL loops. `make bench` measures simulation and CPU rendering without display presentation or audio. The 20,000 and 65,536 site render tests use real ore, steam, generation and transport with simplified machine footprints. The Industrial test checks every footprint and includes power loss and a save. See [the 65,536-site trial](docs/scale.md).
 
-For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.10 loads saves from 1.0 through 1.9. Existing orders keep their settings. The research program starts off. Keep a copy before opening an old world if you plan to run the older app again.
+For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.11 loads saves from 1.0 through 1.10. Existing orders and devices keep their settings. Older versions cannot open the new laboratories or operate new circuit modes. Keep a copy before opening an old world if you plan to run the older app again.

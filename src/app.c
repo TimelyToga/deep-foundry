@@ -41,6 +41,7 @@ static void reset_view(App *a){
     a->ui_off=false;a->page=RUNNING;a->panel=CLOSED;a->bind=-1;a->selection=0;
     a->grid=a->prefs.grid;a->started=true;a->editing=false;a->dragging=false;a->erasing=false;
     a->shape=ROUND;a->dir=0;a->lab=a->g->s.p.scenario;
+    a->kit=(Cell){0};
     a->trip_goal=a->trip_item=0;
     memset(a->paint_mode,0,sizeof(a->paint_mode));
     memset(a->paint_turn,0,sizeof(a->paint_turn));
@@ -65,7 +66,7 @@ void new_game(App *a,uint32_t seed,bool sandbox,int terrain,int lab_id){
         a->cam.x=a->cam.y=0;
         a->cam.zoom=bound(min_i(a->screen.w/392,a->screen.h/226),1,6);
         a->material=lab_brush(lab_id);
-        a->radius=circuit_modes(a->material)||a->material==M_WIRE||a->material==M_LAMP?0:2;
+        a->radius=lab_id==38||circuit_modes(a->material)||a->material==M_WIRE||a->material==M_LAMP?0:2;
         assign_shortcut(a,0,PAINT,a->material);
     }else if(lab_id==8){
         starter_line(a->g,-112,64);
@@ -135,6 +136,7 @@ void select_tool(App *a,int tool,int id){
         a->material=id;
         if(circuit_modes(id)||id==M_WIRE||id==M_LAMP)a->radius=0;
     }
+    a->kit=(Cell){0};
     if(tool==PASTE)a->dir=0;
     a->tool=(Tool)tool;a->hotkey=-1;
     for(int j=0;j<POINTS;j++){

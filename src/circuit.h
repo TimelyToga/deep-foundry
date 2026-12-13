@@ -7,6 +7,19 @@ enum Gate {
     GATE_DELAY8, GATE_OR, GATE_LATCH, GATE_INHIBIT, GATE_CROSS
 };
 
+enum PumpMode {
+    PUMP_LIFT, PUMP_PUSH, PUMP_PULL, PUMP_SHUTTLE, PUMP_SORT, PUMP_FAMILY, PUMP_HEAT
+};
+enum LoomMode { LOOM_COPY, LOOM_PULSE, LOOM_PAIR, LOOM_REACT };
+bool circuit_piece(Id id);
+int circuit_samples(Cell c);
+enum { CIRCUIT_KIT=16 };
+typedef struct { int forward, right; Id id; } CircuitPart;
+// Includes required empty spaces. Only the center cell has a program.
+int circuit_kit(Cell device,bool sandbox,CircuitPart parts[CIRCUIT_KIT]);
+bool circuit_specimen(Id id);
+Point circuit_offset(Cell c, Point center, int forward, int right);
+Point circuit_slot(Cell c, Point center, int i);
 int circuit_modes(Id id);
 const char *circuit_mode(Id id, int mode);
 const char *circuit_help(Id id, int mode);

@@ -12,7 +12,7 @@
 
 // Game simulation never depends on UI state, input hardware or frame timing.
 typedef enum { START, CHOOSE, EXPERIMENTS, RUNNING, PAUSE, SAVES, SETTINGS, ENDING, CONFIRM } Page;
-typedef enum { CLOSED, PACK, FABRICATE, CONSTRUCT, PALETTE, RESEARCH, GUIDE, STATION, SURVEY, HELP, FLEET, SCHEMATICS, ORBIT, DISPATCHER, CIRCUITS, SUPPLIES } Panel;
+typedef enum { CLOSED, PACK, FABRICATE, CONSTRUCT, PALETTE, RESEARCH, GUIDE, STATION, SURVEY, HELP, FLEET, SCHEMATICS, ORBIT, DISPATCHER, CIRCUITS, SUPPLIES, STENCIL } Panel;
 typedef enum { DRILL, PAINT, BUILD, REMOVE, SCAN, HEAT, CHILL, WIND, SELECT, PASTE, TOOL_COUNT } Tool;
 enum { ROUND, SEGMENT, FILL_RECT, OUTLINE, FLOOD, SHAPES };
 enum { NORMAL, TEMP, ELECTRIC, GEOLOGY, BLOCKS, OVERLAYS };
@@ -48,6 +48,11 @@ typedef struct {
     char name[64];
     bool present;
 } Slot;
+typedef struct {
+    Point center;
+    Cell device, samples[4];
+    int slot;
+} Stencil;
 typedef struct App {
     Game *g;
     Canvas screen,view;
@@ -70,6 +75,8 @@ typedef struct App {
     bool pending_save, resume_started,wing_once;
     int wing_step,ground_moves,ground_original,age_lot;
     struct GridUI *grid_ui;
+    Stencil stencil;
+    Cell kit;
     BorePlan bore_review;
     BoreFleet bore_service;
     ProbePlan probe_review;
@@ -120,6 +127,10 @@ void teardown(App *a);
 void resize_screen(App *a,int w,int h);
 void new_game(App *a,uint32_t seed,bool sandbox,int terrain,int lab);
 void open_panel(App *a,Panel panel);
+void open_stencil(App *a,Point center,Cell device);
+void stencil_panel(App *a,Rect area);
+void place_example(App *a,bool commit);
+bool edit_stencil(App *a,Point center,const Point *to,const Cell *cells,int count);
 void pick_item(App *a,Id id);
 void pick_recipe(App *a,int recipe);
 void pick_tech(App *a,int tech);

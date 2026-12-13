@@ -369,14 +369,14 @@ static bool scene(App *a,const char *name){
         if(!lift_scene(a,name))return false;
     }else if(!strncmp(name,"traffic",7)||!strncmp(name,"flotilla",8)){
         if(!traffic_scene(a,name))return false;
-    }else if(!strcmp(name,"title")||!strcmp(name,"choose")||!strcmp(name,"settings")||!strcmp(name,"labs")||!strcmp(name,"annex")||!strcmp(name,"workshop")){
+    }else if(!strcmp(name,"title")||!strcmp(name,"choose")||!strcmp(name,"settings")||!strcmp(name,"labs")||!strcmp(name,"annex")||!strcmp(name,"workshop")||!strcmp(name,"mechanisms")){
         if(a->page!=START)exit_to_title(a);
         if(!strcmp(name,"choose")){
             push_page(a,CHOOSE);a->mode=0;snprintf(a->seed_edit,sizeof a->seed_edit,"%u",seed);
         }
         if(!strcmp(name,"settings"))push_page(a,SETTINGS);
-        if(!strcmp(name,"labs")||!strcmp(name,"annex")||!strcmp(name,"workshop")){
-            push_page(a,EXPERIMENTS);a->lab_page=!strcmp(name,"workshop")?2:!strcmp(name,"annex");
+        if(!strcmp(name,"labs")||!strcmp(name,"annex")||!strcmp(name,"workshop")||!strcmp(name,"mechanisms")){
+            push_page(a,EXPERIMENTS);a->lab_page=!strcmp(name,"mechanisms")?3:!strcmp(name,"workshop")?2:!strcmp(name,"annex");
         }
     }else if(!strcmp(name,"scope")||!strcmp(name,"traces")||!strcmp(name,"casting")||!strcmp(name,"monitor")){
         int index=!strcmp(name,"scope")?22:!strcmp(name,"traces")?23:!strcmp(name,"casting")?2:26;
@@ -573,6 +573,24 @@ static bool scene(App *a,const char *name){
         a->cam.x=q.x;a->cam.y=q.y+(close?-28:crown?-140:148);
         a->cam.zoom=close?4:1;a->ui_off=!close;
         simulate(a,22);
+    }else if(!strcmp(name,"samples")||!strcmp(name,"reference")||!strcmp(name,"fieldrack")){
+        bool pair=!strcmp(name,"samples"),lab=strcmp(name,"fieldrack")!=0;
+        new_game(a,seed,lab,EMPTY,lab?(pair?38:36):-1);
+        Point p=pair?(Point){0,-54}:lab?(Point){1,-10}:(Point){42,-10};
+        if(!lab){
+            put(&a->g->w,p.x,p.y,circuit_cell(M_PUMP,PUMP_FAMILY,1));
+            gain(a->g,M_STASIS,2);gain(a->g,M_CU_DUST,5);
+            gain(a->g,M_FE_ORE,22);gain(a->g,M_LAVA,1);gain(a->g,M_STARDUST,9);
+        }
+        open_stencil(a,p,read_cell(&a->g->w,p.x,p.y));
+        if(pair){a->stencil.samples[2]=cell(M_LUMEN);a->stencil.slot=2;}
+    }else if(!strcmp(name,"piston")||!strcmp(name,"sorter")||!strcmp(name,"pair")||!strcmp(name,"catalyst")){
+        new_game(a,seed,true,EMPTY,14);simulate(a,76);
+        Id id=!strcmp(name,"piston")||!strcmp(name,"sorter")?M_PUMP:M_COPY;
+        int mode=id==M_PUMP?(!strcmp(name,"piston")?PUMP_SHUTTLE:PUMP_FAMILY):
+                            (!strcmp(name,"pair")?LOOM_PAIR:LOOM_REACT);
+        a->paint_mode[id]=mode;a->paint_turn[id]=id==M_PUMP;
+        select_tool(a,PAINT,id);choose_circuit(a,id);
     }else if(!strcmp(name,"circuit")||!strcmp(name,"switches")||!strcmp(name,"sensor")){
         new_game(a,seed,true,EMPTY,14);simulate(a,76);
         a->paint_mode[M_DIODE]=GATE_LATCH;
@@ -906,6 +924,8 @@ static void tap_at(App *a,int x,int y){
 }
 #include "../tests/creative_plans.h"
 #include "../tests/experiment_input.h"
+#include "../tests/kinetic_input.h"
+#include "../tests/stencil_input.h"
 #include "../tests/order_inputs.h"
 #include "../tests/mining_input.h"
 #include "../tests/night_shift.h"
@@ -1231,6 +1251,8 @@ static int selftest(App *a){
     render(a,.04);
     VERIFY(!circuit_input(a));
     VERIFY(!experiment_input(a));
+    VERIFY(!kinetic_input(a));
+    VERIFY(!stencil_input(a));
     VERIFY(!order_inputs_input(a));
     VERIFY(!mining_input(a));
     VERIFY(!night_shift_input(a));
@@ -1251,7 +1273,7 @@ static int selftest(App *a){
     VERIFY(!logistics_input(a));
     VERIFY(!supply_input(a));
     VERIFY(!bench_input(a));
-    printf("Native input, thirteen panels, flight, timing, research, drawing, undo, redo and five saves passed.\n");
+    printf("Native input, panels, flight, timing, research, drawing, undo, redo and five saves passed.\n");
     return 0;
 }
 
@@ -1266,6 +1288,7 @@ int game_diagnostics(App *a,const char *capture,const char *image,const char *ga
             "palette","controls","survey","mine","station","fleet","plans","night","beacon","deep","islands","projects","orders","restock",
             "lab0","lab1","lab2","lab3","lab4","lab5","lab6","lab7","lab8","lab9","scope","traces","casting","monitor","annex","belt0","belt2","belt4","belt7","port1","constellation","circuit","switches","sensor","keys","supplies","manifest","inputs","powerloss","crown","crownready","ring","shipyard",
             "lab10","lab11","lab12","lab13","lab14","lab15","lab16","lab17","lab18","lab19",
+            "mechanisms","lab30","lab31","lab32","lab33","lab34","lab35","lab36","lab37","lab38","lab39","piston","sorter","pair","catalyst","samples","reference","fieldrack",
             "workshop","lab20","lab21","lab22","lab23","lab24","lab25","lab26","lab27","lab28","lab29","district","pause","orbit","ending","ground","agelot","stockinputs","minestock","jam","refinery","foundry","millplan","fuelplan",
             "portship0","portship1ready","portship2","portship3launch","portship3fleet","outposts","ringdrop","redeploy","rain","covered","cells","workorder","fieldsite",
             "land0","land1","land2","land3","land0hud","land0panel","land1panel","land2panelsprout","land3panelcolony","land0drop","land3fusion",

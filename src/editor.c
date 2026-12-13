@@ -820,6 +820,27 @@ static void write_cell(App *a, Pos x, Pos y, Cell val) {
     record(a, x, y, before);
     put(w, x, y, val);
 }
+// A sample rack, including a test pulse, is one undoable sandbox edit.
+bool edit_stencil(App *a, Point center, const Point *to, const Cell *cells, int count) {
+    if (!a->g->s.p.sandbox || count < 1 || count > CIRCUIT_KIT) return false;
+    Editor *e = editor(a);
+    if (!e) return false;
+    finish(a);
+    for (int i = 0; i < count; i++) {
+        Point p = to[i];
+        if (llabs(p.x-center.x) > 8 || llabs(p.y-center.y) > 8 ||
+            !at(&a->g->w,p.x,p.y) || matter(&a->g->w,p.x,p.y) == M_FRAME) return false;
+    }
+    e->current.x = center.x;
+    e->current.y = center.y;
+    // Include unchanged inlets and outlets touched by the test pulse.
+    for (int i = 0; i < count; i++) {
+        record(a, to[i].x, to[i].y, read_cell(&a->g->w, to[i].x, to[i].y));
+        put(&a->g->w, to[i].x, to[i].y, cells[i]);
+    }
+    finish(a);
+    return true;
+}
 // Ctrl is deliberate. A refused order must never fall through to partial
 // local placement, even where the layout crosses the edge of robot reach.
 static FieldQuote remote_order(App *a, Layout *l, Point p, bool commit) {
@@ -992,7 +1013,9 @@ static void campaign_brush(App *a, bool first) {
         if (first) notice(g, GOLD, "Move closer to reach this area");
         return;
     }
-    if (!brush_ready(a)) return;
+    // A paused tick never advances the continuous brush cooldown. Each
+    // separate paint click still pays in full. Mining keeps its rate cap.
+    if (!(first && a->paused && a->tool == PAINT && !erase_matter(a)) && !brush_ready(a)) return;
     if (erase_matter(a)) {
         bool shaft=shaft_aim(a);
         int count=shaft?cut_shaft(g,radius(a),a->in.shift):cut_with_drill(g,x,y,radius(a),a->in.shift);
@@ -1107,7 +1130,9 @@ static void inspect(App *a, Building *b) {
             notice(a->g, GOLD, "Out of scanner range");
         else if (m > M_FRAME) {
             discover(a->g, m);
-            pick_item(a, m);
+            Cell c = read_cell(&a->g->w, a->wx, a->wy);
+            if (circuit_samples(c)) open_stencil(a, (Point){a->wx, a->wy}, c);
+            else pick_item(a, m);
         } else
             notice(a->g, MUTED, "Aim at material or a machine");
     }
@@ -1157,7 +1182,8 @@ void world_tools(App *a) {
     if (a->tool == SELECT) {
         if (end) capture(a);
     } else if (a->tool == PASTE) {
-        stamp(a);
+        if (a->kit.id) place_example(a,true);
+        else stamp(a);
         end = true;
     } else if (a->tool == BUILD || a->tool == REMOVE)
         lay_line(a, first);
@@ -1399,7 +1425,8 @@ void preview_tool(App *a) {
     int left = min_i(x0, u), top = min_i(y0, v), w = abs(x0 - u) + z, h = abs(y0 - v) + z;
     char buf[144];
     if (a->tool == PASTE) {
-        preview_stamp(a);
+        if (a->kit.id) place_example(a,false);
+        else preview_stamp(a);
         return;
     }
     if (a->tool == SELECT) {

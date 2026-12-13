@@ -320,7 +320,8 @@ static void runner(App *a){
             int held=inventory(g,mined(v.id));
             if(circuit_modes(v.id)){
                 char desc[88];circuit_caption(v,desc,sizeof(desc));
-                snprintf(s,sizeof(s),"%s  /  %s",mat[v.id].name,desc);
+                if(circuit_samples(v))snprintf(s,sizeof(s),"%s  /  F  Samples",desc);
+                else snprintf(s,sizeof(s),"%s  /  %s",mat[v.id].name,desc);
                 co=CYAN;
             }
             else if(a->overlay==ELECTRIC)snprintf(s,sizeof(s),"%s    /    %s",mat[v.id].name,has(v.id,WIRE)?v.aux?"Charged":"Conductive":"Insulating");
@@ -469,8 +470,8 @@ static void help(App *a,Rect r){
 }
 void panels(App *a){
     Canvas *c=&a->screen;
-    const char *names[]={"","Pack","Fabrication","Construction","Matter lab","Research","Field guide","Station","Survey","Controls","Fleet","Blueprints","Orbital link","Dispatch","Circuits","Supplies"};
-    if(a->panel<=CLOSED||a->panel>SUPPLIES){open_panel(a,CLOSED);return;}
+    const char *names[]={"","Pack","Fabrication","Construction","Matter lab","Research","Field guide","Station","Survey","Controls","Fleet","Blueprints","Orbital link","Dispatch","Circuits","Supplies","Samples"};
+    if(a->panel<=CLOSED||a->panel>STENCIL){open_panel(a,CLOSED);return;}
     Panel panel=a->panel;
     int w=bound(c->w-92,984,1184),h=bound(c->h-80,616,812);
     int x=(c->w-w)/2,y=(c->h-h)/2;
@@ -505,11 +506,12 @@ void panels(App *a){
     case DISPATCHER:dispatch_panel(a,area);break;
     case CIRCUITS:circuit_panel(a,area);break;
     case SUPPLIES:supply_panel(a,area);break;
+    case STENCIL:stencil_panel(a,area);break;
     default:break;
     }
     box(c,x+22,y+h-33,w-44,1,UI_EDGE);
     Log *log=&a->g->log[0];
-    const char *s=log->ticks?log->text:a->paused?"Time paused. Press P to resume.":"Time is running. Press P to pause.";
+    const char *s=panel==STENCIL?"Time held while editing. Esc cancels. Z opens Circuits.":log->ticks?log->text:a->paused?"Time paused. Press P to resume.":"Time is running. Press P to pause.";
     fit(c,x+22,y+h-26,w-390,BOLD,15,log->ticks?log->color:MUTED,s);
     char summary[90];
     int orders=a->g->s.job_count,sites=a->g->s.used;

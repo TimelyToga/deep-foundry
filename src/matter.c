@@ -200,7 +200,7 @@ const char *behavior(Id id){
     case M_LAMP:return "Glows gold for the duration of a passing electrical pulse.";
     case M_HEATER:return "Pulses heat nearby matter. Keep the feed wire cool.";
     case M_COOLER:return "Refrigerates adjacent cells while charged.";
-    case M_PUMP:return "A pulse moves liquid one space through the pump. Rotate to change the flow direction.";
+    case M_PUMP:return "Lift liquid or open Z to move solid pieces, separate metals and sort by heat.";
     case M_THERMAL:return "Sends a pulse when hot or cold. Set the temperature in Circuits and connect a cooler or heater.";
     case M_SOLAR:return "Detects light. Use Circuits to sense liquid, powder, gas or any occupied pixel.";
     case M_PRISM:return "Splits an incoming photon into two perpendicular rays.";
@@ -227,7 +227,7 @@ const char *behavior(Id id){
     case M_FLOAT:return "Lifts nearby loose material against gravity.";
     case M_STASIS:return "Suspends nearby motion. Cut a window in the field to release it.";
     case M_VOID:return "Erases adjacent loose matter. Use as a drain.";
-    case M_COPY:return "Samples left and prints right. In expeditions, feed stardust from above for each copy.";
+    case M_COPY:return "Samples left and prints right. Feed stardust in expeditions. Open Z for clocked prints and reactions.";
     case M_SINGULARITY:return "Pulls loose matter inward. A dense core flashes into stardust.";
     case M_NEGATIVE:return "Cancels ordinary matter in a burst of light. Confine behind shield glass.";
     case M_STORM:return "Rains snow or water and occasionally forks into lightning.";

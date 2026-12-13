@@ -1,7 +1,8 @@
 #pragma once
 #include "annex.h"
 #include "workshop.h"
-enum { LAB_COUNT = 10 + ANNEX_COUNT + WORKSHOP_COUNT };
+#include "mechanisms.h"
+enum { LAB_COUNT = 10 + ANNEX_COUNT + WORKSHOP_COUNT + MECHANISM_COUNT };
 const char *lab_title(int index);
 const char *lab_note(int index);
 int lab_terrain(int index);

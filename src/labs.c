@@ -443,12 +443,18 @@ static void galaxy(World *w){
 
 const char *lab_title(int index){
     if(index<0||index>=LAB_COUNT)return "Sandbox";
+    if(index>=37)return loom_names[index-37];
+    if(index>=34)return sorter_names[index-34];
+    if(index>=30)return piston_names[index-30];
     if(index>=20)return workshop_names[index-20];
     if(index>=10)return annex_names[index-10];
     return index<8?lab_names[index]:index==8?"Copper line":"Solar mine";
 }
 const char *lab_note(int index){
     if(index<0||index>=LAB_COUNT)return "";
+    if(index>=37)return loom_hints[index-37];
+    if(index>=34)return sorter_hints[index-34];
+    if(index>=30)return piston_hints[index-30];
     if(index>=20)return workshop_hints[index-20];
     if(index>=10)return annex_hints[index-10];
     if(index==8)return "Follow copper from the crusher to the drawbench. Select the drill and click a station.";
@@ -461,12 +467,18 @@ int lab_terrain(int index){
 }
 Id lab_brush(int index){
     if(index<0||index>=LAB_COUNT)return M_SAND;
+    if(index>=37)return loom_materials[index-37];
+    if(index>=34)return sorter_materials[index-34];
+    if(index>=30)return piston_materials[index-30];
     if(index>=20)return workshop_materials[index-20];
     if(index>=10)return annex_materials[index-10];
     return index<8?lab_materials[index]:M_SAND;
 }
 void lab(Game *g,int index){
     if(!g||index<0||index>=LAB_COUNT)return;
+    if(index>=37){loom_lab(g,index-37);return;}
+    if(index>=34){sorter_lab(g,index-34);return;}
+    if(index>=30){piston_lab(g,index-30);return;}
     if(index>=20){workshop(g,index-20);return;}
     if(index>=10){annex(g,index-10);return;}
     static void (*const scenes[])(World*)={

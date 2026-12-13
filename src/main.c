@@ -18,7 +18,7 @@ int game_diagnostics(App *a,const char *capture,const char *image,const char *ga
 
 static void usage(void){
     puts("TimTech • Starfall\n"
-         "    --play | --sandbox | --lab 0..29    Start immediately\n"
+         "    --play | --sandbox | --lab 0..39    Start immediately\n"
          "    --seed N   --size 1440x810   --mute\n"
          "    --bench   --selftest   --tutorial-test   --hidden --frames N\n"
          "    --capture SCENE PATH.png   --gallery DIR   --sound PATH.wav\n"
