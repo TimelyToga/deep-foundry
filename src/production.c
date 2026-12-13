@@ -2,6 +2,7 @@
 #include "sound.h"
 #include "procure.h"
 #include "studies.h"
+#include "helios.h"
 
 #include <limits.h>
 #include <string.h>
@@ -845,7 +846,18 @@ void tick_production(Game *g) {
     job->power -= 100;
     if (--job->ticks)
       continue;
+    int step = job->step;
     finish_batch(g, job, b, r);
+    if (g->s.p.helios.overdrive && b && power == 100 && recipe_ticks(g, b, ri) == 1) {
+      // Parallel lanes share this step's delivery. Wait for its full
+      // transport time before firing. Never advance across a step change.
+      for (int lane = 0; lane < forge_limit(g) && job->step == step; ++lane) {
+        if (!forge_available(g) || blocked_output(g, r)) break;
+        if (b->kind >= B_KILN_ROOM && b->kind <= B_PLASMA_ROOM && room_check(g, b, NULL) != 1) break;
+        forge_spend(g);
+        finish_batch(g, job, b, r);
+      }
+    }
     if (!job->remaining)
       remove_job(g, --i);
   }

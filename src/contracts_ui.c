@@ -18,10 +18,11 @@ static void choose_count(App *a,Rect r){
     static const int targets[2][5]={{8,32,64,128},{384,1536,6144,24576,49152}};
     Canvas *c=&a->screen;
     text(c,r.x,r.y,BOLD,15,CYAN,a->sub?"FLEET TARGET":"CELL PACKS TO KEEP");
-    int count=a->sub&&dawn_reward(a->g,PYRA)?5:4;
+    bool extended=a->sub&&helios_on(a->g)&&wing_limit(a->g)*MAX_MARKS>49152;
+    int count=extended?6:a->sub&&dawn_reward(a->g,PYRA)?5:4;
     int step=(r.w+6)/count;
     for(int i=0;i<count;i++){
-        int amount=targets[a->sub][i];
+        int amount=i==5?wing_limit(a->g)*MAX_MARKS:targets[a->sub][i];
         Rect at={r.x+i*step,r.y+23,i==count-1?r.w-i*step:step-6,36};
         char s[16];snprintf(s,sizeof s,"%d",amount);
         if(button(a,at,s,CYAN,a->qty==amount))a->qty=amount;

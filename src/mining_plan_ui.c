@@ -1,4 +1,5 @@
 #include "app.h"
+#include "helios.h"
 
 void open_mining_plan(App *a){
     a->modal=1;
@@ -6,7 +7,7 @@ void open_mining_plan(App *a){
     a->recipe=32;
     a->wing_step=0;
     a->scroll=0;
-    a->group_review=(MiningPlan){0};
+    a->group_review=(MiningPlan){.helios=a->sub==6};
 }
 
 static void adjust(App *a,Rect r,int *value,int maximum,bool double_step){
@@ -53,7 +54,7 @@ static void demand(App *a,Rect r,const MiningPlan *p,int j){
              p->crews_for[j],p->crews_for[j]==1?"":"s",p->incoming[j],p->shortfall[j]);
     fit(c,x+56,y+24,w-56,REG,16,MUTED,text_);
     bar(c,(Rect){x,y+51,w,5},n?p->scheduled[j]/(float)n:1.f,color);
-    if(over(a,r))tip(a,asteroids[site].name,"Crews split by remaining demand after current orders and depot loads. Marked mines take priority. Each cut counts toward the ship's ore certificate.");
+    if(over(a,r))tip(a,asteroids[site].name,"Crews split by remaining demand after current orders and depot loads. Marked mines take priority. Each cut can certify one ship or relay delivery.");
 }
 
 static void routes(App *a,Rect r,const MiningPlan *p){
@@ -134,9 +135,10 @@ void mining_plan_panel(App *a,Rect area){
     Game *g=a->g;Canvas *c=&a->screen;
     int x=area.x,y=area.y,w=area.w,h=area.h,left=w*42/100;
     int bottom=y+h;
-    if(button(a,(Rect){x,y,111,36},"<  Starport",CYAN,false)){a->modal=0;return;}
+    bool ring=a->sub==6;
+    if(button(a,(Rect){x,y,111,36},ring?"<  Helios":"<  Starport",CYAN,false)){a->modal=0;return;}
     char title[160];
-    snprintf(title,sizeof title,"Mine fleet   /   %s",ships[a->tab].name);
+    snprintf(title,sizeof title,"Mine fleet   /   %s",ring?lands[a->tab].name:ships[a->tab].name);
     fit(c,x+129,y+2,w-410,BOLD,24,WHITE,title);
     if(button(a,(Rect){x+w-264,y,125,36},"Outposts",CYAN,false)){
         open_outposts(a,ships[a->tab].site[0],g->s.p.belt_sector,-1);return;
@@ -145,7 +147,7 @@ void mining_plan_panel(App *a,Rect area){
     int yy=y+55,end=bottom-95;
     route_controls(a,(Rect){x,end-121,left,121});
     MiningPlan p;
-    fleet_plan(g,a->tab,a->qty,a->recipe,a->wing_step,a->group_review.guard,&p);
+    project_plan(g,a->tab,a->qty,a->recipe,a->wing_step,a->group_review.guard,ring,&p);
     bool option=p.refinery_target||p.guard;
     if(option){
         Rect toggle={x,end-163,left,35};
@@ -153,12 +155,12 @@ void mining_plan_panel(App *a,Rect area){
         const char *label=p.guard?"Keep refinery running    /    On":
             recommend?"Keep refinery running    /    Recommended":"Keep refinery running    /    Off";
         if(button(a,toggle,label,recommend?GOLD:CYAN,p.guard))
-            fleet_plan(g,a->tab,a->qty,a->recipe,a->wing_step,!p.guard,&p);
+            project_plan(g,a->tab,a->qty,a->recipe,a->wing_step,!p.guard,ring,&p);
         if(over(a,toggle))tip(a,"Keep refinery running",
             "Leave a Guide waypoint and drones for pack inputs. These crews leave two packs above your personal reserve for inputs and shipping. Other orders can still spend them.");
     }
     int pair=(end-yy-(option?198:173))/2;
-    text(c,x,yy+5,BOLD,16,MUTED,"ORE FOR THIS SHIP");
+    text(c,x,yy+5,BOLD,16,MUTED,ring?"ORE FOR THIS RELAY":"ORE FOR THIS SHIP");
     snprintf(title,sizeof title,"NEAR SECTOR %lld",(long long)g->s.p.belt_sector);
     right_text(c,x+left,yy+5,MONO,15,MUTED,title);
     for(int j=0;j<2;j++)demand(a,(Rect){x,yy+34+j*pair,left,pair-7},&p,j);
@@ -177,12 +179,12 @@ void mining_plan_panel(App *a,Rect area){
     fit(c,x+15,bottom-39,w-245,REG,17,short_on_fuel&&!p.blocked&&!p.guard?GOLD:MUTED,title);
     Rect send={x+w-211,bottom-61,194,42};
     const MiningPlan *last=&a->group_review;
-    bool same_settings=last->type==p.type&&last->crews==p.crews&&last->size==p.size&&last->step==p.step&&last->guard==p.guard;
+    bool same_settings=last->type==p.type&&last->crews==p.crews&&last->size==p.size&&last->step==p.step&&last->guard==p.guard&&last->helios==p.helios;
     if(action(a,send,"Dispatch crews",GOLD,!p.blocked&&same_settings&&last->count)){
         const char *why=send_mining_plan(g,last);
         if(why)notice(g,GOLD,"%s",why);
-        else{port_view(a,p.type);return;}
+        else{if(ring)helios_view(a,p.type);else port_view(a,p.type);return;}
     }
-    if(over(a,send))tip(a,"One-time fleet order","Spend one spare cell pack now. Crews spend mining and travel charge as they work. The shipyard loads cargo only when started.");
+    if(over(a,send))tip(a,"One-time fleet order","Spend one spare cell pack now. Crews spend mining and travel charge as they work. Cargo stays available until spent.");
     a->group_review=p;
 }

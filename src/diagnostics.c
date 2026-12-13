@@ -12,6 +12,7 @@
 #include "studies.h"
 #include "solar.h"
 #include "dawn.h"
+#include "helios.h"
 #include <sys/stat.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -328,6 +329,51 @@ static bool convoy_scene(App *a,const char *name){
     }
     convoy_view(a,0);return true;
 }
+static bool helios_scene(App *a,const char *name){
+    new_game(a,2177,false,PLANET,-1);
+    Game *g=a->g;Progress *p=&g->s.p;
+    p->won=true;p->tier=TIERS-1;p->elapsed=2400;
+    memset(p->tech,1,sizeof p->tech);colonists(a);
+    p->dawn=(Dawn){.primed=15,.paid=15,.restored=15};
+    p->reserve_packs=2;gain(g,P_BATTERY,108);simulate(a,3);
+    bool picture=strstr(name,"sky")!=NULL;
+    bool live=strstr(name,"online")||picture;
+    bool ready=live||strstr(name,"grid");
+    int rank=live?8:2;
+    for(int k=0;k<SHIP_TYPES;k++){
+        p->port.commissioned[k]=rank;
+        Stack bill[4];relay_bill(k,bill);
+        bool cargo=ready||k!=FORGE||!strstr(name,"short");
+        for(int j=0;j<2;j++){
+            int site=ships[k].site[j];
+            int supplied=cargo?HELIOS_ORE:j?9320:18769;
+            p->belt_ore[site]=crown[site].ore+((1<<rank)-1)*(8192>>j)+supplied;
+            gain(g,bill[j].id,supplied);
+        }
+        for(int j=2;j<4;j++)gain(g,bill[j].id,bill[j].n);
+        if(k!=FORGE||ready)if(!install_relay(g,k))return false;
+        if(ready&&!picture){
+            DropOrder o={.site=k,.land=true,.count=1,.second=-1,.stride=1};
+            DropPlan drop;drop_plan(g,o,&drop);
+            if(drop.blocked)return false;
+            for(int j=1;j<ITEM_COUNT;j++)if(drop.cost[j])gain(g,j,drop.cost[j]);
+            if(send_drop(g,&drop))return false;
+            simulate(a,150);
+        }
+    }
+    if(live)p->helios.work=HELIOS_WORK;
+    else if(ready){
+        if(helios_start(g))return false;
+        p->helios.work=HELIOS_WORK*61/100;
+    }
+    if(picture){
+        a->cam.x=26;a->cam.y=-36;a->cam.zoom=3;
+        a->ui_off=true;g->w.tick=strstr(name,"night")?5200:0;
+    }else helios_view(a,FORGE);
+    simulate(a,18);
+    a->time=3.9;
+    return true;
+}
 static bool traffic_scene(App *a,const char *name){
     bool field=!strncmp(name,"flotilla",8),crowded=strstr(name,"busy")||strstr(name,"low");
     int n=field?1:crowded?12:4;
@@ -336,7 +382,14 @@ static bool traffic_scene(App *a,const char *name){
     p->won=true;p->tier=TIERS-1;p->elapsed=2400;
     memset(p->tech,1,sizeof p->tech);colonists(a);
     p->dawn=(Dawn){.primed=15,.paid=15,.restored=15};
-    gain(g,P_DRONE,49152);gain(g,P_BATTERY,168);p->reserve_packs=8;
+    if(strstr(name,"helios")){
+        for(int k=0;k<4;k++){
+            p->port.commissioned[k]=8;
+            for(int j=0;j<2;j++)p->belt_ore[ships[k].site[j]]+=254*(8192>>j)+HELIOS_ORE;
+        }
+        p->helios=(Helios){.paid=15,.work=HELIOS_WORK};
+    }
+    gain(g,P_DRONE,MAX_MARKS*wing_limit(g));gain(g,P_BATTERY,168);p->reserve_packs=8;
     simulate(a,3);
     if(strstr(name,"empty")){routes_view(a,-1);return true;}
     DropOrder order={.site=field?PELAGOS:0,.first=0,.second=field?-1:2,.count=n,.stride=16,.mark=!field,.land=field};
@@ -363,7 +416,7 @@ static bool traffic_scene(App *a,const char *name){
     }
     for(int i=0;i<n;i++){
         int k=plan.pads[i].site;
-        int size=crowded?4096:32<<(i*2);
+        int size=crowded?wing_limit(g):32<<(i*2);
         int m=plan.pads[i].mark;
         if(wing_order(g,m,asteroids[k].ore,size,i%2?65536:0,i%2))return false;
         if(crowded)p->wing_step[m]=1;
@@ -383,7 +436,9 @@ static bool traffic_scene(App *a,const char *name){
 static bool scene(App *a,const char *name){
     uint32_t seed=a->seed;
     a->time=3.2;a->in.mx=a->screen.w-14;a->in.my=a->screen.h/2;
-    if(!strncmp(name,"descent",7)){
+    if(!strncmp(name,"helios",6)){
+        if(!helios_scene(a,name))return false;
+    }else if(!strncmp(name,"descent",7)){
         if(!descent_scene(a,name))return false;
     }else if(!strncmp(name,"lamp",4)){
         new_game(a,2177,false,PLANET,-1);
@@ -851,6 +906,10 @@ static bool scene(App *a,const char *name){
 static int capture_scene(App *a,const char *name,const char *path){
     if(!strcmp(name,"labcatalog"))return lab_catalog(a,path)?0:1;
     if(!scene(a,name)){fprintf(stderr,"Unknown scene %s.\n",name);return 2;}
+    int pixels=a->screen.w*a->screen.h;
+    int different=0;
+    for(int j=0;j<pixels&&different<64;j+=97)different+=a->screen.pixels[j]!=a->screen.pixels[0];
+    if(different<64){fprintf(stderr,"Blank capture %s.\n",name);return 1;}
     if(!save_png(&a->screen,path)){fprintf(stderr,"Could not write %s.\n",path);return 1;}
     printf("%s\n",path);return 0;
 }
@@ -858,7 +917,7 @@ static int cmp_ms(const void *a,const void *b){
     double x=*(const double *)a,y=*(const double *)b;return (x>y)-(x<y);
 }
 static int benchmark(App *a){
-    const char *labels[]={"Nacre","Deep","Solar mine","20,000 sites","Crystal lab","65,536 sites","49,152 drones"};
+    const char *labels[]={"Nacre","Deep","Solar mine","20,000 sites","Crystal lab","65,536 sites","49,152 drones","98,304 drones"};
     int failed=0;
     enum {SAMPLES=180};
     double ms[SAMPLES],hz=SDL_GetPerformanceFrequency();
@@ -872,22 +931,23 @@ static int benchmark(App *a){
         if(k==4)new_game(a,2177,true,EMPTY,0);
         if(k==5)district(a,MAX_BUILDINGS/20);
         if(k==6&&!traffic_scene(a,"trafficbusy"))return 1;
+        if(k==7&&!traffic_scene(a,"trafficbusyhelios"))return 1;
         a->g->silent=false;
         for(int i=0;i<24;i++)render(a,1./30.);
-        uint64_t before=k==6?a->g->s.p.drone_ore:a->g->s.p.harvested[M_CU_ORE];
+        uint64_t before=k>=6?a->g->s.p.drone_ore:a->g->s.p.harvested[M_CU_ORE];
         double sum=0;
         for(int i=0;i<SAMPLES;i++){
             uint64_t t=SDL_GetPerformanceCounter();render(a,1./30.);
             ms[i]=(SDL_GetPerformanceCounter()-t)*1000./hz;sum+=ms[i];
         }
-        uint64_t ore=(k==6?a->g->s.p.drone_ore:a->g->s.p.harvested[M_CU_ORE])-before;
+        uint64_t ore=(k>=6?a->g->s.p.drone_ore:a->g->s.p.harvested[M_CU_ORE])-before;
         qsort(ms,SAMPLES,sizeof(double),cmp_ms);
         printf("%-15s  mean %6.2f  median %6.2f  p95 %6.2f  max %6.2f ms  %5d sites  %6" PRIu64 " ore\n",
                labels[k],sum/SAMPLES,ms[SAMPLES/2],ms[SAMPLES*95/100],ms[SAMPLES-1],a->g->s.used,ore);
         fflush(stdout);
         if(k==3&&ore!=1000*SAMPLES/4)failed=1;
         if(k==5&&ore!=(MAX_BUILDINGS/20)*SAMPLES/4)failed=1;
-        if(k==6&&!ore)failed=1;
+        if(k>=6&&!ore)failed=1;
     }
     return failed;
 }
@@ -986,6 +1046,7 @@ static void tap_at(App *a,int x,int y){
 #include "../tests/contract_input.h"
 #include "../tests/dawn_input.h"
 #include "../tests/traffic_input.h"
+#include "../tests/helios_input.h"
 #include "../tests/lift_input.h"
 #include "../tests/probe_input.h"
 #include "../tests/service_input.h"
@@ -1317,6 +1378,7 @@ static int selftest(App *a){
     VERIFY(!orbit_input(a));
     VERIFY(!dawn_input(a));
     VERIFY(!traffic_input(a));
+    VERIFY(!helios_input(a));
     VERIFY(!lift_input(a));
     VERIFY(!probe_input(a));
     VERIFY(!service_input(a));
@@ -1348,9 +1410,10 @@ int game_diagnostics(App *a,const char *capture,const char *image,const char *ga
             "workshop","lab20","lab21","lab22","lab23","lab24","lab25","lab26","lab27","lab28","lab29","district","pause","orbit","ending","ground","agelot","stockinputs","minestock","jam","refinery","foundry","millplan","fuelplan",
             "portship0","portship1ready","portship2","portship3launch","portship3fleet","outposts","ringdrop","redeploy","rain","covered","cells","workorder","fieldsite",
             "land0","land1","land2","land3","land0hud","land0panel","land1panel","land2panelsprout","land3panelcolony","land0drop","land3fusion",
-            "flotilla0","flotilla1","flotilla2","flotilla3","flotilla4","flotilla4wide","traffic","trafficbusy","trafficlow","trafficempty",
+            "flotilla0","flotilla1","flotilla2","flotilla3","flotilla4","flotilla4wide","traffic","trafficbusy","trafficbusyhelios","trafficlow","trafficempty",
             "descent","descentready","descentbuilt","lampon","lampoff",
             "borewide","borelivefreight","programmine","portship0guardfleet","keepcrew",
+            "heliosshort","helios","heliosgrid","heliosonline","heliossky","heliosskynight",
             "bore","borelive","borepick","borelow","borelocked","power","powerempty","powerlarge","programtree","programstation",
             "probe","probelow","probeempty","probefuel","probefuelauto","probefuelautodone","program","programrun","programlow","programempty","programbay","programbaywide",
             "lifts","liftstation","liftbay","liftbaywide","liftlow","liftempty","convoy","convoyrun","convoylow","convoyempty",

@@ -10,6 +10,7 @@
 #include "crown.h"
 #include "convoy.h"
 #include "dawn.h"
+#include "helios.h"
 #include <stdarg.h>
 
 void notice(Game *g,Color color,const char *fmt,...){
@@ -862,6 +863,7 @@ void tick_game(Game *g,int ax,int ay,bool thrust){
     if(w->tick%(project_done(g,4)?3:12)==0)advance_ghosts(g);
     if(g->s.used)tick_factory(g);
     else g->network_count=g->lift_watts=0;
+    if(g->s.p.helios.running)helios_tick(g);
     tick_wings(g);
     if(g->s.p.elapsed%30==0)service_depots(g);
     if(g->s.p.bore_freight)tick_freight(g);

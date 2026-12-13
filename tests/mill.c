@@ -2,6 +2,7 @@
 #include "procure.h"
 #include "contracts.h"
 #include "dawn.h"
+#include "helios.h"
 #include <inttypes.h>
 
 #define CHECK(expr) do { if (!(expr)) { \
@@ -9,7 +10,7 @@
     return false; \
 } } while (0)
 
-enum { SEED_DRONES = 24, PACKS = 5, RESERVE = 2, FLEET = 24576, DAWN_FLEET = 49152 };
+enum { SEED_DRONES = 24, PACKS = 5, RESERVE = 2, FLEET = 24576, DAWN_FLEET = 49152, RING_FLEET = 98304 };
 
 static bool install(Game *g, int col, int row, int kind) {
     for (int i = 0; i < COUNT(machines[kind].cost); i++) {
@@ -115,10 +116,18 @@ static bool record(Game *g, Ledger *l) {
     return true;
 }
 
-static bool run(Game *g, int goal) {
-    bool dawn = goal == DAWN_FLEET;
+static bool run(Game *g, int goal, bool boost) {
+    bool dawn = goal >= DAWN_FLEET, ring = goal == RING_FLEET;
     CHECK(prepare(g, dawn));
     Progress *p = &g->s.p;
+    if(ring){
+        for(int k=0;k<SHIP_TYPES;k++){
+            p->port.commissioned[k]=8;
+            for(int j=0;j<2;j++)p->belt_ore[ships[k].site[j]]+=254*(8192>>j)+HELIOS_ORE;
+        }
+        p->helios=(Helios){.paid=DAWN_ALL,.work=HELIOS_WORK,.overdrive=boost};
+        CHECK(port_valid(g)&&helios_valid(g)&&wing_limit(g)*MAX_MARKS==goal);
+    }
     tick_game(g, 0, 0, false);
     CHECK(!p->drone_ore && !p->shipments && !p->shipments_left);
     CHECK(!start_factory(g, DRONE_FOUNDRY, goal));
@@ -151,7 +160,7 @@ static bool run(Game *g, int goal) {
         }
         CHECK(!g->w.io_error && g->network_count == 1);
         const Network *net = &g->networks[1];
-        CHECK(net->generated == (dawn ? 31680 : 10560) && net->percent == 100);
+        CHECK(net->generated == (ring ? 63360 : dawn ? 31680 : 10560) && net->percent == 100);
         peak = max_i(peak, net->demand);
         load += net->demand;
         if (p->shipments != before) CHECK(p->shipments == before + 1 && record(g, &bill));
@@ -179,6 +188,13 @@ static bool run(Game *g, int goal) {
         CHECK((g->drone_packs - moves) * wing_pack(g) == p->drone_ore + charge);
         CHECK(p->reserve_packs == RESERVE && inventory(g, P_BATTERY) >= RESERVE);
         lowest = min_i(lowest, inventory(g, P_BATTERY));
+        if (ring && getenv("TIMTECH_MILL_TRACE") && (p->elapsed == 300 || p->elapsed%2500 == 0)) {
+            fprintf(stderr,"tick %" PRIu64 ", fleet %d, packs %d, active %d, paid bonus %" PRIu64
+                ", cuts %" PRIu64 ", fuel %s, drones %s, orders %d/%d/%d\n",
+                p->elapsed, fleet, inventory(g,P_BATTERY),active,p->helios.batches,p->drone_ore,
+                g->stock_hold[0]?g->stock_hold[0]:"-",g->stock_hold[2]?g->stock_hold[2]:"-",
+                g->order_status[0],g->order_status[1],g->order_status[2]);
+        }
         if (fleet == goal && !active && !cargo && !g->s.job_count &&
             inventory(g, P_BATTERY) >= 64 && inventory(g, M_SAWDUST) >= 320) break;
     }
@@ -194,7 +210,11 @@ static bool run(Game *g, int goal) {
     CHECK(p->shipments + p->shipments_left == g->shipping_packs * shipment_size(g));
     uint64_t cores = bill.spent[P_BATTERY] - 1;
     CHECK(cores * 5 == 2 * bill.made[P_CORE]);
-    bill.spent[P_BATTERY] += g->shipping_packs + g->drone_packs;
+    uint64_t extra=(p->helios.batches+p->helios.credit)/HELIOS_BATCHES;
+    CHECK(helios_valid(g)&&!!extra==boost);
+    bill.spent[P_BATTERY] += g->shipping_packs + g->drone_packs + extra;
+    if(ring)printf("Overdrive: %" PRIu64 " extra batches paid with %" PRIu64 " packs, %d credits remaining.\n",
+                   p->helios.batches,extra,p->helios.credit);
     uint64_t mined_total = 0;
     for (int id = 1; id < ITEM_COUNT; id++) {
         int initial = id == M_WOOD ? 32 : id == P_DRONE ? SEED_DRONES : id == P_BATTERY ? PACKS : 0;
@@ -221,7 +241,10 @@ int test_mill(void) {
     const char *mega = getenv("TIMTECH_MEGAMILL");
     int goal = getenv("TIMTECH_SCALE") ? FLEET : 384;
     if (mega && !strcmp(mega, "1")) goal = DAWN_FLEET;
-    bool ok = g && run(g, goal);
+    const char *ring = getenv("TIMTECH_HELIOS");
+    bool boost = ring && !strcmp(ring, "boost");
+    if (boost || (ring&&!strcmp(ring,"1"))) goal = RING_FLEET;
+    bool ok = g && run(g, goal, boost);
     if (g) game_free(g);
     free(g);
     return !ok;

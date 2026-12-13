@@ -5,8 +5,10 @@
 // drones are commissioned and actual world cells are removed.
 enum { W_READY,W_POWER,W_EMPTY,W_STOCK,W_PAUSED,W_FUEL,W_GRID,W_PORT,W_FLY,W_MINING,W_SEARCH,W_FULL,W_RANGE };
 extern const char *wing_states[];
-// Only crews dispatched with the refinery option hold back these packs.
+// The refinery needs one charge to mine and one to ship.
 enum { REFINERY_PACKS=2 };
+int refinery_order(const Game *g);
+int surplus_packs(const Game *g); // after personal and active refinery reserves
 static inline bool wing_fuel(const Game *g,int i){
     int keep=(g->s.p.refinery_guard&(1<<i))?REFINERY_PACKS:0;
     return automation_stock(g,P_BATTERY)>keep;

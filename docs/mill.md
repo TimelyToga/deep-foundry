@@ -79,3 +79,11 @@ The main delay was getting ingredients. Of 5,925 checks of the drone order, Disp
 make -s OUT=build/megamill-study check
 TIMTECH_MEGAMILL=1 build/megamill-study/check Mill
 ```
+
+## 98,304 drones after Helios
+
+This test grants [the ring](helios.md) and rank eight for all four ships. It uses the same 67 equipped sites, 24 drones, five packs and 32 wood. Set a two-pack reserve and choose **O → Helios → Ring output → Start overdrive**. Select **Drone foundry → 98304**. The foundry uses larger raw material orders once the fleet can support them.
+
+The baseline finished in 32,721 ticks, or 18 minutes 11 seconds. With overdrive it finished in **14,158 ticks, or 7 minutes 52 seconds**. Crews delivered 232,493 cells. The factory made 7,132 packs and had 73 left when the last crew returned. The lowest stock was two. Overdrive used 268 packs for 68,599 extra batches and left nine batches prepaid. Peak demand rose from 9,210 W to 12,102 W.
+
+Run `TIMTECH_HELIOS=1 build/check Mill` for the baseline and `TIMTECH_HELIOS=boost build/check Mill` for overdrive.

@@ -192,7 +192,9 @@ void dawn_tick(Game *g){
     d->restored|=1<<k;
     dawn_pause(g);
     bool lit=d->restored==DAWN_ALL;
-    if(lit)notice(g,0xffce87,"System %d   /   A new sun rises over Nacre. Solar output increased.",d->system+1);
+    if(lit)notice(g,0xffce87,d->system==0?"System %d   /   A new sun rises. Open Orbit to build Helios.":
+        d->system<9?"System %d   /   A new sun rises over Nacre. Solar output increased.":
+        "System %d   /   Another star is lit. Solar collection is at capacity.",d->system+1);
     else notice(g,lands[k].tint,"%s restored   /   %s",lands[k].name,d->system?"Signal locked":dawn_sites[k].reward);
     chime(g,lit?SND_WIN:SND_UNLOCK);
     burst(&g->w,b->x+8,b->y,24,lands[k].tint);

@@ -52,7 +52,7 @@ typedef struct {
 const char *bench_preview(Game *g,const SupplyBill *bill,BenchOrder *order);
 const char *bench_queue(Game *g,const SupplyBill *bill,const Job *approved);
 
-enum { MAN_NONE, MAN_STUDY, MAN_HUB, MAN_MODULE, MAN_CROWN, MAN_SHIP, MAN_DAWN, MAN_HABITAT };
+enum { MAN_NONE, MAN_STUDY, MAN_HUB, MAN_MODULE, MAN_CROWN, MAN_SHIP, MAN_DAWN, MAN_HABITAT, MAN_HELIOS };
 bool manifest_valid(Game *g);
 bool manifest_bill(Game *g,int kind,int id,SupplyBill *bill);
 bool select_manifest(Game *g,int kind,int id);

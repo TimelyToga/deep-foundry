@@ -7,6 +7,20 @@
 enum { FLIGHT_WORK=100*MAX_MARKS };
 const char *wing_states[]={"Ready","No power","Exhausted","Stocked","Paused","Need packs",
                            "Low power","Need depot","In flight","Mining","Searching","Full","Route blocked"};
+int refinery_order(const Game *g){
+    const Progress *p=&g->s.p;
+    for(int i=0;i<p->order_count;i++){
+        Order job=p->orders[i];
+        MineRule r=p->mine_rules[i];
+        if(!job.paused&&r.crew&&!r.once&&recipes[job.recipe].out.id==P_BATTERY)return i;
+    }
+    return -1;
+}
+int surplus_packs(const Game *g){
+    int stock=automation_stock(g,P_BATTERY);
+    return max_i(0,stock-(refinery_order(g)>=0?REFINERY_PACKS:0));
+}
+
 bool wing_material(const Game *g,Id raw){
     if(!raw||raw>=MAT_COUNT||!diggable(raw,g->s.p.tier))return false;
     if(has(raw,VEIN))return true;
@@ -26,7 +40,8 @@ int wing_limit(const Game *g){
     const Progress *p=&g->s.p;
     int n=!p->tech[T_DRONES]?0:p->tech[T_FOLD]?256+p->orbital[1]*16:
         p->tech[T_GRAVITY]?96:p->tech[T_TELEPORT]?32:8;
-    return n*(installed(g,C_SWARM)?4:1)*(1+dawn_reward(g,PYRA));
+    n*= (installed(g,C_SWARM)?4:1)*(1+dawn_reward(g,PYRA));
+    return helios_on(g)?n+n*ship_rank(g,PROSPECTOR)/8:n;
 }
 int wing_reach(const Game *g){
     const Progress *p=&g->s.p;
@@ -41,7 +56,8 @@ int wing_radius(const Game *g,int i){
 int wing_pack(const Game *g){
     const Progress *p=&g->s.p;
     int n=p->tech[T_FOLD]?1536:p->tech[T_GRAVITY]?768:p->tech[T_TELEPORT]?384:96;
-    return n*(installed(g,C_RECYCLE)?4:1);
+    n*=installed(g,C_RECYCLE)?4:1;
+    return helios_on(g)?n+n*ship_rank(g,CARRIER)/8:n;
 }
 int wing_watts(int n){return n>0?4+2*n:0;}
 static bool viable(const Game *g,int i,int k){
@@ -355,7 +371,8 @@ static int sortie(Game *g,int i,int max_load){
     // service tick even for the most advanced fleet.
     bool roaming=p->ground_moves[i]!=0;
     int speedup=roaming?(unlocked(g,T_FOLD)?8:unlocked(g,T_GRAVITY)?4:unlocked(g,T_TELEPORT)?2:1):1;
-    int budget=min_i(area-w->scanned,min_i(65536,speedup*scan*(2+ship_rank(g,PROSPECTOR))/2));
+    int cap=65536+(helios_on(g)?8192*ship_rank(g,PROSPECTOR):0);
+    int budget=min_i(area-w->scanned,min_i(cap,speedup*scan*(2+ship_rank(g,PROSPECTOR))/2));
     while(budget>0&&w->cargo<max_load&&w->scanned<area){
         if(!w->charge&&!wing_fuel(g,i))break;
         Point tile=scan_tile(w->cursor/1024);

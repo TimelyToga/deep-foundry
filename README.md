@@ -33,7 +33,7 @@ The first age teaches firing, smelting and casting. Steam opens the first produc
 - **J** sets stock targets and tracks eight optional factory projects. Restocking needs a steam assembler, working stations, materials and shipping fuel. Click the target to type a quantity, then select **Inputs** to estimate the raw materials. After Quantum memory, choose **Start mining** to let spare drones fetch ingredients from the planet.
 - When drilling fills storage, **E** selects the blocking material. Move it into production, add a field crate or choose **Discard excess** for that material. If a solar array stops, inspect its four strips with **F**. A glass cover keeps shallow rain off the array.
 - **J → Signals** tracks eight field stations. Solve a physical puzzle in each station, pay for the repair and open a return route. Every connection extends all bores.
-- **J → Drones** assigns mining crews to named regions. A crew takes cell packs and power. Drones mine real deposits and deliver to a construction depot. The Crown supports [2,048 drones per region](docs/armada.md). Restoring Pyra doubles the total to [49,152 across twelve regions](docs/settlement.md). Set a fuel reserve in Dispatch to leave packs for personal travel. Choose **East** or **West** to [continue mining when a deposit runs out](docs/ground.md). Each move costs a spare pack.
+- **J → Drones** assigns mining crews to named regions. A crew takes cell packs and power. Drones mine real deposits and deliver to a construction depot. The Crown supports [2,048 drones per region](docs/armada.md). Restoring Pyra doubles the total to [49,152 across twelve regions](docs/settlement.md). A [Helios ring](docs/helios.md) with a rank-eight Prospector takes you to 98,304. Set a fuel reserve in Dispatch to leave packs for personal travel. Choose **East** or **West** to [continue mining when a deposit runs out](docs/ground.md). Each move costs a spare pack.
 - **J → Drones → Deep station** sends [a depot and an oil generator](docs/probe.md) up to 2,048 cells from a powered depot. Pay for both machines, the delivery drone, oil, excavation and the flight. Keep spare drones and packs to staff the site. Open [Drones → Fuel](docs/service.md) to check stranded cargo or fit a service drone. It can deliver 32 oil for one spare pack, even to an unpowered station.
 - **J → Drones → Routes** puts all twelve [mining crews on one screen](docs/traffic.md). Inspect cargo in flight, find shared depots and power shortages, pause crews or change the fuel reserve.
 - **M → Lifts** connects [powered orbital lifts](docs/lifts.md). Both stations spend their charge. The same lifts allow your Starport to use up to eight times its normal power.
@@ -47,6 +47,10 @@ The first age teaches firing, smelting and casting. Steam opens the first produc
 ### Visit the four worlds
 
 Open **O → Worlds**. Each class of ship opens a different route. Grow a reef, freeze a clock, plant a canopy or cast a bronze contact. Restore a colony by shipping real ore and parts and keeping its local grid online. Light all four worlds to bring a second sun to Nacre. [Plan the first colony](docs/worlds.md) or [try the reactions](docs/nursery.md) in a generated Sandbox.
+
+After the second sun rises, open **O → Helios**. [Build a ring around the new star](docs/helios.md) using four rank-two ships, eight asteroid deposits and four working colony grids. The ring expands mining, solar power and paid parallel production. With rank-eight ships, the equipped 67-site foundry grew from 24 to 98,304 drones in 7 minutes 52 seconds of simulation.
+
+![The completed Helios ring above Nacre](docs/starfall/heliossky.png)
 
 The [full campaign test](docs/stars.md) reached the second sun in 152 simulated minutes from 32 wood. The [industry route](docs/industry-pilot.md) with paid mining and freight took 139.5 simulated minutes, starting with the same 32 wood. The scripts knew the terrain and operated game functions directly. Human play time will vary.
 
@@ -125,6 +129,9 @@ TIMTECH_MAXIMUM=1 build/check Industrial
 TIMTECH_SCALE=1 build/check Dawn
 TIMTECH_MEGAMILL=1 build/check Mill
 TIMTECH_MEGA=1 build/check Settlement
+build/check Helios
+TIMTECH_HELIOS=1 build/check Settlement
+TIMTECH_HELIOS=boost build/check Mill
 make bench
 make sanitize
 make screenshots
@@ -132,4 +139,4 @@ make screenshots
 
 `make verify` runs the engine tests, synthetic input checks and hidden SDL loops. `make bench` measures simulation and CPU rendering without display presentation or audio. The 20,000 and 65,536 site render tests use real ore, steam, generation and transport with simplified machine footprints. The Industrial test checks every footprint and includes power loss and a save. See [the 65,536-site trial](docs/scale.md).
 
-For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.12 loads saves from 1.0 through 1.11. Existing orders and devices keep their settings. New automation options start off. Older versions cannot open a 1.12 save. Keep a copy before opening an old world if you plan to run the older app again.
+For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.13 loads saves from 1.0 through 1.12. Existing orders and devices keep their settings. New automation options start off. Older versions cannot open a 1.13 save. Keep a copy before opening an old world if you plan to run the older app again.

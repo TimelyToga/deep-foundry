@@ -15,7 +15,7 @@ void open_land_outpost(App *a,int k){
 }
 
 void open_outposts(App *a,int site,Pos sector,int crew){
-    bool pair=a->panel==ORBIT&&a->sub==2&&port_open(a->g);
+    bool pair=a->panel==ORBIT&&(a->sub==2||a->sub==6)&&port_open(a->g);
     int second=pair?ships[a->tab].site[1]:-1;
     int step=pair&&a->wing_step<0?-1:1;
     if(crew>=0)step=a->g->s.p.wing_step[crew]<0?-1:1;
@@ -36,7 +36,8 @@ void close_outposts(App *a){
     if(a->drop.second<0){crown_view(a,a->drop.site);return;}
     // Returning from the order should preserve the player's crew size,
     // count and direction. A fresh quote will see any newly built depots.
-    a->sub=2;a->modal=1;a->group_review=(MiningPlan){0};a->scroll=a->focus=0;
+    a->sub=a->group_review.helios?6:2;a->modal=1;
+    a->group_review=(MiningPlan){.helios=a->sub==6,.guard=a->group_review.guard};a->scroll=a->focus=0;
 }
 static void preview(App *a,Rect r){
     DropOrder o=a->drop;

@@ -161,24 +161,42 @@ static bool launch(Game *g, const Stack bill[4]) {
     return true;
 }
 
-static bool run(Game *g, bool scale, bool mega) {
+static bool run(Game *g, bool scale, bool mega, bool ring) {
     int n = scale ? 12 : 2;
     Stack bill[4];
     DropPlan drop;
     MiningPlan plan;
     CHECK(prepare(g, n, scale ? 7 : 0, mega, bill));
+    if (ring) {
+        // Upgrade the three logistics ships. The eighth Forge remains the
+        // target and has to earn every cut. No Helios ore is credited twice.
+        for (int t = 0; t < SHIP_TYPES; ++t) {
+            if (t != FORGE) g->s.p.port.commissioned[t]++;
+            for (int j = 0; j < 2; ++j)
+                g->s.p.belt_ore[ships[t].site[j]] += HELIOS_ORE + (t == FORGE ? 0 : (128 * (8192 >> j)));
+        }
+        g->s.p.helios = (Helios){.paid = DAWN_ALL, .work = HELIOS_WORK};
+        gain(g,P_DRONE,4096*n);
+        CHECK(port_valid(g) && wing_limit(g)==8192 && wing_pack(g)==12288);
+        advance(g);
+    }
     CHECK(deploy(g, n, &drop));
-    CHECK(drop.supply == (mega ? 10080 : 6720));
-    if (mega) CHECK(n == MAX_MARKS && inventory(g, P_DRONE) == 49152);
+    CHECK(drop.supply == (ring ? 20160 : mega ? 10080 : 6720));
+    if (mega) CHECK(n == MAX_MARKS && inventory(g, P_DRONE) == (ring ? 98304 : 49152));
     Progress *p = &g->s.p;
     printf("Setup %" PRIu64 " ticks, %d machines delivered, %d W per outpost\n",
            p->elapsed, drop.machines, drop.supply);
     CHECK(mine(g, n, bill, &plan) && launch(g, bill));
     int made = (int)p->made[P_BATTERY], left = inventory(g, P_BATTERY);
-    CHECK(!g->s.job_count && left >= TARGET && made == (scale ? 360 : 40));
+    CHECK(!g->s.job_count && left >= TARGET && made%20==0 && made <= (scale ? 360 : 40));
+    if(!ring) CHECK(made == (scale ? 360 : 40));
+    const Recipe *packs=&recipes[p->orders[0].recipe];
     for (int id = 1; id < ITEM_COUNT; id++) {
         if (id == P_BATTERY) continue;
-        CHECK(inventory(g, id) == (id == P_DRONE ? n * wing_limit(g) : id == M_WOOD ? 32 : 0));
+        int expected=id == P_DRONE ? n * wing_limit(g) : id == M_WOOD ? 32 : 0;
+        if(ring)for(int i=0;i<COUNT(packs->in);i++)
+            if(packs->in[i].id==id)expected+=packs->in[i].n*(18-made/20);
+        CHECK(inventory(g, id) == expected);
     }
     CHECK(p->shipments + p->shipments_left == (uint64_t)shipment_size(g));
     int moves = 0, charge = 0;
@@ -202,9 +220,10 @@ int test_settlement(void) {
     Game *g = calloc(1, sizeof *g);
     if (!g) return 1;
     const char *setting = getenv("TIMTECH_MEGA");
-    bool mega = setting && !strcmp(setting, "1");
+    bool ring = getenv("TIMTECH_HELIOS") && !strcmp(getenv("TIMTECH_HELIOS"),"1");
+    bool mega = ring || (setting && !strcmp(setting, "1"));
     bool full = mega || (scale && !strcmp(scale, "1")) || (voyage && !strcmp(voyage, "settlement"));
-    bool ok = run(g, full, mega);
+    bool ok = run(g, full, mega, ring);
     game_free(g);
     free(g);
     return !ok;

@@ -3,6 +3,7 @@
 #include "crown.h"
 #include "port.h"
 #include "dawn.h"
+#include "helios.h"
 #include "sourcing.h"
 #include "drones.h"
 
@@ -264,6 +265,7 @@ static bool valid_target(int kind,int id,int level){
     if(kind!=MAN_MODULE&&kind!=MAN_SHIP&&kind!=MAN_DAWN&&kind!=MAN_HABITAT&&level)return false;
     switch(kind){
     case MAN_NONE:return !id;
+    case MAN_HELIOS:return (unsigned)id<SHIP_TYPES;
     case MAN_STUDY:return id>T_FREE&&id<TECH_COUNT;
     case MAN_HUB:return id>=0&&id<TIERS;
     case MAN_MODULE:return id>=0&&id<4&&level>=0&&level<16;
@@ -291,6 +293,7 @@ static bool outstanding(Game *g,int kind,int id){
     case MAN_HUB:return !p->won&&p->tier<=id;
     case MAN_MODULE:return p->won&&p->launch!=id+1&&p->orbital[id]<16;
     case MAN_CROWN:return belt_unlocked(g)&&!installed(g,id)&&p->crown_project!=id+1;
+    case MAN_HELIOS:return relay_open(g,id)&&!(p->helios.paid&(1<<id));
     case MAN_DAWN:return dawn_open(g,id)&&!(p->dawn.paid&(1<<id));
     case MAN_HABITAT:return dawn_open(g,id)&&!(p->dawn.primed&(1<<id));
     case MAN_SHIP:{
@@ -345,6 +348,7 @@ bool manifest_bill(Game *g,int kind,int id,SupplyBill *bill){
     case MAN_MODULE:if(!launch_cost(g,id,cargo))return false;break;
     case MAN_CROWN:crown_bill(id,cargo);break;
     case MAN_DAWN:dawn_bill(g,id,cargo);cargo[0].n=0;break; // Certify the local ore separately.
+    case MAN_HELIOS:relay_bill(id,cargo);cargo[0].n=cargo[1].n=0;break;
     case MAN_HABITAT:memcpy(cargo,nurseries[id].feed,sizeof nurseries[id].feed);break;
     case MAN_SHIP:
         ship_bill(g,id,cargo);
@@ -608,7 +612,10 @@ void tick_mine_orders(Game *g){
         // supplied. A full target can need more raw materials than there
         // are pins and tie up every starter drone on the first few ores.
         int fleet=inventory(g,P_DRONE)+returning_drones(g);
-        int batches=fleet<128?16:128;
+        // After the foundry has a fleet, Helios can work through an entire
+        // delivery before a distant crew returns. Plan for up to twenty jobs,
+        // always bounded by the player's target and individual crew limits.
+        int batches=fleet<128?16:(p->helios.overdrive&&fleet>=1536?640:128);
         int goal=min_i(order.target,stock+pending+batches*recipes[order.recipe].out.n);
         if(!order_bill(g,order.recipe,goal,&bill))return;
         bool silent=g->silent;

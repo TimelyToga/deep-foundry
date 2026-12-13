@@ -155,7 +155,8 @@ static double view_center(const App *a){
 void leave_panel(App *a){
     if(a->panel==ORBIT&&a->sub==5)port_view(a,a->tab);
     else if(a->panel==ORBIT&&a->sub==3)close_outposts(a);
-    else if((a->panel==SUPPLIES||(a->panel==ORBIT&&(a->sub==2||a->sub==4)))&&a->modal)a->modal=0;
+    else if((a->panel==SUPPLIES||(a->panel==ORBIT&&(a->sub==2||a->sub==4||a->sub==6)))&&a->modal)a->modal=0;
+    else if(a->panel==ORBIT&&a->sub==6)open_panel(a,ORBIT);
     else if(a->panel==SUPPLIES&&a->focus==3)close_stock_inputs(a);
     else if(a->panel==SURVEY&&a->sub==9)open_panel(a,SURVEY);
     else if(a->panel==GUIDE&&a->sub==8)open_panel(a,GUIDE);

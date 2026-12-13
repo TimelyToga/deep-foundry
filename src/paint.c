@@ -602,7 +602,7 @@ static void draw_sky(void *context){
         return;
     }
     if(world->terrain!=PLANET||cy> -4900)
-        sky(&c,left,top-(world->terrain==FLAT?64:0),world->seed,a->time,night,biome(world->seed,(Pos)a->cam.x),dawn_stars(g)>0);
+        sky(&c,left,top-(world->terrain==FLAT?64:0),world->seed,a->time,night,biome(world->seed,(Pos)a->cam.x),dawn_stars(g)>0,helios_on(g));
     if(world->terrain==PLANET&&cy<= -3800)
         belt_sky(&c,left,top,world->seed,a->prefs.reduced?0:a->time,g->s.p.crown_mask);
     orbit_sky(a);

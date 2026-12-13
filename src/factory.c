@@ -5,6 +5,7 @@
 #include "port.h"
 #include "lift.h"
 #include "dawn.h"
+#include "helios.h"
 #include "solar.h"
 
 const int dx[4] = {1, 0, -1, 0}, dy[4] = {0, 1, 0, -1};
@@ -498,6 +499,7 @@ static void power(Game *g) {
     power_wings(g);
     if(g->s.p.crown_project)crown_power(g);
     if(g->s.p.dawn.active)dawn_power(g);
+    if(g->s.p.helios.running)helios_power(g);
     // Dispatch fuel only against real loads and available charging room.
     for (int i = 0; i < g->s.used; i++) {
         Building *b = &g->s.buildings[i];
@@ -994,7 +996,20 @@ static void advance(Game *g, Building *b) {
         return;
     }
     if (processor(k)) {
+        uint64_t before = b->made;
         process(g, b);
+        if (g->s.p.helios.overdrive && b->made != before && b->target == 1 && b->fraction == 100) {
+            // Only repeat a complete batch of the same recipe. Each pass
+            // checks the actual materials, chamber and output space again.
+            int ri = b->counter - 1;
+            for (int j = 0; j < forge_limit(g) && forge_available(g); ++j) {
+                if (ri < 0 || !supplied(b, &recipes[ri])) break;
+                uint64_t last = b->made;
+                process(g, b);
+                if (last == b->made) break;
+                forge_spend(g);
+            }
+        }
         return;
     }
     if (hub(k) || k == B_CRATE) return;

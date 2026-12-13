@@ -14,7 +14,8 @@ static inline int dawn_stars(const Game *g){
 }
 static inline float dawn_solar(const Game *g){
     int stars=dawn_stars(g);
-    return stars?1.5f+.0625f*min_i(8,stars-1):1.f;
+    float light=stars?1.5f+.0625f*min_i(8,stars-1):1.f;
+    return helios_on(g)?light*(1+ship_rank(g,SAILSHIP)*.125f):light;
 }
 static inline bool dawn_reward(const Game *g,int k){
     return g->s.p.dawn.system>0||!!(g->s.p.dawn.restored&(1<<k));

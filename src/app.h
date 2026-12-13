@@ -201,6 +201,8 @@ void convoy_view(App *a,int type);
 void convoy_panel(App *a,Rect area);
 void dawn_view(App *a,int k);
 void dawn_panel(App *a,Rect r);
+void helios_view(App *a,int k);
+void helios_panel(App *a,Rect r);
 void routes_view(App *a,int mark);
 void routes_panel(App *a,Rect area);
 void service_view(App *a,int mark);

@@ -46,6 +46,7 @@ bool fuel_site(Game *g,int depot,FuelSite *q){
     else if(q->cargo&&!can_unload)q->blocked="Make space for depot cargo";
     else if(!q->low)q->blocked="Enough fuel for now";
     else if(!automation_stock(g,P_BATTERY))q->blocked="Need a pack above reserve";
+    else if(!surplus_packs(g))q->blocked="Two packs held for refinery inputs";
     else if(automation_stock(g,M_OIL)<TENDER_OIL)q->blocked="Need 32 oil in storage";
     else {
         Building sim=*gen;

@@ -83,6 +83,7 @@ static void planet(App *a,Rect r,int selected){
     clear_clip(c);
 }
 void orbit_panel(App *a,Rect r){
+    if(a->sub==6&&port_open(a->g)){helios_panel(a,r);return;}
     if(a->sub==5&&port_open(a->g)){convoy_panel(a,r);return;}
     if(a->sub==4){dawn_panel(a,r);return;}
     if(a->sub==3){outpost_panel(a,r);return;}
@@ -96,6 +97,9 @@ void orbit_panel(App *a,Rect r){
     planet(a,(Rect){r.x,r.y,left,h},k);
     text(c,r.x+14,r.y+14,BOLD,15,CYAN,"NACRE   /   LOW ORBIT");
     if(port_open(g)){
+        Rect ring={r.x+157,r.y+h-46,left-330,35};
+        if(button(a,ring,"Helios",GOLD,p->helios.running)){helios_view(a,-1);return;}
+        if(over(a,ring))tip(a,"Helios","Connect four colonies around the second sun to power larger fleets, faster factories and brighter solar arrays.");
         if(button(a,(Rect){r.x+left-165,r.y+h-46,156,35},"Starport   >",CYAN,true)){
             port_view(a,-1);return;
         }

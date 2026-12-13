@@ -44,7 +44,8 @@ void ship_quote(const Game *g,int t,int ahead,Stack bill[4]){
 static uint64_t certified(const Game *g,int t,int j){
     int n=g->s.p.port.commissioned[t],paid=min_i(n,SHIP_RANKS);
     uint64_t units=(1u<<paid)-1u+(uint64_t)(n-paid)*(1u<<(SHIP_RANKS-1));
-    return crown[ships[t].site[j]].ore+units*(8192>>j)+g->s.p.port.cargo[t][j];
+    int ring=(g->s.p.helios.paid&(1<<t))?HELIOS_ORE:0;
+    return crown[ships[t].site[j]].ore+units*(8192>>j)+g->s.p.port.cargo[t][j]+ring;
 }
 int ship_credit(const Game *g,int t,int j){
     uint64_t used=certified(g,t,j),cuts=g->s.p.belt_ore[ships[t].site[j]];

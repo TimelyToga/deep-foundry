@@ -34,3 +34,14 @@ The test supplies kits for a Hub depot, an upgraded solar array and a steam asse
 - **Launch.** The Starport loads all 1,573,120 units and draws 16,384 W for 62 seconds of assembly. The rank changes on arrival.
 
 The test checks that reserving one pack too many blocks dispatch without spending anything. It reloads a save with ore in flight, checks drones, cargo, depot stock, inventory and power every mining tick, then regenerates the original terrain after launch to count missing ore cells for each crew.
+
+## Twelve crews after Helios
+
+![All routes active with 8,192 drones per region](starfall/trafficbusyhelios.png)
+
+`TIMTECH_HELIOS=1 build/check Settlement` begins with a working [ring](helios.md), three rank-eight ships, a rank-seven Forge and the expanded fleet. Outposts, dispatch, ore, assembly and launch are still paid during the run.
+
+- Twelve crews of 8,192 drones delivered the same 1,572,864 ore in 301 trips. Mining took 2,228 ticks, or 74.3 seconds. All 98,304 drones returned.
+- Each solar outpost produced 20,160 W. The largest load was 16,420 W per grid. The fleet used 9.72 MJ.
+- Dispatch made 240 packs in eleven orders. Cuts used 138, sector moves used 36, outpost flights used 24 and the two order fees used one each. Together with three starting packs that left 43.
+- The Forge arrived after 7,485 ticks, about four minutes and ten seconds. Loading time now exceeds mining time.

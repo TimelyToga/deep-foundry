@@ -50,6 +50,14 @@ typedef struct {
     int64_t work[SHIP_TYPES];
     int active,flight,launch_left;
 } Starport;
+enum { HELIOS_WATTS=4096, HELIOS_SECONDS=60, HELIOS_WORK=HELIOS_SECONDS*3000,
+       HELIOS_ORE=32768, HELIOS_BATCHES=256 };
+typedef struct {
+    int paid,running,work; // Four first-system relays. Work advances at the weakest grid's rate.
+    int overdrive,credit;
+    uint64_t batches; // Extra, fully supplied production batches.
+    int depot[SHIP_TYPES]; // Slot + 1, revalidated each powered tick.
+} Helios;
 typedef struct {
     int left[SHIP_TYPES],next,running;
 } Convoy;
@@ -128,6 +136,8 @@ typedef struct {
     int bore_freight,freight_cursor,study_mine;
     int refinery_guard,keep_hub_crew;
     uint64_t bore_shipped,bore_shipping_steam;
+    // V12. First-system relays and prepaid parallel production.
+    Helios helios;
 } Progress;
 typedef struct {
     double x,y,vx,vy; // Feet center
@@ -222,6 +232,7 @@ static inline int automation_stock(const Game *g,Id id){
     int keep=id==P_BATTERY?g->s.p.reserve_packs:id==M_STEAM?g->s.p.reserve_steam:0;
     return max_i(0,g->s.p.amount[id]-keep);
 }
+static inline bool helios_on(const Game *g){return g->s.p.helios.work==HELIOS_WORK;}
 static inline bool unlocked(Game *g,int t){return !t||g->s.p.tech[t]||g->s.p.sandbox;}
 static inline int rank_of(Game *g){return g->s.p.sandbox?TIERS-1:g->s.p.tier;}
 static inline Pos snap(Pos p){return div_floor(p,TILE)*TILE;}

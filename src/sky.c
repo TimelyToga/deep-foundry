@@ -1,4 +1,5 @@
 #include "draw.h"
+#include "helios_art.h"
 
 /* All distances in the sky are in pixels on a nominal 480x270 canvas.
  * Separate depth planes slide more slowly than the terrain. */
@@ -85,7 +86,7 @@ static void halo(Canvas *c, int x, int y, int r, Color color, int opacity) {
 
 /* The companion rises as the old sun sets. Keep its rays in the gap
  * between the inner moon and the rings, above the hub on the home view. */
-static void companion(View *v) {
+static void companion(View *v, bool online) {
     Canvas *c = v->c;
     int x = c->w / 2 + size(v, 2) - (int)(32 * sin((double)v->center / 2000.));
     int y = v->sea - size(v, 69) - size(v, 11) * v->dark / 255;
@@ -97,6 +98,11 @@ static void companion(View *v) {
     halo(c, x, y, size(v, 53), 0x218afb, 139);
     halo(c, x, y, size(v, 32), 0x39fffa, 170 + 16 * pulse);
     halo(c, x, y, size(v, 19), 0xdfffff, 208);
+    if (online) {
+        halo(c,x,y,size(v,44),0xff8238,147);
+        helios_band(c,x,y,size(v,48),v->t,15,-1,true,true);
+        disk(c,x,y,size(v,10),0xffefbf);
+    }
 
     /* The long tips are a single luminous pixel at each scale. */
     int span = size(v, 76 + 5 * pulse), high = size(v, 48 + 4 * pulse);
@@ -120,6 +126,7 @@ static void companion(View *v) {
         }
     }
 
+    if (online) helios_band(c,x,y,size(v,48),v->t,15,-1,true,false);
     /* Four sparks keep circling the star, one from each restored world. */
     const Color light[] = {0x60fff5, 0xc1bbff, 0xbaffb5, 0xffdc9e};
     for (int k = 0; k < 4; k++) {
@@ -706,7 +713,7 @@ static void caverns(View *v, Pos top, int ground) {
     }
 }
 
-void sky(Canvas *c, Pos left, Pos top, uint32_t seed, double seconds, float night, int region, bool twin) {
+void sky(Canvas *c, Pos left, Pos top, uint32_t seed, double seconds, float night, int region, bool twin, bool online) {
     if (!c || !c->pixels || c->w <= 0 || c->h <= 0)
         return;
     Rect previous = c->clip;
@@ -726,7 +733,7 @@ void sky(Canvas *c, Pos left, Pos top, uint32_t seed, double seconds, float nigh
         planet(&v);
         clouds(&v);
         if (twin)
-            companion(&v);
+            companion(&v, online);
         schooners(&v);
         mountains(&v, ground);
     }

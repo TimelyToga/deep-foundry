@@ -1,0 +1,44 @@
+# Helios
+
+After the first four colonies restore the second sun, open **O → Helios**. A ring around the star gives the four ship classes a second job. You can work on the relays in any order.
+
+![Four relays drawing power from separate colony grids](starfall/heliosgrid.png)
+
+## How to start the ring
+
+1. Commission a second ship of the class shown on a relay. **Open Starport** takes you there.
+2. Use **Mine fleet** for the two designated asteroids. Each relay needs 32,768 units of each ore. You need both the ore in storage and that many unspent cuts on the matching asteroid. Ships and relays draw from the same record.
+3. Select **Prepare parts** for 16 anchors and 32 matrices. **Install relay** spends all four stacks. The four relays together consume 262,144 ore, 64 anchors and 128 matrices.
+4. In **Colony grids**, check each original landing pad. Connect a depot within 320 cells. Allow an extra 4,096 W at each one. A fully upgraded solar outpost has enough headroom if the panels are clear and the grid has no large competing loads.
+5. Select **Start synchronized power**. At full supply it takes one minute. Progress follows the weakest grid. All four keep drawing power, so pause the project to repair a shortage. A missing depot pauses the project automatically. You keep the completed work.
+
+You can visit the original pads with **View colony** even if you have charted another system. Select a colony and use **Power forecast** to check the grid. A struggling colony can switch to a stronger local depot. The selection and progress survive a save.
+
+![Ring output after the last ship upgrades](starfall/heliosonline.png)
+
+## What each ship does
+
+Select a ship in **Ring output** to plan its next rank. At rank eight you get these limits.
+
+- **Freight carrier** pays for 12,288 cuts per pack.
+- **Deep prospector** lets each of the twelve crews field 8,192 drones. It also searches farther for the next deposit.
+- **Survey sailship** doubles solar collection. With the first restored system you get three times the original output. With nine restored systems the total reaches four times the original output.
+- **Stellar forge** can run eight batches per tick on a fully powered machine that takes one tick per recipe.
+
+**Start overdrive** opts into parallel production. One spare pack buys 256 additional batches across the factory. The first batch on each machine runs normally. You pay for every ingredient and need space for every output. A blocked machine spends no extra credit. Unused credit is kept when you switch off overdrive or save.
+
+Keep a repeating cell pack order running with input mining enabled. Overdrive and depot service then leave two extra packs for the refinery above your personal reserve. This prevents them from using the last fuel needed to obtain the next load of raw materials.
+
+![The ring in the sky over the home Hub](starfall/heliossky.png)
+
+## Reproduce the large tests
+
+```sh
+make check
+build/check Helios
+TIMTECH_HELIOS=1 build/check Mill
+TIMTECH_HELIOS=boost build/check Mill
+TIMTECH_HELIOS=1 build/check Settlement
+```
+
+These are equipped late-game tests on seed 2177. The first test starts with the first system restored, rank-two ships, drones and supplies. Eight crews mine all four relay bills. It checks duplicate payment, a full outage, partial power, losing a depot, switching to another grid, saving, loading and charting a new system. A separate production check counts paid batches and remaining credit. The [foundry](mill.md) and [mining](settlement.md) runs start with a working ring.

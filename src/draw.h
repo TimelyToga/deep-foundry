@@ -30,7 +30,7 @@ void line(Canvas *c,int x,int y,int x1,int y1,Color color);
 void disk(Canvas *c,int x,int y,int r,Color color);
 void ring(Canvas *c,int x,int y,int r,Color color);
 void glow(Canvas *c,int x,int y,int r,Color color,int opacity);
-void sky(Canvas *c,Pos left,Pos top,uint32_t seed,double seconds,float night,int region,bool twin);
+void sky(Canvas *c,Pos left,Pos top,uint32_t seed,double seconds,float night,int region,bool twin,bool ring_online);
 void draw_hub(Canvas *c,int x,int y,int tier,double seconds,bool complete);
 void machine_art(Canvas *c,int kind,int x,int y,int size,int dir,int level,double seconds,bool running,Id cargo);
 void icon(Canvas *c,int id,int x,int y,int size);

@@ -59,6 +59,9 @@ static void chart(App *a,Rect r){
         if(port_open(g))port_view(a,a->tab);else crown_view(a,-1);
         return;
     }
+    if(!p->sandbox&&dawn_stars(g)&&w>=540&&button(a,(Rect){x+217,y,91,34},"Helios",GOLD,false)){
+        helios_view(a,a->tab);return;
+    }
     if(d->system>0){
         int step=a->in.ctrl?100:a->in.shift?10:1;
         int old=a->selected;
