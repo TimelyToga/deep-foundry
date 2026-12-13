@@ -22,14 +22,14 @@ On a Mac with the development libraries installed, run `make app` and open `buil
 
 The first age teaches firing, smelting and casting. Steam opens the first production lines. Industrial power, chemistry and electronics lead to field construction, fusion, fold gates and the shipyard. The campaign has eight Hub deliveries, a 64-node technology tree including the starting node, 545 recipes and 52 building types. After the signal, build four sets of sixteen orbital modules, finish eight sections of the Crown and launch four classes of interstellar ships.
 
-- **G** shows the next paid step. **Plan trips** estimates what you still need for the age. Pin a material to track a larger haul. **C** can queue an entire chain. The queue reserves inputs, uses available machines and returns unused materials on cancellation.
+- **G** shows the next paid step. **Plan trips** estimates what you still need for the age. When **Trip for 40** appears beside a smaller request, choose it to keep tracking that material through the next few jobs. **C** can queue an entire chain. The queue reserves inputs, uses available machines and returns unused materials on cancellation.
 - **T** opens research. **Tunnel lights** improves storage, reach and drilling. **Courier thrusters** makes deep shafts easier to climb. Both are available before the first delivery.
 - **L** opens ten layouts plus your saved designs. Upgrades cost plates. Expedition blueprints transfer settings and start with empty tanks. Ctrl-click to [send it to a powered depot](docs/fieldwork.md). Hold Shift too to pay for excavation.
 - **U** opens [Supplies](docs/construction.md). Prepare one study, delivery or launch, or fill multiple building plans. With a research bench, **Craft set** combines several missing parts in one paid order. **Inputs** shows missing materials, station requirements and [mining orders](docs/sourcing.md).
-- **J** sets stock targets and tracks eight optional factory projects. Restocking needs a steam assembler, working stations, materials and shipping fuel. Select a stalled order to prepare steam or cell packs.
+- **J** sets stock targets and tracks eight optional factory projects. Restocking needs a steam assembler, working stations, materials and shipping fuel. Click the target to type a quantity, then select **Inputs** to estimate the raw materials. See [how to build 24,576 drones](docs/foundry.md).
 - When drilling fills storage, **E** selects the blocking material. Move it into production, add a field crate or choose **Discard excess** for that material. If a solar array stops, inspect its four strips with **F**. A glass cover keeps shallow rain off the array.
 - **J → Signals** tracks eight field stations. Solve a physical puzzle in each station, pay for the repair and open a return route. Every connection extends all bores.
-- **J → Drones** assigns mining crews to named regions. A crew takes cell packs and power. Drones mine real deposits and deliver to a construction depot. The largest fleet supports [2,048 drones in each of twelve regions](docs/armada.md). Set a fuel reserve in Dispatch to leave packs for personal travel.
+- **J → Drones** assigns mining crews to named regions. A crew takes cell packs and power. Drones mine real deposits and deliver to a construction depot. The largest fleet supports [2,048 drones in each of twelve regions](docs/armada.md). Set a fuel reserve in Dispatch to leave packs for personal travel. Choose **East** or **West** to [continue mining when a deposit runs out](docs/ground.md). Each move costs a spare pack.
 - **N** shows production, blocked machines and power networks. Select a region on **M** to manage part of the fleet. Set drill filters and upgrade or pause groups.
 - **O** launches orbital modules after the Hub receives a reply. They improve solar output at night, bore reach, storage, construction range and station speed.
 - **O → Asteroid belt** opens the [Crown and Starport](docs/starport.md). Each ship needs two mines, manufactured parts and sustained grid power. Complete the Crown to open paid routes between sectors. **Starport → Mine fleet** splits the next ship’s ore order among crews and estimates the additional power and packs.
@@ -60,7 +60,7 @@ The first age teaches firing, smelting and casting. Steam opens the first produc
 | L / Ctrl+C / Ctrl+V | Blueprints, select an area, stamp |
 | Ctrl+Z / Ctrl+Y | Undo / redo construction or sandbox edits |
 | Alt / Tab / H | Show directions, cycle overlays, toggle the grid |
-| Home | Recall to Hub. Research fold gates for travel to marks |
+| Home | Recall to clear ground by the Hub. Research fold gates for travel to marks |
 | P / period / − / + | Pause, step, slow down, speed up |
 | F1 / F2 / F3 / F11 | Help, hide UI, performance counters, fullscreen |
 | F5 / F9 / Esc | Save, load, close panel or pause |
@@ -94,4 +94,4 @@ make screenshots
 
 `make verify` runs the engine tests, synthetic input checks and hidden SDL loops. `make bench` measures simulation and CPU rendering without display presentation or audio. The 20,000-site stress fixture uses real ore, steam, generation and transport with simplified machine footprints. The solar mine uses all building footprints.
 
-For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.5 loads saves from 1.0 through 1.4. It records the destination depot of each flight. Keep a copy before opening an old world if you plan to run the older app again.
+For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.6 loads saves from 1.0 through 1.5. It stores the route and remaining moves of each crew. Keep a copy before opening an old world if you plan to run the older app again.

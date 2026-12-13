@@ -4,6 +4,7 @@
 #include "port.h"
 #include "sourcing.h"
 #include "drones.h"
+#include "landmark.h"
 
 static const char *supply_states[]={"Checking","Gather or handcraft","Stocked","Ordered","Queue or station busy",
     "Station required","Check inputs and reserves","Need a spare cell pack","Need a steam assembler",
@@ -106,6 +107,31 @@ static void bench_panel(App *a,Rect area,const SupplyBill *bill){
     a->bench_review=q.job;
 }
 
+// Inspect a few sites per frame. A large blueprint can cover thousands of
+// unloaded chunks. Stay on the first blocked plan until it gets attention.
+static int blocked_site(App *a,char *why,size_t len){
+    Game *g=a->g;
+    if(!g->plans||g->s.p.sandbox||!g->s.used)return -1;
+    int checked=0;
+    for(int step=0;step<g->s.used&&checked<6;step++){
+        if(a->site_cursor>=g->s.used)a->site_cursor=0;
+        int i=a->site_cursor++;
+        const Building *b=&g->s.buildings[i];
+        if(!b->kind||!b->ghost||!afford(g,machines[b->kind].cost,3,1))continue;
+        // The sim checks far sites during installation. Inspecting the list
+        // must not page in a remote factory while time is paused.
+        const Chunk *page=world_probe(&g->w,div_floor(b->x,CH),div_floor(b->y,CH));
+        if(!page||!page->c)continue;
+        checked++;
+        const char *reason=plan_obstruction(g,b);
+        if(!reason)continue;
+        a->site_cursor=i;
+        snprintf(why,len,"%s   /   %s",machines[b->kind].name,reason);
+        return i;
+    }
+    return -1;
+}
+
 static void automatic(App *a,Rect r,const SupplyBill *bill,int shortages){
     Game *g=a->g;Progress *p=&g->s.p;Canvas *c=&a->screen;
     bool on=p->auto_supply,ready=supply_unlocked(g);
@@ -138,15 +164,22 @@ static void automatic(App *a,Rect r,const SupplyBill *bill,int shortages){
         if(state)snprintf(title,sizeof title,"Auto  /  %s",state);
         if(go!=CLOSED)col=GOLD;
     }
+    int jam=!shortages?blocked_site(a,title,sizeof title):-1;
+    if(jam>=0){
+        const Building *b=&g->s.buildings[jam];
+        go=STATION;col=GOLD;
+        snprintf(info,sizeof info,"X %lld, Y %lld   /   Check the site before building.",(long long)b->x,(long long)b->y);
+    }
     fit(c,x,y,w-336,BOLD,20,col,title);
     fit(c,x,y+29,w-336,REG,17,MUTED,info);
     Rect link={x+w-319,y+4,142,40},switcher={x+w-169,y+4,169,40};
     bool bench=!on&&shortages&&g->placed[B_LAB];
     if(bench&&over(a,link))tip(a,"Craft set","Review a single order for missing parts. The bench uses your available materials and station time.");
     if(bench?action(a,link,"Craft set",GOLD,true):
-       button(a,link,go==CONSTRUCT?"Assembler":go==PACK?"Cell pack":"View queue",BLUE,false)){
+       button(a,link,go==CONSTRUCT?"Assembler":go==PACK?"Cell pack":go==STATION?"Open station":"View queue",go==STATION?GOLD:BLUE,false)){
         if(bench){open_bench(a);return;}
-        if(go==CONSTRUCT)pick_building(a,B_ASSEMBLER);
+        if(go==STATION){open_panel(a,STATION);a->selected=jam;}
+        else if(go==CONSTRUCT)pick_building(a,B_ASSEMBLER);
         else if(go==PACK)pick_item(a,P_BATTERY);
         else{open_panel(a,FABRICATE);a->tab=4;}
         return;
@@ -415,7 +448,7 @@ static void order_bar(App *a,Rect r,int kind,int id,int missing,bool ready){
             select_manifest(g,kind,id);a->sub=0;
             notice(g,CYAN,"List selected. Any paid jobs will finish.");
         }else{
-            p->manifest_auto=!on;p->manifest_mine=0;g->mining_hold=NULL;
+            p->manifest_auto=!on;p->manifest_moves=p->manifest_mine=0;g->mining_hold=NULL;
             g->manifest_recipe=-1;g->manifest_status=D_IDLE;
             notice(g,CYAN,"%s",on?"Order stopped. Paid jobs will finish.":"Stations will prepare this list once. Confirm the final payment yourself.");
         }
@@ -534,20 +567,25 @@ static void input_source(App *a,Rect r,const SourceRow *row,int kind,int id){
         int crew=-1;
         for(int i=0;i<MAX_MARKS;i++)
             if(g->s.p.wings[i].drones&&mined(g->s.p.wings[i].raw)==part){crew=i;break;}
-        snprintf(info,sizeof info,"%s    /    %lld, %lld",belt?asteroids[id].name:"Known deposit",(long long)site.x,(long long)site.y);
+        Point view=site;
+        bool known=belt||drill_site(g,part,site,&view);
+        snprintf(info,sizeof info,"%s    /    %lld, %lld",belt?asteroids[id].name:known?"Deposit":"Scout nearby",(long long)view.x,(long long)view.y);
         fit(c,x,y+77,w,BOLD,19,CYAN,info);
         if(crew>=0)snprintf(info,sizeof info,"Crew %02d    /    %s    /    %d drones",crew+1,wing_states[g->wing_status[crew]],g->s.p.wings[crew].drones);
         else if(row->incoming&&!row->missing)snprintf(info,sizeof info,"Check the depot for the incoming load.");
-        else snprintf(info,sizeof info,"Check for ore before travelling. Veins can run dry.");
+        else if(!belt&&g->s.p.ground_radius[part])
+            snprintf(info,sizeof info,"Drones resume at X %lld, Y %lld.",(long long)site.x,(long long)site.y);
+        else snprintf(info,sizeof info,"%s",known?"Check for ore before travelling. Veins can run dry.":"Known site depleted. Check the Guide for alternatives.");
         fit(c,x,y+106,w,REG,17,MUTED,info);
         if(button(a,go,"View site",BLUE,false)){
-            select_tool(a,DRILL,0);focus_camera(a,site.x,site.y);return;
+            select_tool(a,DRILL,0);focus_camera(a,view.x,view.y);return;
         }
         if(crew>=0){
             if(action(a,next,"View crew",CYAN,true))choose_wing(a,crew,0);
         }else if(row->missing&&row->drone&&unlocked(g,T_DRONES)){
             if(action(a,next,"Send drones",GOLD,true)){
-                int mark=belt?belt_mark(g,id,true):guide_mine(g,site,part,true);
+                Point mine=ground_origin(g,part,known?view:site);
+                int mark=belt?belt_mark(g,id,true):guide_mine(g,mine,part,true);
                 if(mark<0){open_panel(a,SURVEY);notice(g,GOLD,"Free a waypoint to mark this mine.");}
                 else mine_lot(a,mark,part,row->missing);
             }
@@ -603,8 +641,18 @@ static void mining_option(App *a,Rect r,int kind){
     snprintf(info,sizeof info,"Up to %d drones per crew. One cell pack pays for %d cuts.",min_i(32,wing_limit(g)),wing_pack(g));
     fit(c,x,y+32,w,REG,17,MUTED,info);
     fit(c,x,y+55,w,REG,17,on&&g->mining_hold?GOLD:MUTED,on&&g->mining_hold?g->mining_hold:"Crews use depot power and return after delivery.");
-    int half=(w-8)/2,bottom=r.y+r.h-50;
-    Rect mode={x,bottom,half,38},toggle={x+half+8,bottom,w-half-8,38};
+    int third=(w-12)/3,bottom=r.y+r.h-50;
+    Rect mode={x,bottom,third,38},move={x+third+6,bottom,third,38};
+    Rect toggle={move.x+third+6,bottom,w-2*third-12,38};
+    // Set a per-crew limit before spending any packs. Existing crews keep
+    // their original limits, including after the order is switched off.
+    const int choices[]={0,4,-4,16,-16,64,-64};
+    const char *labels[]={"Stay here","East 4","West 4","East 16","West 16","East 64","West 64"};
+    int selected=0;
+    for(int i=1;i<COUNT(choices);i++)if(choices[i]==p->manifest_moves)selected=i;
+    if(button(a,move,labels[selected],GOLD,p->manifest_moves!=0))
+        p->manifest_moves=choices[(selected+1)%COUNT(choices)];
+    if(over(a,move))tip(a,"Ground travel per new crew","Each new Guide crew can move that many times after depletion. Moves cost one spare pack each. Active crews keep their limit. Named pins stay put.");
     if(on){
         if(button(a,mode,p->manifest_mine==2?"Min. 128":"Exact amount",BLUE,false))
             p->manifest_mine=3-p->manifest_mine;
@@ -707,8 +755,46 @@ static void age_inputs(App *a,Rect area){
     }
 }
 
+void review_stock(App *a,int recipe,int target){
+    if(recipe<0||recipe>=recipe_count||!recipes[recipe].machine||target<1||target>100000000)return;
+    open_panel(a,SUPPLIES);
+    a->focus=3;a->recipe=recipe;a->qty=target;
+}
+static void stock_inputs(App *a,Rect r){
+    Game *g=a->g;Canvas *c=&a->screen;SupplyBill bill;Sourcing src;
+    int x=r.x,y=r.y,w=r.w,h=r.h,left=w*56/100,ri=a->recipe,n=a->qty;
+    if(!order_bill(g,ri,n,&bill)){open_panel(a,DISPATCHER);return;}
+    const Recipe *q=&recipes[ri];Id id=q->out.id;
+    sourcing(g,&bill,&src);
+    char s[192];
+    if(button(a,(Rect){x,y,150,35},"<  Stock orders",CYAN,false)){pick_order(a,ri,n);return;}
+    snprintf(s,sizeof s,"%s   /   Target %d",name_of(id),n);
+    fit(c,x+165,y+3,left-170,BOLD,21,WHITE,s);
+    snprintf(s,sizeof s,"%s    /    %d per batch",machines[q->machine].name,q->out.n);
+    fit(c,x,y+48,left-5,BOLD,19,GOLD,s);
+    fit(c,x,y+76,left-7,REG,16,src.partial?GOLD:MUTED,src.partial?
+        "Partial estimate. Check Sources for missing inputs.":"Estimates change with batch size. Shipping and power cost extra.");
+    input_table(a,(Rect){x,y+110,left,h-110},&src);
+    const SourceRow *row=src.count?&src.rows[0]:NULL;
+    for(int i=0;i<src.count;i++)if(src.rows[i].id==a->detail)row=&src.rows[i];
+    a->detail=row?row->id:0;
+    Rect side={x+left+15,y,w-left-15,h-186};
+    input_source(a,side,row,0,0);
+    if(a->panel!=SUPPLIES)return;
+    Rect summary={side.x,y+h-174,side.w,174};
+    panel_box(c,summary,UI_SHEET,UI_EDGE);
+    int xx=summary.x+15,yy=summary.y+14,ww=summary.w-30;
+    icon(c,id,xx,yy,36);
+    fit(c,xx+48,yy,ww-48,BOLD,20,WHITE,name_of(id));
+    snprintf(s,sizeof s,"%d stored    /    %d queued    /    %d short",inventory(g,id),bill.pending[id],shortfall(g,&bill,id));
+    fit(c,xx+48,yy+25,ww-48,REG,16,MUTED,s);
+    bar(c,(Rect){xx,yy+57,ww,6},(float)(n-shortfall(g,&bill,id))/n,GREEN);
+    fit(c,xx,yy+74,ww,REG,16,MUTED,"Review the target in Dispatch before placing an order.");
+    if(button(a,(Rect){xx,yy+105,ww,40},"Review target",GOLD,false))pick_order(a,ri,n);
+}
 void supply_panel(App *a,Rect area){
     Game *g=a->g;Progress *p=&g->s.p;
+    if(a->focus==3){stock_inputs(a,area);return;}
     if(p->sandbox){construction(a,area);return;}
     int kind=a->sub?a->sub:p->manifest_kind,id=a->sub?a->selected:p->manifest_id;
     bool showing=kind&&!a->tab;

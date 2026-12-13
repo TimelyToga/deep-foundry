@@ -2,11 +2,19 @@
 
 ## Gather for the rest of an age
 
-From **Steam & bloom** onward, open **Guide → Plan trips** for your current age. Select a deposit to track a quantity that fits in your pack. **End trip** returns to the usual Guide steps. Starting a trip does not spend stock or send drones.
+From **Steam & bloom** onward, open **Guide → Plan trips** for your current age. Select a deposit to track a quantity that fits in your pack. **End trip** returns to the usual Guide steps. Starting a trip does not spend stock or send drones. The main Guide also offers **Trip for** when a larger haul will help. The number on the first button covers the immediate task. In Dispatch, **Age** sets a new one-time mining order to the forecast, up to the space available.
 
 For example, iron research calls for four Hematite. At the start of Steam, with an empty pack and no new stations, the forecast suggests **52 Hematite**. That includes the four for research and enough ore to make iron and steel for later work. If you gather seven, 45 remain. Washing ore or using another recipe can change the amount.
 
 The forecast combines unpaid studies, the Hub delivery, one of each missing workshop recommendation, and the standard processing stations introduced in this age. It includes a research bench if you still need one. It assumes access to earlier workshops and recipes through the end of this age, including those you have yet to unlock. It leaves active Dispatch targets and personal cell packs in reserve. Extra machines, upgrades, and operating fuel are outside the estimate.
+
+## Estimate a stock order
+
+In **J → Stock orders**, select a recipe. Click the quantity, type a target and press Enter. Select **Inputs** to see what is missing for that target. The list includes stored and queued goods. It uses your chosen recipe for the final product. The photon foundry, for example, makes twelve survey drones per batch and the steam assembler makes four. The two factories require different materials.
+
+![The materials for a 24,576-drone stock target](starfall/stockinputs.png)
+
+The list estimates a whole production run. Actual jobs can use smaller batches or different intermediate recipes as supplies change. Check the [measured factory run](foundry.md) for the materials consumed by one complete order. Allow extra fuel for shipping and drilling.
 
 ## Gather for one order
 
@@ -14,7 +22,7 @@ Open **Supplies → Inputs** for the current construction bill or selected miles
 
 For example, suppose you need two glass and four glass vials, starting with none of either. A kiln makes four glass per batch. Two go directly to the bill and the other two make the four vials. The glass batch needs three sand and one charcoal. If you have no charcoal, gather three wood and one water to make six. You will have five charcoal left over.
 
-- **Mining locations** are the Guide’s original planet landmarks. Deposits can run out. The list does not scan the planet, create chunks or confirm that a depot is in reach. Drones also need research, power, cell packs and a suitable drill grade.
+- **Mining locations** start with known landmarks. An automatic Guide crew remembers its last paid move for that material. For hand drilling the Guide can point to a nearby remaining deposit in loaded terrain or suggest scouting. Drones also need research, power, cell packs, a depot in range and a suitable drill grade.
 - **Research and stations** identify where the estimate stops. Unlock the recipe or bring the station online to see the ingredients below that step. **Manual crafting** includes orders for a byproduct that Dispatch cannot request directly.
 - **Mining orders** count the undelivered balance of each one-time lot, including its loaded drones. Multiple crews maintaining stock share the largest target. Open-ended crews, paused crews and exhausted mines count only cargo already on board. Orders can stall. Cargo waiting in a powered depot counts once while it transfers to the pack.
 - **Reserves** protect cell packs and active Dispatch targets from ingredient use. Construction also leaves personal packs alone for machines and site clearance. A milestone can use the packs named in its final payment. The estimate does not include the energy cost of future shipments or flights.
@@ -29,7 +37,7 @@ After **Quantum memory**, select a project in Supplies and choose **Order once �
 
 - **Exact amount** orders the remaining estimate. Click to switch to **Min. 128** for large supply chains. This takes at least 128 units per ground run when storage permits. Asteroid quotas remain exact.
 - **Stop mining** stops new mining runs. **Stop order** stops both new runs and new station jobs. Paid jobs and assigned crews finish. Open Dispatch to pause or recall a crew.
-- Each crew needs a powered depot near the mine. Shortages can change as batches finish. If a deposit is empty, make a new region in Survey. Naming a Guide waypoint keeps the order from moving it.
+- Each crew needs a powered depot near the mine. Shortages can change as batches finish. Choose **East** or **West** on the Inputs screen to let each new Guide crew [move past exhausted deposits](ground.md). The limit applies to each crew. Each move spends one spare cell pack. Named waypoints stay in place unless you order them to move in Dispatch.
 - Confirm the final payment yourself when the cargo is ready. Stock can still go to another project before payment.
 
 ## How the estimate works

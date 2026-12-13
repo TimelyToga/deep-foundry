@@ -21,6 +21,11 @@ void restore_wing_depots(Game *g,const int docks[MAX_MARKS]);
 const char *wing_assign(Game *g,int i,Id raw,int drones,int goal); // NULL success, drones = new total, requires an active, non-point mark. May change target when cargo is empty.
 const char *wing_order(Game *g,int i,Id raw,int drones,int goal,bool once);
 int guide_mine(Game *g,Point site,Id raw,bool create);
+enum { MAX_GROUND_MOVES=64 };
+Point ground_origin(const Game *g,Id raw,Point fallback);
+bool ground_region(const Game *g,int i);
+bool ground_next(const Game *g,int i,int moves,Point *out);
+const char *wing_roam(Game *g,int i,int steps); // signed remaining moves, east positive
 int wing_belt(const Game *g,int i,Id raw,Pos *sector);
 int wing_destination(const Game *g,int i,Pos *sector); // next free mine, even if out of range
 const char *wing_recall(Game *g,int i); // returns drones and cargo to pack if space permits

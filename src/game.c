@@ -63,12 +63,17 @@ int reach(Game *g){
     return g->s.p.sandbox?8192:116+24*unlocked(g,T_HARVEST)+45*unlocked(g,T_NETWORK)+170*unlocked(g,T_DRONES)+340*unlocked(g,T_FIELD)+96*g->s.p.orbital[2]+64*project_done(g,1);
 }
 static bool clear_robot(World *w,double x,double y);
+static bool landing(World *w,Pos *x,Pos *y);
 bool travel(Game *g,Pos x,Pos y){
     Progress *p=&g->s.p;
     if(llabs(x)>LIMIT-8192||llabs(y)>LIMIT-8192)return false;
     if(!p->sandbox){
         bool home=x==38&&y==0;
         if(!home&&!unlocked(g,T_TELEPORT)){notice(g,0xf6b56e,"Research fold gates to travel to marks");return false;}
+        if(home&&g->w.terrain==PLANET&&!landing(&g->w,&x,&y)){
+            notice(g,0xff9167,"No clear landing near Hub   /   Leave a cool ledge by the surface");
+            return false;
+        }
         if(!clear_robot(&g->w,x,y)){
             int lift=1;while(lift<=96&&!clear_robot(&g->w,x,y-lift))++lift;
             if(lift>96){notice(g,0xff9167,"Landing zone blocked");return false;}
@@ -312,12 +317,12 @@ uint32_t excavation_cost(Game *g,int sites){
     int total=max_i(0,old+bound(sites,0,MAX_BUILDINGS));
     return (total+pack-1)/pack - (max_i(0,old)+pack-1)/pack;
 }
-static const char *check_dig(Game *g,int kind,Pos x,Pos y,bool local){
+static const char *check_dig(Game *g,int kind,Pos x,Pos y,bool local,const Building *plan){
     x=snap(x);y=snap(y);
     if(g->s.p.sandbox||!unlocked(g,T_ROBOTICS))return "Research robotics first";
     const char *why=permitted(g,kind,x,y);
     if(why)return why;
-    if(building_at(g,x,y))return "Occupied";
+    if(building_at(g,x,y)!=plan)return "Occupied";
     if(local&&hypot(x+8-g->s.bot.x,y+8-g->s.bot.y+8)>reach(g))return "Out of reach";
     bool blocked=false;
     Chunk *ch=at(&g->w,x,y);
@@ -331,7 +336,7 @@ static const char *check_dig(Game *g,int kind,Pos x,Pos y,bool local){
     return blocked?NULL:"Already clear";
 }
 const char *can_excavate(Game *g,int kind,Pos x,Pos y){
-    return check_dig(g,kind,x,y,true);
+    return check_dig(g,kind,x,y,true,NULL);
 }
 const char *check_plan_site(Game *g,int kind,Pos x,Pos y,bool allow_cut,bool *needs_dig){
     x=snap(x);y=snap(y);
@@ -340,7 +345,7 @@ const char *check_plan_site(Game *g,int kind,Pos x,Pos y,bool allow_cut,bool *ne
     Roof roof;
     const char *why=footprint(g,kind,x,y,&roof);
     if(!why||!allow_cut)return why;
-    why=check_dig(g,kind,x,y,false);
+    why=check_dig(g,kind,x,y,false,NULL);
     *needs_dig=!why;
     return why;
 }
@@ -360,45 +365,86 @@ Building *plan_excavation(Game *g,int kind,Pos x,Pos y,int dir,int level){
     if(can_excavate(g,kind,x,y))return NULL;
     return queue_plan_site(g,kind,x,y,dir,level,true);
 }
+// The site is already reserved. Keep the original plan, settings and bill.
+// Only the normal construction pass may dig, collect or spend anything.
+const char *order_clearance(Game *g,Building *b,bool commit){
+    if(!b||!b->kind||!b->ghost||excavating(b))return "Choose an unexcavated plan";
+    const char *why=check_dig(g,b->kind,b->x,b->y,!unlocked(g,T_DRONES),b);
+    if(why)return why;
+    Roof roof;
+    if(!footprint(g,b->kind,b->x,b->y,&roof))return "Already clear";
+    if(commit){b->target=1;b->progress=0;g->excavations++;}
+    return NULL;
+}
 // Preflight a full tile before digging. Any shortage leaves the terrain, pack,
 // and fuel unchanged. The paid machine casing replaces the excavated cells
 // immediately, so a river cannot refill the site between actions.
-static bool cut_site(Game *g,Building *b){
-    if(!unlocked(g,T_ROBOTICS))return false;
-    Chunk *ch=at(&g->w,b->x,b->y);if(!ch)return false;
+static Id survey_cut(Game *g,const Building *b,int *count,Id *items,int *n,Id *obstacle){
+    Chunk *ch=at(&g->w,b->x,b->y);if(!ch)return MAT_COUNT;
     Cell *site=ch->c+index_in(b->x,b->y);
-    int count[MAT_COUNT]={0};Id items[TILE*TILE];int n=0;
-    bool blocked=false;
-    b->progress=0;
     for(int j=0;j<TILE;j++)for(int i=0;i<TILE;i++){
         Id raw=site[j*CH+i].id;
         if(!raw)continue;
-        if(!diggable(raw,rank_of(g))){b->progress=MAT_COUNT;return false;}
-        blocked|=needs_cut(raw);
+        if(!diggable(raw,rank_of(g))){*obstacle=raw;return MAT_COUNT;}
+        if(needs_cut(raw)&&(!*obstacle||*obstacle==M_WATER))*obstacle=raw;
         Id id=mined(raw);
-        if(!count[id]++)items[n++]=id;
+        if(!count[id]++)items[(*n)++]=id;
     }
-    if(!blocked)return true;
+    if(!*obstacle||!excavating(b))return 0;
     Progress *p=&g->s.p;
-    if(!p->excavation_credit&&!automation_stock(g,P_BATTERY)){b->progress=P_BATTERY;return false;}
-    for(int i=0;i<n;i++){
-        Id id=items[i];
-        int space=free_space(g,id);
-        if(space<count[id]&&!p->discard_excess[id]){
-            b->progress=id;
-            if(!g->full_warning){
-                notice(g,0xffc575,"Plans waiting for %s space. Manage excess in Pack.",name_of(id));
-                g->full_warning=210;
-            }
-            return false;
-        }
-        count[id]=min_i(count[id],space);
-    }
     // The machine's bill may also contain a cell pack.
     int packs=0;
     for(int i=0;i<3;i++)if(machines[b->kind].cost[i].id==P_BATTERY)packs+=machines[b->kind].cost[i].n;
+    if(!p->excavation_credit)packs++;
+    if(automation_stock(g,P_BATTERY)<packs)return P_BATTERY;
+    for(int i=0;i<*n;i++){
+        Id id=items[i];
+        int space=free_space(g,id);
+        if(space<count[id]&&!p->discard_excess[id])return id;
+        count[id]=min_i(count[id],space);
+    }
+    return 0;
+}
+const char *plan_obstruction(Game *g,const Building *b){
+    return plan_status(g,b,NULL);
+}
+const char *plan_status(Game *g,const Building *b,Id *shortage){
+    if(shortage)*shortage=0;
+    if(!b||!b->kind||!b->ghost||g->s.p.sandbox)return NULL;
+    const char *error=permitted(g,b->kind,b->x,b->y);
+    if(error)return error;
+    if(!excavating(b)){
+        Roof roof;
+        if(!footprint(g,b->kind,b->x,b->y,&roof))return NULL;
+    }else if(!unlocked(g,T_ROBOTICS))return "Research Servo control";
+    int count[MAT_COUNT]={0},n=0;Id items[TILE*TILE],obstacle=0;
+    Id hold=survey_cut(g,b,count,items,&n,&obstacle);
+    if(shortage&&hold!=MAT_COUNT)*shortage=hold;
+    static _Thread_local char reason[96];
+    if(hold==MAT_COUNT){
+        if(!obstacle)return "Site unavailable";
+        if(obstacle==M_FRAME)return "Blocked by machine casing";
+        snprintf(reason,sizeof reason,"%s needs drill grade %d",name_of(obstacle),mat[obstacle].hardness);
+    }else if(hold==P_BATTERY)return "Need a cell pack above reserve";
+    else if(hold)snprintf(reason,sizeof reason,"Make room for %s",name_of(hold));
+    else if(obstacle&&!excavating(b))snprintf(reason,sizeof reason,"Blocked by %s",name_of(obstacle));
+    else return NULL;
+    return reason;
+}
+static bool cut_site(Game *g,Building *b){
+    if(!unlocked(g,T_ROBOTICS))return false;
+    int count[MAT_COUNT]={0},n=0;Id items[TILE*TILE],obstacle=0;
+    b->progress=survey_cut(g,b,count,items,&n,&obstacle);
+    if(b->progress){
+        if(b->progress<MAT_COUNT&&!g->full_warning){
+            notice(g,0xffc575,"Plans waiting for %s space. Manage excess in Pack.",name_of(b->progress));
+            g->full_warning=210;
+        }
+        return false;
+    }
+    if(!obstacle)return true;
+    Progress *p=&g->s.p;
     if(!p->excavation_credit){
-        if(automation_stock(g,P_BATTERY)<=packs){b->progress=P_BATTERY;return false;}
         p->amount[P_BATTERY]--;p->excavation_credit=excavation_batch(g);
     }
     p->excavation_credit--;p->cleared_sites++;
@@ -604,6 +650,40 @@ static bool clear_robot(World *w,double x,double y){
     }
     return true;
 }
+// A player often drills straight through the default recall point. Pick solid
+// footing in the Hub area first. Never dig out a landing or cover the shaft.
+static bool footing(World *w,Pos x,Pos y){
+    int support=0;
+    for(int i=-3;i<=3;i++){
+        Cell c=read_cell(w,x+i,y);
+        bool firm=rigid(c.id)&&blocking(c.id)&&!has(c.id,HOT|TOXIC)&&c.t>=-65&&c.t<=170;
+        if(firm)support++;
+        if(!i&&!firm)return false;
+    }
+    if(support<4)return false;
+    for(int j=1;j<=15;j++)for(int i=-3;i<=3;i++){
+        Cell c=read_cell(w,x+i,y-j);
+        if(blocking(c.id)||has(c.id,HOT|TOXIC)||c.t>170||c.t< -65||
+           c.id==M_ACID||c.id==M_NEGATIVE||mat[c.id].state==LIQUID)return false;
+    }
+    return true;
+}
+static bool landing(World *w,Pos *x,Pos *y){
+    // Prefer the standard pad. Search by distance so a neighbouring ledge
+    // wins over a landing partway down a deep shaft or on an orbital base.
+    for(int ring=0;ring<=96;ring++){
+        for(int dy=-min_i(ring,50);dy<=min_i(ring,26);dy++){
+            int dx=ring-abs(dy);
+            if(dx>53)continue;
+            for(int side=-1;side<=1;side+=2){
+                Pos u=38+side*dx;
+                if(footing(w,u,dy)){*x=u;*y=dy;return true;}
+                if(!dx)break;
+            }
+        }
+    }
+    return false;
+}
 static void motion(Game *g,int ax,int ay,bool thrust){
     Robot *b=&g->s.bot;World *w=&g->w;Progress *p=&g->s.p;
     if(b->damage)b->damage--;
@@ -688,7 +768,9 @@ static void motion(Game *g,int ax,int ay,bool thrust){
     if(fabs(b->x)<52&&fabs(b->y)<42)b->hp=(float)fmin(100,b->hp+.75);
     if(b->hp<=0){
         int n=min_i(12,p->amount[M_CU]);p->amount[M_CU]-=n;
-        warp(g,38,0);b->hp=65;notice(g,0xff9578,"Emergency rebuild at Hub  /  -%d copper",n);
+        Pos x=38,y=0;
+        if(w->terrain==PLANET)landing(w,&x,&y);
+        warp(g,x,y);b->hp=65;notice(g,0xff9578,"Emergency rebuild at Hub  /  -%d copper",n);
     }
 }
 static void weather(Game *g){

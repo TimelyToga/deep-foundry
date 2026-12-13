@@ -3,6 +3,7 @@
 #include "drones.h"
 #include "procure.h"
 #include "sourcing.h"
+#include "landmark.h"
 
 // The HUD and the field guide use the same instruction. Recompute it from
 // stock on hand, so trade, refunds, automation and different build orders
@@ -10,22 +11,12 @@
 enum Task { GATHER, MAKE, BUILD_STATION, STUDY, DISPATCH, WAIT_JOB, WAIT_TECH, INSPECT, LOOKUP, ORBITAL };
 typedef struct {
     enum Task kind;
-    int index, amount, chain, batches, focus, build;
-    bool recursive;
+    int index, amount, chain, batches, focus, build, trip;
+    bool recursive,scout,wood_recipe;
     Id item;
-    Point site;
+    Point site,mine;
     char title[72], hint[128], context[128];
 } Step;
-
-static bool source(Id id, Point *site) {
-    if (id == M_SOIL) { *site = (Point){38, 3}; return true; }
-    if (id == M_STONE) { *site = (Point){22, 58}; return true; }
-    if (id == M_DEEPSTONE || id == M_CORESTONE || id == M_RIFTSTONE) {
-        *site = (Point){0, depths[mat[id].hardness] + 122};
-        return true;
-    }
-    return terrain_source(id, site);
-}
 
 static int unmet(Game *g, const int req[3]) {
     for (int i = 0; i < 3; i++)
@@ -36,6 +27,12 @@ static int unmet(Game *g, const int req[3]) {
 static int next_tech(Game *g, int age) {
     int t = unmet(g, stages[age].requires);
     if (age == 0 && t && !unlocked(g, T_STUDY)) t = T_STUDY;
+    // Mining crews can collect the deep ores for the shield branch.
+    // Keep a player's selected study ahead of this default suggestion.
+    const Progress *p=&g->s.p;
+    if (age==tech_tier(T_DRONES) && !unlocked(g,T_DRONES) && !unmet(g,techs[T_DRONES].requires)
+        && !g->s.target_tech && (!p->manifest_kind || (p->manifest_kind==MAN_STUDY && p->manifest_id==T_DRONES)))
+        t=T_DRONES;
     for (int n = 0; t && n < TECH_COUNT; n++) {
         int dep = unmet(g, techs[t].requires);
         if (!dep) break;
@@ -80,32 +77,6 @@ static int route(Game *g, Id id) {
     return choice;
 }
 
-// Once a landmark is in view, point at a surviving cell. Read resident
-// chunks only. Opening a menu must never generate or wake distant terrain.
-static Point remaining_site(const World *w,Id id,Point origin) {
-    Pos cx=div_floor(origin.x,CH),cy=div_floor(origin.y,CH);
-    const Chunk *at_mark=world_probe(w,cx,cy);
-    if (!at_mark || !at_mark->c || mined(at_mark->c[index_in(origin.x,origin.y)].id)==id)
-        return origin;
-    int best=128*128;
-    Point site=origin;
-    for (Pos y=cy-2;y<=cy+2;y++) for (Pos x=cx-2;x<=cx+2;x++) {
-        const Chunk *chunk=world_probe(w,x,y);
-        if (!chunk || !chunk->c) continue;
-        int u=(int)(x*CH-origin.x),v=(int)(y*CH-origin.y);
-        int near_x=bound(0,u,u+CH-1),near_y=bound(0,v,v+CH-1);
-        if (near_x*near_x+near_y*near_y>=best) continue;
-        for (int i=0;i<AREA;i++) {
-            if (mined(chunk->c[i].id)!=id) continue;
-            int dx=u+i%CH,dy=v+i/CH,d=dx*dx+dy*dy;
-            if (d>=best) continue;
-            best=d;
-            site=(Point){origin.x+dx,origin.y+dy};
-        }
-    }
-    return site;
-}
-
 const char *binding(App *a,const char *action) {
     for (int i=0;i<settings_key_count();i++) if (!strcmp(action_name(i),action)) {
         const char *key=key_name(a,i);
@@ -128,23 +99,47 @@ static void shaft_hint(App *a,Step *s) {
 }
 static void gather(App *a, Step *s, Point origin) {
     Game *g=a->g;
-    Point site=remaining_site(&g->w,s->item,origin);
+    Point site;
+    s->scout=!drill_site(g,s->item,origin,&site);
+    s->mine=ground_origin(g,s->item,s->scout?origin:site);
+    bool nearby=llabs(site.x-origin.x)<=36&&llabs(site.y-origin.y)<=36;
+    s->wood_recipe=s->item==M_WOOD&&(s->scout||!nearby)&&!g->s.p.sandbox;
     s->kind = GATHER;
     s->site = site;
     snprintf(s->title, sizeof s->title, "Gather %d %s", s->amount, name_of(s->item));
+    if(s->scout){
+        const char *search=NULL;
+        switch(s->item){
+        case M_WOOD: search="Look for tree trunks on the surface or craft 2 Heartwood from 3 Amberwood.";break;
+        case M_RESIN_WOOD: search="Look for orange wood in tall trees on the surface or on floating islands.";break;
+        case M_BARK: case M_LEAF: case M_PETAL: case M_MOSS:
+            search="Search the surface for trees in The Garden or The Murk.";break;
+        case M_WATER: search="Check cave pools below the pond or look for water in Aster Reef.";break;
+        case M_SHARD: search="Look for the broken domes underground or on floating islands.";break;
+        default: break;
+        }
+        if(search)snprintf(s->hint,sizeof s->hint,"No site in view. %s",search);
+        else snprintf(s->hint,sizeof s->hint,"No site in view. Explore sideways near Y %lld. Watch for a new marker.",(long long)site.y);
+        return;
+    }
+    if(s->wood_recipe){
+        snprintf(s->hint,sizeof s->hint,"Drill at X %lld, Y %lld or craft 2 Heartwood from 3 Amberwood.",
+                 (long long)site.x,(long long)site.y);
+        return;
+    }
     const char *line = NULL;
     switch (s->item) {
     case M_CLAY:
-        if (!g->s.target_item && !unlocked(g,T_POTTERY)) {
+        if (nearby && !g->s.target_item && !unlocked(g,T_POTTERY)) {
             if (g->s.bot.x-site.x>reach(g)-8)
                 snprintf(s->hint,sizeof s->hint,"Walk left with %s. Hold left click on red clay. Take 8 extra for a kiln.",
                          binding(a,"Move left"));
-            else snprintf(s->hint,sizeof s->hint,"Hold left click on red clay under the tree. Take 8 extra for a kiln.");
+            else snprintf(s->hint,sizeof s->hint,"Hold left click on the marked red clay. Take 8 extra for a kiln.");
             return;
         }
-        line="Hold left click on the red clay under the small tree.";
+        line="Hold left click on the marked red clay left of the Hub.";
         break;
-    case M_WOOD: line = "Hold left click on the trunk of the small tree left of the Hub."; break;
+    case M_WOOD: line = "Hold left click on the marked wood left of the Hub."; break;
     case M_WATER: line = "Use the drill to collect water from the pond right of the Hub."; break;
     case M_SAND: line = "Drill the gold layer just below the grass, right of the Hub."; break;
     case M_SOIL: line = "Drill the brown soil just under the grass at the Hub."; break;
@@ -153,7 +148,7 @@ static void gather(App *a, Step *s, Point origin) {
     case M_COAL: line = "Drill the dark coal seam under the grass right of the Hub."; break;
     default: break;
     }
-    if (llabs(site.x-origin.x)>36 || llabs(site.y-origin.y)>36) line=NULL;
+    if (!nearby) line=NULL;
     if (unlocked(g,T_DRONES)&&!g->s.p.sandbox&&wing_material(g,s->item))
         snprintf(s->hint,sizeof s->hint,"Drill at X %lld, Y %lld or send drones from the Guide. They need a depot and cell packs.",
                  (long long)site.x,(long long)site.y);
@@ -187,7 +182,7 @@ static bool supplies(Game *g, Shopping *list, const Stack *in, int count, int ba
         amount-=take;
         if (!amount) continue;
         Point site;
-        if (source(id,&site) && diggable(id,g->s.p.tier)) {
+        if (guide_source(id,&site) && diggable(id,g->s.p.tier)) {
             if (!list->gather.id) list->gather.id=id;
             if (list->gather.id==id) list->gather.n+=amount;
             continue;
@@ -390,6 +385,7 @@ void plan_trip(App *a, Id item, int more, Point site) {
     a->trip_goal=inventory(g,item)+extra;
     a->trip_item=item;
     select_tool(a,DRILL,0);
+    drill_site(g,item,site,&site);
     focus_camera(a,site.x,site.y);
     notice(g,CYAN,"Gather %d more %s   /   Guide to stop tracking",extra,name_of(item));
 }
@@ -402,10 +398,10 @@ static int extra_for_trip(Game *g, const Step *s) {
     for(int i=0;i<forecast.count;i++){
         SourceRow *row=&forecast.rows[i];
         if(row->id!=s->item)continue;
-        int more=min_i(row->missing,free_space(g,s->item));
+        int more=min_i(max_i(row->missing,s->trip),free_space(g,s->item));
         return more>s->amount?more:0;
     }
-    return 0;
+    return s->trip;
 }
 
 static Step instruction(App *a) {
@@ -415,13 +411,14 @@ static Step instruction(App *a) {
     int target = g->s.target_item;
     if(a->trip_item&&!target) {
         Point pt;
-        if(source(a->trip_item,&pt)){
+        if(guide_source(a->trip_item,&pt)){
             s.item=a->trip_item;
             s.amount=max_i(0,a->trip_goal-inventory(g,s.item));
             gather(a,&s,pt);
             snprintf(s.context,sizeof s.context,"Supply trip   /   %s",ages[rank_of(g)]);
             snprintf(s.title,sizeof s.title,"%s   /   %d of %d",name_of(s.item),inventory(g,s.item),a->trip_goal);
             if(!free_space(g,s.item))snprintf(s.hint,sizeof s.hint,"Pack full. Build a crate or stop this trip in the Guide.");
+            else if(s.scout||s.wood_recipe)return s;
             else if(s.site.y>g->s.bot.y+reach(g)/2&&a->radius>=3&&!unlocked(g,T_DRONES))
                 shaft_hint(a,&s);
             else snprintf(s.hint,sizeof s.hint,"Gather %d more near X %lld, Y %lld. Press %s to end the trip early.",s.amount,
@@ -430,9 +427,9 @@ static Step instruction(App *a) {
         }
     }
     if (target) {
-        s.item = (Id)target;
+        s.item = target==M_COAL_SEAM?M_COAL:(Id)target;
         Point pt;
-        if (source(s.item, &pt) && g->w.terrain == PLANET) {
+        if (guide_source(s.item, &pt) && g->w.terrain == PLANET) {
             s.amount = 1;
             gather(a, &s, pt);
         } else {
@@ -454,6 +451,7 @@ static Step instruction(App *a) {
     }
     const Stage *stage = &stages[p->tier];
     int tech = p->research ? p->research : next_tech(g, p->tier);
+    bool preparing_drones=tech==T_DRONES;
     int station = 0;
     // Put Dispatch to work as soon as the steam assembler is available.
     // Never delay a ready Hub payment or interrupt a running study.
@@ -538,7 +536,7 @@ static Step instruction(App *a) {
         }
         s.amount -= queued;
         Point pt;
-        if (source(need.id, &pt) && diggable(need.id, p->tier)) { gather(a, &s, pt); break; }
+        if (guide_source(need.id, &pt) && diggable(need.id, p->tier)) { gather(a, &s, pt); break; }
         int id = route(g, need.id);
         if (id < 0) break;
         const Recipe *r = &recipes[id];
@@ -586,7 +584,7 @@ static Step instruction(App *a) {
             Shopping list={0};
             memcpy(list.stock,p->amount,sizeof list.stock);
             if (supplies(g,&list,r->in,4,batches,0) && list.gather.id &&
-                list.gather.n<=free_space(g,list.gather.id) && source(list.gather.id,&pt)) {
+                list.gather.n<=free_space(g,list.gather.id) && guide_source(list.gather.id,&pt)) {
                 s.item=list.gather.id;
                 s.amount=list.gather.n;
                 gather(a,&s,pt);
@@ -601,9 +599,14 @@ static Step instruction(App *a) {
         snprintf(s.title, sizeof s.title, "Find %s", name_of(s.item));
         snprintf(s.hint, sizeof s.hint, "Check the material record for other ways to obtain it.");
     }
-    if (s.kind==GATHER && unlocked(g,T_POTTERY) && !g->s.job_count) {
+    // Leave the rest of this age's ore for the crews once the study finishes.
+    if (s.kind==GATHER && !preparing_drones && unlocked(g,T_POTTERY) && !g->s.job_count) {
         int n=for_age(g,s.item,s.amount);
-        if (n>s.amount) {
+        if (n>s.amount&&p->tier&&!unlocked(g,T_DRONES)) {
+            // The HUD can advance as soon as the current job is paid.
+            // Offer the longer trip separately so opting in pins its total.
+            s.trip=n;
+        } else if (n>s.amount) {
             s.amount=n;
             snprintf(s.title,sizeof s.title,"Gather %d %s",n,name_of(s.item));
             goal=ages[p->tier];
@@ -621,14 +624,14 @@ void guide_hint(App *a, char *label, int llen, char *hint, int hlen, Point *targ
     if (hlen > 0) {
         if (s.kind==BUILD_STATION && (a->tool!=BUILD || a->kind!=s.index))
             snprintf(hint,(size_t)hlen,"Press %s and choose Place machine. Click a clear tile.",binding(a,"Guide"));
-        else if (s.kind==GATHER && a->tool!=DRILL && !a->g->s.p.sandbox) {
+        else if (s.kind==GATHER && !s.scout && a->tool!=DRILL && !a->g->s.p.sandbox) {
             int slot=0;
             while (slot<POINTS && a->bar[slot].tool!=DRILL) slot++;
             if (slot<POINTS) snprintf(hint,(size_t)hlen,"Press %d for the drill. %s",(slot+1)%10,s.hint);
             else snprintf(hint,(size_t)hlen,"Press %s and select the site to equip your drill.",binding(a,"Guide"));
         } else snprintf(hint, (size_t)hlen, "%s", s.hint);
     }
-    if (target) *target = s.site;
+    if (target) *target = s.scout?(Point){LIMIT,LIMIT}:s.site;
 }
 
 // Age selector, shared between the Hub log and the research tree. The small
@@ -702,6 +705,8 @@ static void delivery(App *a,Rect r,int age) {
     int row=(r.h-171-bh)/7;
     y+=48;
     text(c,x,y,BOLD,15,MUTED,"RESEARCH");
+    if(now&&!g->s.p.research&&!g->s.target_item&&!a->trip_item&&next_tech(g,age)==T_DRONES)
+        right_text(c,x+w,y,BOLD,15,GOLD,"Remote construction unlocks mining drones");
     y+=21;
     for (int i=0;i<3;i++,y+=row) {
         tech_link(a,(Rect){x,y,w,row-3},m->requires[i]);
@@ -809,17 +814,34 @@ static void next_action(App *a,Rect r,int age) {
     Rect second={x+first.w+8,first.y,w-8-first.w,bh};
     bool tracked=current && g->s.target_item;
     char name[80];
+    if(s.wood_recipe){
+        // Open the usual recipe preview. The player chooses how much to
+        // convert and confirms the normal paid, timed handcraft order.
+        first.w=(w-16)*38/100;
+        Rect recipe={x+first.w+8,first.y,(w-16)*31/100,bh};
+        second.x=recipe.x+recipe.w+8;
+        second.w=x+w-second.x;
+        if(button(a,recipe,"Wood recipe",CYAN,false)){
+            int i=recipe_for(g,M_WOOD,false);
+            if(i>=0){
+                pick_recipe(a,i);
+                a->qty=bound(1+(s.amount-1)/recipes[i].out.n,1,BATCH);
+            }
+            return;
+        }
+    }
     switch (s.kind) {
     case GATHER: {
         bool remote=g->s.p.sandbox || unlocked(g,T_SONAR) ||
                     (fabs(g->s.bot.x-s.site.x)<=190 && fabs(g->s.bot.y-s.site.y)<=140);
-        snprintf(name,sizeof name,"%s  %lld, %lld",remote?"View site":"Look toward",
+        snprintf(name,sizeof name,"%s  %lld, %lld",s.scout?"Scout":remote?"View site":"Look toward",
                  (long long)s.site.x,(long long)s.site.y);
         if (action(a,first,name,GOLD,true)) {
             select_tool(a,DRILL,0);
             focus_camera(a,s.site.x,s.site.y);
         }
-        if (over(a,first)) tip(a,"Survey mark","%s",remote?
+        if (over(a,first)) tip(a,"Survey mark","%s",s.scout?
+            "Search this area. The drill marker appears when the Guide finds a source.":remote?
             "Walk into drill range to collect this material.":
             "Travel closer to see this deposit, or research Echo mapping for a longer view.");
         break;
@@ -868,20 +890,20 @@ static void next_action(App *a,Rect r,int age) {
         if(button(a,second,"End trip",MUTED,false))a->trip_item=0;
     } else if(trip) {
         snprintf(name,sizeof name,"Trip for %d",trip);
-        if(over(a,second))tip(a,"One trip","Track an extra %d units for remaining studies, machines and cargo in this age. This estimate fits the space in your pack.",trip);
+        if(over(a,second))tip(a,"One trip","Track %d more units for studies, machines and cargo in this age. The target stays pinned until you collect enough or end the trip.",trip);
         if(button(a,second,name,CYAN,false))plan_trip(a,s.item,trip,s.site);
     } else if (tracked) {
         if (button(a,second,"Stop tracking",MUTED,false)) g->s.target_item=0;
     } else if (!current) {
         if (button(a,second,"Current age",CYAN,false)) a->age=rank_of(g);
     } else if (s.kind==GATHER&&unlocked(g,T_DRONES)&&!g->s.p.sandbox&&wing_material(g,s.item)) {
-        int m=guide_mine(g,s.site,s.item,false);
+        int m=guide_mine(g,s.mine,s.item,false);
         bool active=m>=0&&g->s.p.wings[m].drones;
         snprintf(name,sizeof name,"%s",m<0?"Manage waypoints":active?"View mining crew":"Send drones");
         if(over(a,second))tip(a,"Mine once","Preview a batch of %d %s. Inactive Guide waypoints are reused. Rename one in Survey to keep it.",s.amount,name_of(s.item));
         if(button(a,second,name,CYAN,false)){
             if(m<0)open_panel(a,SURVEY);
-            else mine_lot(a,guide_mine(g,s.site,s.item,true),s.item,s.amount);
+            else mine_lot(a,guide_mine(g,s.mine,s.item,true),s.item,s.amount);
         }
     } else if (s.build || s.kind==BUILD_STATION) {
         int k=s.build?s.build:s.index;
@@ -977,7 +999,7 @@ static const char *benefit(int tech) {
     case T_MOTORS: return "Move faster on foot. Draw more wire from each copper bar.";
     case T_NETWORK: return "Gain 45 cells of reach, more storage and six Dispatch targets. Cell packs replace steam.";
     case T_SUIT: return "Raise the heat limit from 175 to 700 C and resist toxic gases and cold.";
-    case T_DRONES: return "Gain 170 cells of reach and more storage. Drones build at a distance and make missing parts in Dispatch.";
+    case T_DRONES: return "Gain 170 cells of reach and more storage. Send drones from a powered depot to mine ore with cell packs.";
     case T_QUANTUM: return "Expand storage and Dispatch capacity. Let drones collect missing materials in Supplies.";
     case T_FIELD: return "Extend your reach by 340 cells and build a plasma crucible.";
     case T_GRAVITY: return "Hover when idle, fly farther and move faster. Hold Descend to land.";

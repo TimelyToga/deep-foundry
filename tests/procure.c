@@ -309,6 +309,41 @@ static bool contracted_mining(Game *g){
     return true;
 }
 
+// Keep a real supply order moving after the Guide deposit is empty. The
+// first mine has been cut out. The next block is native, generated terrain.
+static bool roaming_order(Game *g){
+    start(g,PLANET);
+    Progress *p=&g->s.p;
+    memset(p->tech,1,sizeof p->tech);p->tech[T_POTTERY]=0;
+    Point q;
+    CHECK(terrain_source(M_CLAY,&q));
+    for(Pos x=q.x-256;x<q.x+256;x++)
+        for(Pos y=q.y-256;y<q.y+256;y++)
+            if(matter(&g->w,x,y)==M_CLAY)put(&g->w,x,y,cell(M_AIR));
+    for(int i=3;i<=5;i++)rect_cells(&g->w,i*TILE,0,TILE,TILE,M_AIR);
+    CHECK(install(g,B_ASSEMBLER,3)&&install(g,B_DEPOT,4));
+    CHECK(install(g,B_FUSION,5)&&stock_add(first_machine(g,B_FUSION),M_DEUTERIUM,6));
+    gain(g,P_DRONE,8);gain(g,P_BATTERY,8);p->reserve_packs=2;
+    tick_factory(g);
+    CHECK(select_manifest(g,MAN_STUDY,T_POTTERY));
+    p->manifest_auto=p->manifest_mine=1;
+    CHECK(!p->manifest_moves);
+    p->manifest_moves=4;tick_manifest(g);
+    CHECK(p->guide_marks==1&&p->mark_radius[0]==256&&p->ground_moves[0]==4&&p->wing_lot[0]==6);
+    // An unfinished order should remember both its limits and its destination.
+    for(int i=0;i<1400&&p->ground_moves[0]==4;i++)tick_game(g,0,0,false);
+    CHECK(p->ground_moves[0]==3&&g->s.marks[0].x==q.x+512&&inventory(g,P_BATTERY)==7);
+    CHECK(reload(g)&&p->manifest_moves==4&&p->ground_moves[0]==3);
+    for(int i=0;i<4000&&p->manifest_auto;i++)tick_game(g,0,0,false);
+    CHECK(!p->manifest_auto&&!p->manifest_moves&&!p->ground_moves[0]&&!p->wings[0].drones);
+    CHECK(inventory(g,M_CLAY)==6&&inventory(g,P_DRONE)==8&&p->drone_ore==6);
+    Point next=ground_origin(g,M_CLAY,q);
+    CHECK(next.x==g->s.marks[0].x&&next.x>q.x&&next.y==q.y);
+    CHECK(inventory(g,P_BATTERY)==7-(next.x-q.x)/512);
+    CHECK(select_manifest(g,MAN_NONE,0)&&!p->manifest_moves&&research(g,T_POTTERY));
+    return true;
+}
+
 static bool cargo_fuel(Game *g){
     start(g,PLANET);
     Progress *p=&g->s.p;p->won=true;p->tier=TIERS-1;
@@ -369,7 +404,7 @@ static bool cargo_levels(Game *g){
 int test_procure(void){
     Game *g=calloc(1,sizeof *g);
     bool ok=g&&costs(g)&&chain(g)&&limits(g)&&recycling(g)&&seeded(g)&&build_many(g)&&site_limit(g)
-        &&early_study(g)&&milestone_order(g)&&cargo_levels(g)&&contracted_mining(g)&&cargo_fuel(g);
+        &&early_study(g)&&milestone_order(g)&&cargo_levels(g)&&contracted_mining(g)&&roaming_order(g)&&cargo_fuel(g);
     if(g)game_free(g);
     free(g);
     return !ok;

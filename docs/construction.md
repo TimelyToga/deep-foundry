@@ -1,6 +1,6 @@
 # Supplies
 
-Place a blueprint or a machine plan. Press **U** and select **Plans** to see what all unfinished sites need. Select **Shortages** to hide parts already covered.
+Place a blueprint or a machine plan. Press **U** and select **Plans** to see what all unfinished sites need. Select **Shortages** to hide parts already covered. If all parts are ready and the site is blocked, select **Open station** to see the obstruction and [clear it by hand or order excavation](clearance.md).
 
 - **Need** includes materials for unbuilt machines, unpaid upgrade levels and cell packs for [site clearance](automation.md#clear-a-blueprint-site). Select metal plates or cell packs to see the breakdown.
 - **Pack** shows stock you can spend. Ingredients already committed to a job have left your pack.

@@ -1,5 +1,6 @@
 #include "sourcing.h"
 #include "drones.h"
+#include "landmark.h"
 
 enum { MAX_DEPTH=32, MAX_VISITS=8192 };
 typedef struct {
@@ -13,16 +14,6 @@ typedef struct {
     // One-based recipe lists, in catalog order for each product.
     uint16_t first[2][ITEM_COUNT],next[2][MAX_RECIPES];
 } Estimate;
-
-// Use the same permanent marks as the Guide. No chunk lookups or generation.
-static bool landmark(Id id,Point *site){
-    if(id==M_SOIL)*site=(Point){38,3};
-    else if(id==M_STONE)*site=(Point){22,58};
-    else if(id==M_DEEPSTONE||id==M_CORESTONE||id==M_RIFTSTONE)
-        *site=(Point){0,depths[mat[id].hardness]+122};
-    else return terrain_source(id,site);
-    return true;
-}
 
 static int limit(Estimate *e,int64_t n){
     if(n<=INT_MAX)return (int)n;
@@ -51,7 +42,7 @@ static bool online(Estimate *e,const Recipe *r){
 static void index_routes(Estimate *e){
     Game *g=e->g;
     for(Id id=1;id<MAT_COUNT;id++)
-        e->reachable[id]=e->raw[id]=diggable(id,rank_of(g))&&landmark(id,&e->sites[id]);
+        e->reachable[id]=e->raw[id]=diggable(id,rank_of(g))&&guide_source(id,&e->sites[id]);
     for(int i=recipe_count-1;i>=0;i--){
         const Recipe *r=&recipes[i];
         if(e->forecast&&locked(e,r))continue;
@@ -83,6 +74,7 @@ static void index_routes(Estimate *e){
 static int route(Estimate *e,Id id,int n){
     int best=-1,score=-1;
     for(int by=0;by<2;by++)for(int link=e->first[by][id];link;link=e->next[by][link-1]){
+        if(link==e->bill->order_recipe)continue;
         int i=link-1;
         const Recipe *r=&recipes[i];
         int batches=1+(n-1)/(by?r->by.n:r->out.n);
@@ -119,6 +111,7 @@ static void report(Estimate *e,Id id,int n,int kind,int recipe){
         }
         if(kind==SRC_MINE){
             row->site=e->sites[id];
+            if(!e->forecast)row->site=ground_origin(e->g,id,row->site);
             row->drone=wing_material(e->g,id);
         }
     }
@@ -132,7 +125,11 @@ static void expand(Estimate *e,Id id,int n,int depth){
     e->stock[id]-=take;
     n-=take;
     if(!n)return;
-    if(e->raw[id]){
+    // Dispatch specifies the final recipe even when its output can be mined.
+    // Nested ingredients still follow the usual route selection.
+    int choice=depth?0:e->bill->order_recipe;
+    bool pinned=choice>0&&choice<=recipe_count&&recipes[choice-1].out.id==id;
+    if(!pinned&&e->raw[id]){
         report(e,id,n,e->g->w.terrain==PLANET?SRC_MINE:SRC_UNKNOWN,-1);
         return;
     }
@@ -140,8 +137,10 @@ static void expand(Estimate *e,Id id,int n,int depth){
         report(e,id,n,SRC_UNKNOWN,-1);
         return;
     }
-    e->visiting[id]=true;
-    int i=route(e,id,n);
+    // As in plan_job, exclude the selected recipe, but allow a different
+    // recipe for the same item (e.g. boiler steam to refine light oil).
+    e->visiting[id]=!pinned;
+    int i=pinned?choice-1:route(e,id,n);
     if(i<0)report(e,id,n,SRC_UNKNOWN,-1);
     else{
         const Recipe *r=&recipes[i];
@@ -267,6 +266,19 @@ static void estimate(Game *g,const SupplyBill *bill,Sourcing *out,bool forecast)
         out->rows[i]=out->rows[mines];
         out->rows[mines++]=row;
     }
+}
+
+bool order_bill(Game *g,int recipe,int target,SupplyBill *out){
+    memset(out,0,sizeof *out);
+    if(recipe<0||recipe>=recipe_count||target<1||target>100000000)return false;
+    const Recipe *r=&recipes[recipe];
+    if(!r->machine)return false;
+    Id id=r->out.id;
+    out->order_recipe=recipe+1;
+    out->ids[out->count++]=id;
+    out->need[id]=out->priority[id]=target;
+    supply_snapshot(g,out);
+    return true;
 }
 
 void sourcing(Game *g,const SupplyBill *bill,Sourcing *out){

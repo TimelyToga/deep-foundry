@@ -276,6 +276,51 @@ static bool scene(App *a,const char *name){
             tick_manifest(g);
             a->focus=1;
         }
+    }else if(!strcmp(name,"ground")||!strcmp(name,"agelot")||!strcmp(name,"stockinputs")||!strcmp(name,"jam")){
+        Game *g=a->g;
+        drone_scene(a,"wings");
+        if(!strcmp(name,"stockinputs")){
+            g->s.p.tier=TIERS-1;
+            memset(g->s.p.tech,1,sizeof g->s.p.tech);
+            g->s.p.orbital[2]=16;
+            for(int i=1;i<B_COUNT;i++)if(machines[i].name&&machines[i].tech){
+                int x=256+i*16;
+                for(int j=0;j<3;j++){Stack s=machines[i].cost[j];if(s.id)gain(g,s.id,s.n);}
+                rect_cells(&g->w,x,-16,TILE,TILE,M_AIR);
+                Building *b=place(g,i,x,-16,0,false);if(b)b->fraction=100;
+            }
+            for(int i=0;i<recipe_count;i++)if(recipes[i].out.id==P_DRONE&&recipes[i].out.n==12){
+                review_stock(a,i,24576);break;
+            }
+        }else if(!strcmp(name,"jam")){
+            g->s.p.amount[P_DRONE]=0;
+            rect_cells(&g->w,192,-16,TILE,TILE,M_AIR);
+            Building *b=place(g,B_DEPOT,192,-16,0,true);
+            if(!b||!b->ghost)return false;
+            for(int j=0;j<3;j++){Stack s=machines[B_DEPOT].cost[j];if(s.id)gain(g,s.id,s.n);}
+            rect_cells(&g->w,198,-6,7,1,M_OBSIDIAN);g->s.p.auto_supply=1;
+            open_panel(a,SUPPLIES);
+        }else if(!strcmp(name,"ground")){
+            g->s.p.mark_radius[0]=256;
+            if(wing_order(g,0,M_CU_ORE,32,18000,true)||wing_roam(g,0,16))return false;
+            simulate(a,136);choose_wing(a,0,M_CU_ORE);
+        }else{
+            g->s.p.tier=4;
+            for(int i=32;i<TECH_COUNT;i++)g->s.p.tech[i]=i==T_DRONES||i==T_CHIPS||i==T_OPTICS||i==T_ARC;
+            for(int i=0;i<2;i++){
+                int k=i?B_GENERATOR:B_DEPOT;
+                for(int j=0;j<3;j++){Stack s=machines[k].cost[j];if(s.id)gain(g,s.id,s.n);}
+                rect_cells(&g->w,i*TILE,1136,TILE,TILE,M_AIR);
+                Building *b=place(g,k,i*TILE,1136,0,false);
+                if(!b)return false;
+                if(i)stock_add(b,M_OIL,32);
+            }
+            simulate(a,8);
+            g->s.p.amount[P_DRONE]=3;
+            g->s.p.reserve_packs=4;
+            mine_lot(a,3,M_TI_ORE,6);
+        }
+        a->paused=true;
     }else if(!strcmp(name,"workorder")){
         new_game(a,2177,false,PLANET,-1);
         Game *g=a->g;g->s.p.tier=1;
@@ -495,6 +540,8 @@ static void tap_at(App *a,int x,int y){
 }
 #include "../tests/creative_plans.h"
 #include "../tests/experiment_input.h"
+#include "../tests/order_inputs.h"
+#include "../tests/mining_input.h"
 static int orbit_input(App *a){
     Game *g=a->g;
     int w=bound(a->screen.w-92,984,1184),h=bound(a->screen.h-80,616,812);
@@ -685,14 +732,19 @@ static int logistics_input(App *a){
     int pitch=bound((bottom-top-145)/4,50,78);
     VERIFY(scene(a,"inputs"));a->paused=true;
     VERIFY(a->panel==SUPPLIES&&a->focus&&g->s.p.manifest_mine==1);
-    tap_at(a,right-303,bottom-126);
+    int controls=(w-44)-(w-44)*56/100-15;
+    tap_at(a,right-controls*5/6,bottom-126);
     VERIFY(g->s.p.manifest_mine==2);
+    tap_at(a,right-controls/2,bottom-126);
+    VERIFY(g->s.p.manifest_moves==4);
+    tap_at(a,right-controls/2,bottom-126);
+    VERIFY(g->s.p.manifest_moves==-4);
     tap_at(a,right-90,bottom-126);
     VERIFY(!g->s.p.manifest_mine&&g->s.p.manifest_auto);
     tap_at(a,right-90,bottom-126);
     VERIFY(g->s.p.manifest_mine==1);
     tap_at(a,right-90,bottom-40);
-    VERIFY(!g->s.p.manifest_mine&&!g->s.p.manifest_auto&&manifest_valid(g));
+    VERIFY(!g->s.p.manifest_mine&&!g->s.p.manifest_auto&&!g->s.p.manifest_moves&&manifest_valid(g));
     tap_at(a,right-90,bottom-40);
     VERIFY(!g->s.p.manifest_mine&&g->s.p.manifest_auto);
     tap_at(a,x+135,y+16);VERIFY(!a->focus&&!a->tab);
@@ -800,6 +852,8 @@ static int selftest(App *a){
     render(a,.04);
     VERIFY(!circuit_input(a));
     VERIFY(!experiment_input(a));
+    VERIFY(!order_inputs_input(a));
+    VERIFY(!mining_input(a));
     VERIFY(!creative_plans_input(a));
     VERIFY(!orbit_input(a));
     VERIFY(!logistics_input(a));
@@ -820,7 +874,7 @@ int game_diagnostics(App *a,const char *capture,const char *image,const char *ga
             "palette","controls","survey","mine","station","fleet","plans","night","beacon","deep","islands","projects","orders","restock",
             "lab0","lab1","lab2","lab3","lab4","lab5","lab6","lab7","lab8","lab9","scope","traces","casting","monitor","annex","belt0","belt2","belt4","belt7","port1","constellation","circuit","switches","sensor","keys","supplies","manifest","inputs","powerloss","crown","crownready","ring","shipyard",
             "lab10","lab11","lab12","lab13","lab14","lab15","lab16","lab17","lab18","lab19",
-            "workshop","lab20","lab21","lab22","lab23","lab24","lab25","lab26","lab27","lab28","lab29","district","pause","orbit","ending",
+            "workshop","lab20","lab21","lab22","lab23","lab24","lab25","lab26","lab27","lab28","lab29","district","pause","orbit","ending","ground","agelot","stockinputs","jam",
             "portship0","portship1ready","portship2","portship3launch","portship3fleet","outposts","ringdrop","redeploy","rain","covered","cells","workorder","fieldsite",
             "relay0","relay2","relay7","signals","relay2online","drones","wings","working","dronefield"};
         for(int j=0;j<COUNT(scenes);j++){

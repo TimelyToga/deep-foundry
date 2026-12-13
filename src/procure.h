@@ -7,23 +7,26 @@ typedef struct {
     int need[ITEM_COUNT],pending[ITEM_COUNT],priority[ITEM_COUNT];
     Id ids[ITEM_COUNT];
     int count,plates,locked_plates,fuel;
+    int order_recipe; // Dispatch preview only. One-based, zero for automatic selection.
     bool online[B_COUNT],manifest;
 } SupplyBill;
 
 void supply_bill(Game *g,SupplyBill *bill);
+// Add online stations and net queued outputs to an initialized bill.
+void supply_snapshot(Game *g,SupplyBill *bill);
 // Check all outputs of an unstarted automatic job, including byproducts.
 // If it cannot fit, undo both the order and the shipping charge.
 Id check_shipment(Game *g,int jobs,int credit,const SupplyBill *bill);
 // Read-only check for a preview, net of products due before it.
 Id job_overflow(Game *g,const Job *preview);
 static inline int supply_stock(Game *g,const SupplyBill *bill,Id id){
-    return bill->manifest?inventory(g,id):automation_stock(g,id);
+    return bill->manifest||bill->order_recipe?inventory(g,id):automation_stock(g,id);
 }
 // Construction must refill any missing reserve before it can spend a pack.
-// A manual delivery can use held packs. Unrelated plans never order a refill.
+// A manual delivery can use held packs. A Dispatch target includes the reserve.
 static inline int supply_target(Game *g,const SupplyBill *bill,Id id){
     int need=bill->need[id];
-    if(need&&id==P_BATTERY&&!bill->manifest)need+=g->s.p.reserve_packs;
+    if(need&&id==P_BATTERY&&!bill->manifest&&!bill->order_recipe)need+=g->s.p.reserve_packs;
     return need;
 }
 static inline int shortfall(Game *g,const SupplyBill *bill,Id id){

@@ -871,6 +871,7 @@ static void mark_settings(App *a,Rect r){
     if(radius!=p->mark_radius[i]){
         p->guide_marks&=~(1<<i);
         if(radius<512)p->wing_step[i]=0;
+        p->ground_moves[i]=0;
         p->mark_radius[i]=radius;wing_rescan(a->g,i);show_mark(a,i);
     }
     snprintf(buf,sizeof buf,"%d cells",2*radius);

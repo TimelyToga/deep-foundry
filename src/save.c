@@ -21,7 +21,7 @@
  * objects as fixed-size records. The layout signature rejects saves made by
  * an incompatible build before any record is used. */
 enum {
-  SAVE_VERSION = 5,
+  SAVE_VERSION = 6,
   SAVE_MAX_CHUNKS = 100000,
   SAVE_MAX_BYTES = 512 * 1024 * 1024
 };
@@ -339,10 +339,11 @@ bool load_game(Game *g, const char *path) {
   bool initial = h.version == 1 && h.progress_size == offsetof(Progress,mark_radius);
   bool second = h.version == 2 && h.progress_size == offsetof(Progress,belt_ore);
   bool third = h.version == 3 && h.progress_size == offsetof(Progress,wing_power);
-  bool fourth = h.version == 4 && h.progress_size == sizeof(Progress);
+  bool fourth = h.version == 4 && h.progress_size == offsetof(Progress,ground_moves);
+  bool fifth = h.version == 5 && h.progress_size == offsetof(Progress,ground_moves);
   bool current = h.version == SAVE_VERSION && h.progress_size == sizeof(Progress);
   if (!s.ok || memcmp(got_magic, magic, sizeof(magic)) ||
-      (!initial && !second && !third && !fourth && !current) || h.endian != 0x01020304 ||
+      (!initial && !second && !third && !fourth && !fifth && !current) || h.endian != 0x01020304 ||
       h.cell_size != sizeof(Cell) || h.bool_size != sizeof(bool) ||
       h.material_count != MAT_COUNT || h.item_count != ITEM_COUNT ||
       h.tech_count != TECH_COUNT ||
@@ -380,7 +381,7 @@ bool load_game(Game *g, const char *path) {
   record(&s, tmp->s.jobs, (size_t)jobs * sizeof(Job), false);
   record(&s, tmp->s.marks, sizeof(tmp->s.marks), false);
   int docks[MAX_MARKS];
-  if (current) record(&s, docks, sizeof(docks), false);
+  if (current || fifth) record(&s, docks, sizeof(docks), false);
   record(&s, &tmp->s.target_item, sizeof(tmp->s.target_item), false);
   record(&s, &tmp->s.target_tech, sizeof(tmp->s.target_tech), false);
   record(&s, &tmp->s.achievements, sizeof(tmp->s.achievements), false);
@@ -458,7 +459,7 @@ bool load_game(Game *g, const char *path) {
   tmp->silent=g->silent;
   tmp->focus_rx=340;tmp->focus_ry=213;
   rebuild_sites(tmp);
-  if (current) restore_wing_depots(tmp, docks);
+  if (current || fifth) restore_wing_depots(tmp, docks);
   game_free(g);
   *g = *tmp;
   free(tmp);

@@ -128,6 +128,7 @@ static double view_center(const App *a){
     return (a->screen.w+offset)*.5;
 }
 void controls(App *a){
+    if(a->page==RUNNING&&a->panel==DISPATCHER&&stock_input(a))return;
     Input *in=&a->in;
     Game *g=a->g;
     if(a->editing){
@@ -151,6 +152,7 @@ void controls(App *a){
         if(a->ui_off){a->ui_off=false;return;}
         if(a->panel==ORBIT&&a->sub==3)close_outposts(a);
         else if((a->panel==SUPPLIES||(a->panel==ORBIT&&a->sub==2))&&a->modal)a->modal=0;
+        else if(a->panel==SUPPLIES&&a->focus==3)pick_order(a,a->recipe,a->qty);
         else if(a->panel!=CLOSED)open_panel(a,CLOSED);
         else if(a->dragging||a->tool==BUILD||a->tool==SELECT||a->tool==PASTE||a->tool==REMOVE)
             select_tool(a,g->s.p.sandbox?PAINT:DRILL,a->material);
@@ -201,7 +203,7 @@ void controls(App *a){
     if(pressed(a,VIEW))a->overlay=(a->overlay+1)%OVERLAYS;
     if(pressed(a,RECALL)){
         if(g->s.p.sandbox)focus_camera(a,0,0);
-        else if(travel(g,38,0)){a->cam.detached=false;a->cam.x=24;a->cam.y=-13;}
+        else if(travel(g,38,0)){a->cam.detached=false;a->cam.x=g->s.bot.x-14;a->cam.y=g->s.bot.y-13;}
     }
     if(in->scroll&&in->shift)a->radius=bound(a->radius+in->scroll,0,brush_limit(a));
     else if(in->scroll){

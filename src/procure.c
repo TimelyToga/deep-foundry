@@ -261,10 +261,19 @@ bool select_manifest(Game *g,int kind,int id){
     p->manifest_kind=kind;
     p->manifest_id=kind?id:0;
     p->manifest_level=level;
+    p->manifest_moves=0;
     p->manifest_auto=p->manifest_mine=0;g->mining_hold=NULL;
     g->manifest_recipe=-1;
     g->manifest_status=D_IDLE;
     return true;
+}
+
+void supply_snapshot(Game *g,SupplyBill *bill){
+    for(int i=0;i<g->s.used;i++){
+        Building *b=&g->s.buildings[i];
+        if(b->kind&&!b->ghost&&!b->disabled&&b->fraction>0)bill->online[b->kind]=true;
+    }
+    queued(g,bill,g->s.job_count);
 }
 
 bool manifest_bill(Game *g,int kind,int id,SupplyBill *bill){
@@ -286,11 +295,7 @@ bool manifest_bill(Game *g,int kind,int id,SupplyBill *bill){
     // Protect every cargo stack, including raw ore, from sibling recipes.
     bill->manifest=true;
     for(int i=0;i<COUNT(cargo);i++)add(bill,cargo[i].id,cargo[i].n,true);
-    for(int i=0;i<g->s.used;i++){
-        Building *b=&g->s.buildings[i];
-        if(b->kind&&!b->ghost&&!b->disabled&&b->fraction>0)bill->online[b->kind]=true;
-    }
-    queued(g,bill,g->s.job_count);
+    supply_snapshot(g,bill);
     // Finite crews come home after unloading. Do not manufacture replacements
     // for drones temporarily out gathering the other parts of this order.
     for(int i=0;i<MAX_MARKS;i++){
@@ -336,12 +341,17 @@ static const char *order_material(Game *g,const SupplyBill *bill){
         char name[sizeof p->mark_name[0]];memcpy(name,p->mark_name[i],sizeof name);
         int pin=belt?belt_mark(g,p->manifest_id,true):guide_mine(g,site,s.id,true);
         if(pin!=i)continue;
+        // Only automatic Guide pins can travel for a milestone order.
+        // Smaller squares spend less time proving a region is empty.
+        bool mobile=!belt&&p->manifest_moves&&(p->guide_marks&(1<<i))&&ground_region(g,i);
+        if(mobile&&p->mark_radius[i]>256&&!p->ground_radius[s.id])p->mark_radius[i]=256;
         int dock=wing_depot(g,i);
         if(dock<0||!depot_powered(g,&g->s.buildings[dock]))why="Power a depot in range of the mine";
         else{
             int size=min_i(crew,min_i(n,min_i(wing_limit(g),32)));
             why=wing_order(g,i,s.id,size,n,true);
             if(!why){
+                if(mobile)wing_roam(g,i,p->manifest_moves);
                 notice(g,0x91e6d7,"Crew %02d   /   %d %s for this order",i+1,n,name_of(s.id));
                 return NULL;
             }
@@ -382,6 +392,7 @@ void tick_manifest(Game *g){
         if(status==D_RUNNING||status==D_FUEL||status==D_ASSEMBLER)return;
     }
     if(ready){
+        p->manifest_moves=0;
         p->manifest_auto=p->manifest_mine=0;g->mining_hold=NULL;
         g->manifest_status=D_STOCKED;
         notice(g,0x95ecaa,"Materials ready. Open Supplies to review the list.");

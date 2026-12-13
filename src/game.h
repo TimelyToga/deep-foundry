@@ -92,6 +92,11 @@ typedef struct {
     Starport port;
     // V4. Hundredths of a powered tick, below two full service periods.
     int wing_power[MAX_MARKS];
+    // V6. Signed limits for paid ground exploration. No new charges on
+    // older worlds. A remembered automatic site is not a second waypoint.
+    int ground_moves[MAX_MARKS],manifest_moves;
+    Point ground_site[MAT_COUNT];
+    int ground_radius[MAT_COUNT];
 } Progress;
 typedef struct {
     double x,y,vx,vy; // Feet center
@@ -207,6 +212,10 @@ Building *plan_excavation(Game *g,int kind,Pos x,Pos y,int dir,int level);
 uint32_t excavation_cost(Game *g,int sites);
 int excavation_batch(const Game *g);
 bool excavating(const Building *b);
+// Site condition only. Copy the text before asking about another plan.
+const char *plan_obstruction(Game *g,const Building *b);
+const char *plan_status(Game *g,const Building *b,Id *shortage);
+const char *order_clearance(Game *g,Building *b,bool commit);
 bool want_level(Game *g,Building *b,int level);
 int target_level(const Game *g,const Building *b);
 bool may_remove(Game *g,Building **sites,int count);

@@ -589,10 +589,12 @@ static void construction(App *a,Rect r,int k){
         wrap(c,r.x,bottom-103,r.w,REG,18,MUTED,"Select an ingredient to see how to make it. Research unlocks construction.");
         return;
     }
-    fit(c,r.x,bottom-138,r.w,REG,17,ready?CYAN:GOLD,
-        ready?"Ready to build. Choose a site in the world.":"Plans finish when nearby and all parts are in storage.");
+    bool plan=a->panel==STATION;
+    fit(c,r.x,bottom-138,r.w,REG,17,ready?CYAN:GOLD,plan?
+        (ready?"Building parts in storage.":"Waiting for building parts."):
+        (ready?"Ready to build. Choose a site in the world.":"Plans finish when nearby and all parts are in storage."));
     shortcuts(a,(Rect){r.x,bottom-106,r.w,57},BUILD,k);
-    if(action(a,(Rect){r.x,bottom-40,r.w,40},ready?"Place building":"Place plan",GOLD,true))
+    if(action(a,(Rect){r.x,bottom-40,r.w,40},plan?"Place another":ready?"Place building":"Place plan",plan?BLUE:GOLD,true))
         select_tool(a,BUILD,k);
 }
 
@@ -1171,6 +1173,49 @@ static void overview(App *a,Rect r,Building *b){
         browse(a,CONSTRUCT,k,1);
 }
 
+static void planned_station(App *a,Rect r,Building *b){
+    Canvas *c=&a->screen;
+    Game *g=a->g;
+    bool cutting=excavating(b),remote=unlocked(g,T_DRONES);
+    bool near=check_range(a,b->x+8,b->y+8);
+    Id shortage;
+    const char *why=plan_status(g,b,&shortage);
+    int x=r.x+18,w=r.w-36,y=r.y+(r.h-404)/2;
+    char s[160];
+    snprintf(s,sizeof s,"%s    /    %lld, %lld",cutting?"Automatic excavation":"Planned building",
+             (long long)b->x,(long long)b->y);
+    center(c,(Rect){x,y,w,25},BOLD,18,BLUE,s);
+    art(a,b->kind,x+w/2-50,y+40,100,b->dir,0,false);
+    center(c,(Rect){x,y+155,w,32},BOLD,24,why?GOLD:CYAN,why?why:cutting?"Excavation queued":"Site clear");
+    y+=201;
+    if(cutting){
+        snprintf(s,sizeof s,"%d awaiting clearance    /    %d sites per cell pack",g->excavations,excavation_batch(g));
+        fit(c,x,y,w,BOLD,17,CYAN,s);y+=31;
+        if(shortage){
+            snprintf(s,sizeof s,"Open pack    /    %s",name_of(shortage));
+            if(button(a,(Rect){x,y,w,36},s,GOLD,false))pick_item(a,shortage);
+            y+=48;
+        }
+    }else if(why){
+        const char *hold=order_clearance(g,b,false);
+        if(!hold){
+            snprintf(s,sizeof s,"One cell pack clears %d sites. %s",excavation_batch(g),
+                     excavation_cost(g,1)?"This order needs one more pack above reserve.":"The current clearance budget covers this site.");
+            wrap(c,x,y,w,REG,18,WHITE,s);
+            if(action(a,(Rect){x,y+57,w,40},"Order excavation",GOLD,true))order_clearance(g,b,true);
+        }else if(!unlocked(g,T_ROBOTICS)){
+            wrap(c,x,y,w,REG,18,WHITE,"Research Servo control to let the crew excavate sites within your drill grade.");
+            if(button(a,(Rect){x,y+57,w,40},"Research Servo control",BLUE,false))pick_tech(a,T_ROBOTICS);
+        }else wrap(c,x,y,w,REG,18,WHITE,!remote&&!near?"Move closer to order excavation.":hold);
+        wrap(c,x,y+115,w,REG,17,MUTED,"With a suitable drill, hold the left mouse button in open space just outside the plan and drag into it.");
+    }
+    if(cutting||!why)wrap(c,x,y,w,REG,18,MUTED,!remote&&!near?"Move closer to finish this plan.":
+        cutting?"The crew uses cell packs above your reserve. It clears the site and installs the building together.":
+        remote?"Construction starts automatically when all parts are in storage.":"Stay nearby with the required parts in storage.");
+    int wanted=target_level(g,b);
+    if(wanted)textf(c,x,r.y+r.h-25,BOLD,16,BLUE,"Planned speed   %dx     /     %d more plates",1<<wanted,wanted*(wanted+1));
+}
+
 void station_panel(App *a,Rect area){
     if(!a->industry)industry_reset(a);
     if(!a->industry)return;
@@ -1185,25 +1230,8 @@ void station_panel(App *a,Rect area){
     panel_box(&a->screen,left,UI_DARK,UI_EDGE);
     left=(Rect){left.x+16,left.y+13,left.w-32,left.h-26};
     if(b->ghost){
-        art(a,k,left.x+left.w/2-58,left.y+left.h/2-137,116,b->dir,0,false);
-        center(&a->screen,left,BOLD,24,GOLD,excavating(b)?"Automatic excavation":"Planned building");
-        int x=left.x+22,w=left.w-44,y=left.y+left.h/2+34;
-        if(excavating(b)){
-            char s[160];
-            snprintf(s,sizeof s,"%d awaiting clearance    /    %d sites per cell pack",g->excavations,excavation_batch(g));
-            fit(&a->screen,x,y,w,BOLD,17,CYAN,s);y+=28;
-            if(b->progress==P_BATTERY){
-                if(button(a,(Rect){x,y,w,35},"Need fuel    /    Cell pack",GOLD,false))pick_item(a,P_BATTERY);
-            }else if(b->progress==MAT_COUNT)fit(&a->screen,x,y,w,BOLD,17,RED,"Survey paused. A harder drill is needed.");
-            else if(b->progress>0&&b->progress<MAT_COUNT){
-                snprintf(s,sizeof s,"Make room for %s",name_of(b->progress));
-                if(button(a,(Rect){x,y,w,35},s,GOLD,false))pick_item(a,b->progress);
-            }else wrap(&a->screen,x,y,w,REG,18,MUTED,"Supply the building parts and a cell pack. Drones can clear distant sites.");
-        }else wrap(&a->screen,x,y,w,REG,19,MUTED,
-            "Bring the required parts near this site to finish construction. Drones can finish plans from anywhere.");
-        int wanted=target_level(g,b);
-        if(wanted)textf(&a->screen,x,left.y+left.h-31,BOLD,16,BLUE,"Planned speed   %dx     /     %d more plates",1<<wanted,wanted*(wanted+1));
-        construction(a,(Rect){r.x+10,r.y+12,r.w-20,r.h-24},k);
+        planned_station(a,left,b);
+        if(a->panel==STATION)construction(a,(Rect){r.x+10,r.y+12,r.w-20,r.h-24},k);
         return;
     }
     station_status(a,left,b);

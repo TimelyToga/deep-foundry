@@ -22,6 +22,25 @@ static int find_order(App *a,int recipe){
         if(recipes[p->orders[j].recipe].out.id==recipes[recipe].out.id)return j;
     return -1;
 }
+// The picker keeps its product search while the amount has keyboard focus.
+// Leave qty untouched until Enter or a click so Escape can discard the edit.
+enum { EDIT_TARGET=-1 };
+bool stock_input(App *a){
+    if(a->tab||a->modal||a->focus!=EDIT_TARGET)return false;
+    int cap=storage_capacity(a->g,recipes[a->recipe].out.id);
+    int n=a->selected;
+    if(key(a,SDL_SCANCODE_BACKSPACE))n=a->in.ctrl?0:n/10;
+    for(const char *s=a->in.typed;*s;s++)
+        if(*s>='0'&&*s<='9')n=min_i(cap,n*10+(*s-'0'));
+    a->selected=n;
+    bool cancel=key(a,SDL_SCANCODE_ESCAPE);
+    if(cancel||a->in.lc||key(a,SDL_SCANCODE_RETURN)||key(a,SDL_SCANCODE_KP_ENTER)){
+        if(n&&!cancel)a->qty=n;
+        a->focus=0;a->selected=0;
+    }
+    return true;
+}
+
 void pick_order(App *a,int recipe,int units){
     if(recipe<0||recipe>=recipe_count||!recipes[recipe].machine)return;
     open_panel(a,DISPATCHER);
@@ -265,25 +284,35 @@ static void target_detail(App *a,Rect r,bool fuel_queued){
     icon(c,id,x+2,y+2,50);
     fit(c,x+64,y,w-70,BOLD,25,WHITE,name_of(id));
     textf(c,x+64,y+31,REG,17,MUTED,"%d in storage     %d ordered",inventory(g,id),order_pending(g,id));
-    Rect station={x,y+61,w,36};
-    if(button(a,station,machines[q->machine].name,BLUE,false)){pick_building(a,q->machine);return;}
-    machine_art(c,q->machine,x+9,y+66,26,0,0,a->time,false,0);
-    text(c,x,y+110,BOLD,15,CYAN,"STOCK TARGET");
     int cap=storage_capacity(g,id),batch=q->out.n;
     a->qty=bound(a->qty,1,cap);
+    bool typing=a->focus==EDIT_TARGET;
+    char buf[160];
+    Rect station={x,y+61,w-192,36},inputs={x+w-184,y+61,184,36};
+    if(button(a,station,machines[q->machine].name,BLUE,false)){pick_building(a,q->machine);return;}
+    machine_art(c,q->machine,x+9,y+66,26,0,0,a->time,false,0);
+    snprintf(buf,sizeof buf,"Inputs for %d",typing&&a->selected?a->selected:a->qty);
+    if(button(a,inputs,buf,CYAN,true)){review_stock(a,ri,a->qty);return;}
+    if(over(a,inputs))tip(a,"Estimate inputs","See materials and stations needed to reach this target. Opening the estimate leaves orders unchanged.");
+    text(c,x,y+110,BOLD,15,CYAN,"STOCK TARGET");
+    snprintf(buf,sizeof buf,"%s    /    Max %d",typing?"Enter to apply, Esc to cancel":"Click the number to type",cap);
+    right_text(c,x+w,y+110,REG,15,typing?CYAN:MUTED,buf);
     Rect sel={x,y+133,w,36};
     int increment=batch*(a->in.shift?10:1);
     if(button(a,(Rect){sel.x,sel.y,46,36},"-",WHITE,false))a->qty=max_i(1,a->qty-increment);
-
-    char buf[160];
-    snprintf(buf,sizeof buf,"%d",a->qty);
-    center(c,(Rect){sel.x+47,sel.y,112,36},MONO,19,GOLD,buf);
+    Rect value={sel.x+51,sel.y,104,36};
+    if(click(a,value)){
+        a->focus=EDIT_TARGET;a->selected=0;a->editing=false;typing=true;
+    }
+    panel_box(c,value,UI_DARK,typing?CYAN:over(a,value)?BLUE:UI_EDGE);
+    snprintf(buf,sizeof buf,"%d%s",typing?a->selected:a->qty,typing?"|":"");
+    center(c,value,MONO,19,GOLD,typing&&!a->selected?"|":buf);
     if(button(a,(Rect){sel.x+160,sel.y,46,36},"+",WHITE,false))a->qty=min_i(cap,a->qty+increment);
     if(button(a,(Rect){sel.x+212,sel.y,64,36},"x 2",WHITE,false))a->qty=min_i(cap,a->qty*2);
     if(button(a,(Rect){sel.x+282,sel.y,64,36},"Half",WHITE,false))a->qty=max_i(1,a->qty/2);
     if(button(a,(Rect){sel.x+352,sel.y,w-352,36},"Max",WHITE,false))a->qty=max_i(batch,cap/batch*batch);
-    if(over(a,sel))tip(a,"Target in units","Adjust by one batch. Shift adjusts by ten. Production stops when stored and queued stock reach this target.");
-    textf(c,x,y+182,BOLD,15,MUTED,"INPUTS FOR %d UNITS",batch);
+    if(over(a,sel)&&!over(a,value))tip(a,"Target in units","Adjust by one batch. Shift adjusts by ten. Production stops when stored and queued stock reach this target.");
+    textf(c,x,y+182,BOLD,15,MUTED,"ONE BATCH    /    %d UNITS",batch);
     for(int i=0;i<4;i++){
         stack_row(a,(Rect){x,y+205+30*i,w,29},q->in[i],true);
         if(a->panel!=DISPATCHER)return;

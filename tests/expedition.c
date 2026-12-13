@@ -132,6 +132,52 @@ static bool migrate(Game *g, const char *path) {
     CHECK(g->wing_dock[0] == 0 && save_game(g, path) && load_game(g, path));
     for (int i = 0; i < 140 && inventory(g, M_CU_ORE) < 13; i++) tick_game(g, 0, 0, false);
     CHECK(inventory(g, M_CU_ORE) == 13 && inventory(g, P_DRONE) == 8 && g->s.p.drone_ore == 13);
+    CHECK(offsetof(Progress, ground_moves) == 33808);
+    CHECK(load_game(g, "tests/fixtures/starfall-v5.timtech"));
+    CHECK(g->w.tick == 16 && g->s.p.wing_power[0] == 400 && g->wing_dock[0] == 0);
+    CHECK(g->s.p.wings[0].cargo == 8 && !g->s.p.ground_moves[0] && !g->s.p.manifest_moves);
+    CHECK(save_game(g, path) && load_game(g, path));
+    for (int i = 0; i < 140 && inventory(g, M_CU_ORE) < 13; i++) tick_game(g, 0, 0, false);
+    CHECK(inventory(g, M_CU_ORE) == 13 && inventory(g, P_DRONE) == 8 && g->s.p.drone_ore == 13);
+    return true;
+}
+
+// Keep the landing at the Hub after a player follows the Guide and sinks
+// the first shaft right at spawn. Recovery does not place a free platform.
+static bool landing(Game *g) {
+    game_free(g);
+    game_init(g, 2177, PLANET, false);
+    g->silent = true;
+    Robot *b = &g->s.bot;
+    CHECK(travel(g, 38, 0) && b->x == 38 && b->y == 0);
+    rect_cells(&g->w, 29, -16, 19, 680, M_AIR);
+    g->s.p.transport_cooldown = 0;
+    b->x = 38;
+    b->y = 656;
+    CHECK(travel(g, 38, 0));
+    CHECK(b->x < 29 || b->x >= 48);
+    CHECK(!b->jet && g->s.p.transport_cooldown == 900);
+    CHECK(!travel(g, 38, 0) && g->s.p.transport_cooldown == 900);
+    for (int i = 0; i < 300; ++i) tick_game(g, 0, 0, false);
+    CHECK(b->grounded && b->y < 10 && b->hp == 100 && g->s.p.transport_cooldown == 600);
+    CHECK(matter(&g->w, 38, 0) == M_AIR);
+    // A rebuild is still charged. It avoids the same hole as a recall.
+    gain(g, M_CU, 15);
+    b->hp = 0;
+    b->x = 38;
+    b->y = 650;
+    tick_game(g, 0, 0, false);
+    CHECK(b->hp == 65 && inventory(g, M_CU) == 3 && b->y < 10 && b->x != 38);
+    // No pad or only an unsafe one. Refused travel consumes no cooldown.
+    rect_cells(&g->w, -40, -80, 143, 125, M_AIR);
+    rect_cells(&g->w, 32, 0, 10, 1, M_STONE);
+    rect_cells(&g->w, 32, -3, 10, 1, M_ACID);
+    g->s.p.transport_cooldown = 0;
+    b->x = 38;
+    b->y = 640;
+    CHECK(!travel(g, 38, 0) && b->y == 640 && !g->s.p.transport_cooldown);
+    rect_cells(&g->w, 32, -3, 10, 1, M_AIR);
+    CHECK(travel(g, 38, 0) && b->x == 38 && b->y == 0);
     return true;
 }
 
@@ -141,7 +187,7 @@ int test_expedition(void) {
     if (fd < 0) return 1;
     close(fd);
     Game *g = calloc(1, sizeof *g);
-    bool ok = g && expedition(g, path) && migrate(g, path);
+    bool ok = g && expedition(g, path) && migrate(g, path) && landing(g);
     if (g) game_free(g);
     free(g);
     unlink(path);

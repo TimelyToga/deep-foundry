@@ -23,6 +23,124 @@ static int missing(const Sourcing *s,Id id){
     return r?r->missing:0;
 }
 
+static int station_recipe(Id id,int yield){
+    for(int i=0;i<recipe_count;i++)
+        if(recipes[i].machine&&recipes[i].out.id==id&&recipes[i].out.n==yield)return i;
+    return -1;
+}
+
+static bool drone_quote(Game *g){
+    start(g,4);
+    SupplyBill b;Sourcing s;
+    Progress *p=&g->s.p;
+    int small=station_recipe(P_DRONE,4),large=station_recipe(P_DRONE,12);
+    CHECK(small>=0&&large>=0);
+    CHECK(!order_bill(g,-1,12,&b)&&!order_bill(g,recipe_count,12,&b));
+    CHECK(!order_bill(g,large,-1,&b)&&!order_bill(g,large,0,&b));
+    CHECK(order_bill(g,large,100000000,&b)&&!order_bill(g,large,100000001,&b));
+    CHECK(!b.count&&!order_bill(g,recipe_for(g,M_SAWDUST,false),12,&b));
+
+    // Three assembler batches are ready. The foundry needs two extra chips.
+    g->s.used=3;
+    g->s.buildings[0]=(Building){.kind=B_ASSEMBLER,.fraction=100};
+    g->s.buildings[1]=(Building){.kind=B_ARC,.fraction=100};
+    g->s.buildings[2]=(Building){.kind=B_CHIP,.fraction=100,.disabled=true};
+    p->amount[P_ARM]=6;p->amount[P_ARRAY]=3;p->amount[P_CORE]=3;p->amount[M_STEAM]=9;
+    p->amount[P_WAFER]=3;p->amount[P_CIRCUIT]=2;p->amount[M_ELECTRUM]=2;p->amount[M_GRAPHITE]=1;
+    CHECK(!order_set(g,small,24));
+    CHECK(order_bill(g,large,12,&b));
+    CHECK(b.count==1&&b.ids[0]==P_DRONE&&b.need[P_DRONE]==12&&!b.online[B_CHIP]);
+    sourcing(g,&b,&s);
+    CHECK(s.count==1&&s.rows[0].kind==SRC_STATION&&s.rows[0].recipe==large);
+    g->s.buildings[2].disabled=false;
+    p->tech[T_CHIPS]=false;
+    CHECK(order_bill(g,large,12,&b));
+    sourcing(g,&b,&s);
+    CHECK(s.count==1&&s.rows[0].kind==SRC_TECH&&s.rows[0].tech==T_CHIPS);
+    p->tech[T_CHIPS]=true;
+
+    Game *copy=malloc(sizeof *copy);CHECK(copy);
+    memcpy(copy,g,sizeof *g);
+    bool valid=order_bill(g,large,12,&b);
+    sourcing(g,&b,&s);
+    bool unchanged=!memcmp(copy,g,sizeof *g);
+    free(copy);
+    CHECK(valid&&unchanged&&!s.partial&&s.count==1&&missing(&s,M_PT_ORE)==14);
+    CHECK(order_bill(g,small,12,&b));
+    sourcing(g,&b,&s);
+    CHECK(!s.count);
+    // A different active target and a crew in the field do not change
+    // the requested stock level. Actual queued products still count.
+    p->amount[P_DRONE]=8;
+    p->wings[0]=(Wing){.raw=M_PT_ORE,.drones=4};
+    p->wing_lot[0]=14;
+    CHECK(order_bill(g,large,12,&b)&&shortfall(g,&b,P_DRONE)==4);
+    CHECK(!queue_job(g,small,4));
+    CHECK(order_bill(g,large,12,&b));
+    sourcing(g,&b,&s);
+    CHECK(b.pending[P_DRONE]==4&&!s.count);
+    CHECK(manifest_bill(g,MAN_HUB,4,&b)&&!b.order_recipe);
+    return true;
+}
+
+static bool stock_quote(Game *g){
+    start(g,4);
+    SupplyBill b;Sourcing s;
+    Progress *p=&g->s.p;
+    int gravel=station_recipe(M_GRAVEL,5),sand=station_recipe(M_SAND,6);
+    CHECK(gravel>=0&&sand>=0);
+    g->s.used=g->placed[B_CRUSHER]=1;
+    g->s.buildings[0]=(Building){.kind=B_CRUSHER,.fraction=100};
+    p->amount[M_STONE]=5;
+    CHECK(!queue_job(g,gravel,5));
+    // Count both outputs. The remaining six sand use the five incoming
+    // gravel unless another active stock target protects that gravel.
+    CHECK(order_bill(g,sand,8,&b));
+    CHECK(b.pending[M_GRAVEL]==5&&b.pending[M_SAND]==2&&shortfall(g,&b,M_SAND)==6);
+    sourcing(g,&b,&s);
+    CHECK(!s.count);
+    CHECK(!order_set(g,gravel,5));
+    p->ground_radius[M_GRAVEL]=512;
+    p->ground_site[M_GRAVEL]=(Point){-314,88};
+    sourcing(g,&b,&s);
+    CHECK(s.count==1&&missing(&s,M_GRAVEL)==5&&s.rows[0].kind==SRC_MINE);
+    CHECK(s.rows[0].site.x==-314&&s.rows[0].site.y==88);
+    p->orders[0].paused=1;
+    sourcing(g,&b,&s);
+    CHECK(!s.count);
+    CHECK(order_bill(g,sand,2,&b));
+    sourcing(g,&b,&s);
+    CHECK(!s.count);
+
+    int packs=station_recipe(P_BATTERY,4),cores=station_recipe(P_CORE,5);
+    p->amount[P_BATTERY]=30;p->reserve_packs=30;
+    CHECK(order_bill(g,packs,32,&b)&&shortfall(g,&b,P_BATTERY)==2);
+    sourcing(g,&b,&s);
+    CHECK(s.count==1&&missing(&s,P_BATTERY)==2);
+    g->s.buildings[g->s.used++]=(Building){.kind=B_ASSEMBLER,.fraction=100};
+    p->amount[P_RADIATOR]=1;p->amount[M_CO]=2;p->amount[M_STEAM]=2;
+    CHECK(order_bill(g,cores,5,&b));
+    sourcing(g,&b,&s);
+    CHECK(s.count);
+    p->amount[P_BATTERY]=32;
+    sourcing(g,&b,&s);
+    CHECK(!s.count);
+
+    // Refinery steam requires light oil. Its two steam can come from a
+    // boiler, even though the final product must use the refinery.
+    start(g,3);
+    g->s.used=2;
+    g->s.buildings[0]=(Building){.kind=B_REFINERY,.fraction=100};
+    g->s.buildings[1]=(Building){.kind=B_BOILER,.fraction=100};
+    int steam=station_recipe(M_STEAM,48);
+    CHECK(order_bill(g,steam,48,&b));
+    sourcing(g,&b,&s);
+    CHECK(!s.partial&&s.count==3&&missing(&s,M_WATER)==28&&missing(&s,M_OIL)==8&&missing(&s,M_COAL)==1);
+    for(int i=0;i<s.count;i++)p->amount[s.rows[i].id]=s.rows[i].missing;
+    CHECK(can_plan(g,steam,48));
+    return true;
+}
+
 static bool batch(Game *g){
     start(g,0);
     SupplyBill b={0};Sourcing s;
@@ -316,6 +434,10 @@ static bool forecast(Game *g){
     start(g,4);
     age_sourcing(g,&s);
     CHECK(missing(&s,M_TI_ORE)>10);
+    p->ground_radius[M_TI_ORE]=512;
+    p->ground_site[M_TI_ORE]=(Point){88,1000};
+    age_sourcing(g,&again);
+    CHECK(!memcmp(&s,&again,sizeof s));
     p->wings[1]=(Wing){.raw=M_TI_ORE,.drones=2,.cargo=1,.goal=10};
     p->wing_lot[1]=10;
     age_sourcing(g,&again);
@@ -329,7 +451,8 @@ static bool forecast(Game *g){
 
 int test_sourcing(void){
     Game *g=calloc(1,sizeof *g);
-    bool ok=g&&batch(g)&&reserves(g)&&mining(g)&&routes(g)&&live(g)&&campaign(g)&&forecast(g);
+    bool ok=g&&drone_quote(g)&&stock_quote(g)&&batch(g)&&reserves(g)&&mining(g)&&
+        routes(g)&&live(g)&&campaign(g)&&forecast(g);
     if(g)game_free(g);
     free(g);
     return !ok;
