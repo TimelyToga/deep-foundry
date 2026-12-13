@@ -88,20 +88,40 @@ void scroll_bar(App *a,Rect r,int total,int visible,int *offset){
 }
 void search_field(App *a,Rect r,const char *placeholder){
     Canvas *c=&a->screen;
-    if(click(a,r)){
+    a->in.has_search=true;
+    if(a->in.find){
+        a->in.find=false;
+        a->editing=a->search_focus=true;
+        a->search_selected=a->search[0]!=0;
+        const char *s=a->in.typed;
+        if(*s=='/')s++;
+        if(!a->in.ctrl&&*s){
+            snprintf(a->search,sizeof(a->search),"%s",s);
+            a->search_selected=false;a->scroll=0;
+        }
+    }else if(click(a,r)){
         if(a->in.mx>r.x+r.w-31&&a->search[0])a->search[0]=0;
-        a->editing=true;a->scroll=0;
-    }else if(a->in.lc&&!over(a,r))a->editing=false;
+        a->editing=a->search_focus=true;a->search_selected=false;a->scroll=0;
+    }else if(a->in.lc&&!over(a,r)&&a->search_focus)a->editing=a->search_focus=a->search_selected=false;
+    if(a->editing)a->search_focus=true;
+    bool slash=slash_search(a);
+    if(over(a,r)&&!a->editing)tip(a,"Search","Press %s. Type to replace the previous search. Enter keeps the filter.",slash?"/ or Cmd/Ctrl+F":"Cmd/Ctrl+F");
     panel_box(c,r,UI_DARK,a->editing?CYAN:UI_EDGE);
     int y=r.y+r.h/2;
     ring(c,r.x+15,y-2,5,MUTED);line(c,r.x+19,y+2,r.x+23,y+6,MUTED);
     int len=(int)strlen(a->search);
     const char *str=len?a->search:placeholder;
-    while(len&&width(REG,18,str)>r.w-70)str++;
-    fit(c,r.x+32,y-10,r.w-62,REG,18,len?WHITE:DIM,str);
-    if(a->editing&&(int)(a->time*2)%2==0)
+    while(*str&&len&&width(REG,18,str)>r.w-70)str++;
+    if(a->editing&&a->search_selected&&len)box(c,r.x+31,y-11,width(REG,18,str)+2,22,0x22546b);
+    fit(c,r.x+32,y-10,r.w-62-(!len&&!slash?34:0),REG,18,len?WHITE:DIM,str);
+    if(a->editing&&!a->search_selected&&(int)(a->time*2)%2==0)
         box(c,r.x+32+(len?width(REG,18,str):0),y-9,1,18,CYAN);
     if(len)text(c,r.x+r.w-21,y-10,BOLD,18,MUTED,"x");
+    else if(!a->editing){
+        int cap_w=slash?22:56;
+        Rect cap={r.x+r.w-cap_w-7,y-11,cap_w,22};
+        panel_box(c,cap,UI_SHEET,UI_EDGE);center(c,cap,BOLD,15,CYAN,slash?"/":"Ctrl+F");
+    }
 }
 bool matches(const char *s,const char *query){
     if(!query||!*query)return true;

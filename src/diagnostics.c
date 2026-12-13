@@ -964,7 +964,7 @@ static int cmp_ms(const void *a,const void *b){
     double x=*(const double *)a,y=*(const double *)b;return (x>y)-(x<y);
 }
 static int benchmark(App *a){
-    const char *labels[]={"Nacre","Deep","Solar mine","20,000 sites","Crystal lab","65,536 sites","49,152 drones","98,304 drones"};
+    const char *labels[]={"Nacre","Deep","Solar mine","20,000 sites","Crystal lab","65,536 sites","Craft 65,536","49,152 drones","98,304 drones"};
     int failed=0;
     enum {SAMPLES=180};
     double ms[SAMPLES],hz=SDL_GetPerformanceFrequency();
@@ -976,25 +976,29 @@ static int benchmark(App *a){
         if(k==2)new_game(a,2177,true,FLAT,9);
         if(k==3)district(a,1000);
         if(k==4)new_game(a,2177,true,EMPTY,0);
-        if(k==5)district(a,MAX_BUILDINGS/20);
-        if(k==6&&!traffic_scene(a,"trafficbusy"))return 1;
-        if(k==7&&!traffic_scene(a,"trafficbusyhelios"))return 1;
+        if(k==5||k==6)district(a,MAX_BUILDINGS/20);
+        if(k==6){
+            open_panel(a,FABRICATE);
+            snprintf(a->search,sizeof a->search,"ore");
+        }
+        if(k==7&&!traffic_scene(a,"trafficbusy"))return 1;
+        if(k==8&&!traffic_scene(a,"trafficbusyhelios"))return 1;
         a->g->silent=false;
         for(int i=0;i<24;i++)render(a,1./30.);
-        uint64_t before=k>=6?a->g->s.p.drone_ore:a->g->s.p.harvested[M_CU_ORE];
+        uint64_t before=k>=7?a->g->s.p.drone_ore:a->g->s.p.harvested[M_CU_ORE];
         double sum=0;
         for(int i=0;i<SAMPLES;i++){
             uint64_t t=SDL_GetPerformanceCounter();render(a,1./30.);
             ms[i]=(SDL_GetPerformanceCounter()-t)*1000./hz;sum+=ms[i];
         }
-        uint64_t ore=(k>=6?a->g->s.p.drone_ore:a->g->s.p.harvested[M_CU_ORE])-before;
+        uint64_t ore=(k>=7?a->g->s.p.drone_ore:a->g->s.p.harvested[M_CU_ORE])-before;
         qsort(ms,SAMPLES,sizeof(double),cmp_ms);
         printf("%-15s  mean %6.2f  median %6.2f  p95 %6.2f  max %6.2f ms  %5d sites  %6" PRIu64 " ore\n",
                labels[k],sum/SAMPLES,ms[SAMPLES/2],ms[SAMPLES*95/100],ms[SAMPLES-1],a->g->s.used,ore);
         fflush(stdout);
         if(k==3&&ore!=1000*SAMPLES/4)failed=1;
-        if(k==5&&ore!=(MAX_BUILDINGS/20)*SAMPLES/4)failed=1;
-        if(k>=6&&!ore)failed=1;
+        if((k==5||k==6)&&ore!=(MAX_BUILDINGS/20)*SAMPLES/4)failed=1;
+        if(k>=7&&!ore)failed=1;
     }
     return failed;
 }
@@ -1081,11 +1085,16 @@ static int circuit_input(App *a){
 static void tap_at(App *a,int x,int y){
     pointer(a,x,y,true);pointer(a,x,y,false);
 }
+static void workshop_action(App *a){
+    int w=bound(a->screen.w-92,984,1184),h=bound(a->screen.h-80,616,812);
+    tap_at(a,(a->screen.w-w)/2+w*70/100,(a->screen.h+h)/2-78);
+}
 #include "../tests/creative_plans.h"
 #include "../tests/experiment_input.h"
 #include "../tests/kinetic_input.h"
 #include "../tests/stencil_input.h"
 #include "../tests/order_inputs.h"
+#include "../tests/crafting_input.h"
 #include "../tests/mining_input.h"
 #include "../tests/night_shift.h"
 #include "../tests/flow_view.h"
@@ -1392,6 +1401,9 @@ static int selftest(App *a){
         tap(a,SDL_SCANCODE_ESCAPE);VERIFY(a->panel==CLOSED&&a->page==RUNNING);
     }
     tap(a,SDL_SCANCODE_G);guide_action(a);
+    VERIFY(a->panel==RESEARCH&&a->detail==T_POTTERY&&!g->s.p.research);
+    VERIFY(inventory(g,M_CLAY)==collected);
+    workshop_action(a);
     VERIFY(g->s.p.research==T_POTTERY);tap(a,SDL_SCANCODE_ESCAPE);
     VERIFY(inventory(g,M_CLAY)==collected-6);
     simulate(a,95);VERIFY(unlocked(g,T_POTTERY));
@@ -1430,6 +1442,7 @@ static int selftest(App *a){
     VERIFY(!kinetic_input(a));
     VERIFY(!stencil_input(a));
     VERIFY(!order_inputs_input(a));
+    VERIFY(!crafting_input(a));
     VERIFY(!mining_input(a));
     VERIFY(!night_shift_input(a));
     VERIFY(!flow_view_input(a));

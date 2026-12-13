@@ -14,6 +14,7 @@
 // Game simulation never depends on UI state, input hardware or frame timing.
 typedef enum { START, CHOOSE, EXPERIMENTS, RUNNING, PAUSE, SAVES, SETTINGS, ENDING, CONFIRM } Page;
 typedef enum { CLOSED, PACK, FABRICATE, CONSTRUCT, PALETTE, RESEARCH, GUIDE, STATION, SURVEY, HELP, FLEET, SCHEMATICS, ORBIT, DISPATCHER, CIRCUITS, SUPPLIES, STENCIL } Panel;
+enum {CRAFT_BROWSE,CRAFT_CHAIN,CRAFT_COMPARE};
 typedef enum { DRILL, PAINT, BUILD, REMOVE, SCAN, HEAT, CHILL, WIND, SELECT, PASTE, TOOL_COUNT } Tool;
 enum { ROUND, SEGMENT, FILL_RECT, OUTLINE, FLOOD, SHAPES };
 enum { NORMAL, TEMP, ELECTRIC, GEOLOGY, BLOCKS, OVERLAYS };
@@ -28,6 +29,7 @@ typedef struct {
     int wheel_context;
     bool left,right,middle,lc,rc,mc,lu,ru,mu,pan_drag;
     bool ctrl,shift,alt,ui,consumed;
+    bool shift_click,quick_enter,find_key,find,has_search,select_all;
     bool down[SDL_NUM_SCANCODES],pressed[SDL_NUM_SCANCODES];
     char typed[64];
 } Input;
@@ -113,8 +115,9 @@ typedef struct App {
     bool drop_sent;
     int bench_cost_scroll,bench_product_scroll;
     int trip_goal;
+    int guided; // highlighted workshop item + 1, zero for normal browsing
     Id trip_item;
-    bool editing;
+    bool editing,search_focus,search_selected;
     Pos wx,wy,mouse_x,mouse_y,last_x,last_y,drag_x,drag_y;
     bool dragging,erasing;
     Shortcut bar[POINTS];
@@ -158,6 +161,7 @@ void place_example(App *a,bool commit);
 bool edit_stencil(App *a,Point center,const Point *to,const Cell *cells,int count);
 void pick_item(App *a,Id id);
 void pick_recipe(App *a,int recipe);
+void highlight_station_recipe(App *a,int ri);
 void pick_tech(App *a,int tech);
 void pick_building(App *a,int kind);
 void select_tool(App *a,int tool,int id);
@@ -263,6 +267,8 @@ void research_panel(App *a,Rect area);
 void station_panel(App *a,Rect area);
 void industry_panel(App *a,Rect area);
 void guide_hint(App *a,char *label,int llen,char *hint,int hlen,Point *target);
+void navigate_panel(App *a,Panel panel);
+bool guide_lesson(App *a,char *text,size_t size);
 
 // Shared UI drawing. All text origins are top left.
 void panel_box(Canvas *c,Rect r,Color fill,Color rim);
@@ -293,5 +299,6 @@ const char *key_name(App *a,int keycode);
 const char *action_name(int action);
 const char *binding(App *a,const char *action);
 int settings_key_count(void);
+bool slash_search(const App *a);
 const char *tool_name(int t);
 void tool_icon(Canvas *c,int tool,int x,int y,int size,Color color);

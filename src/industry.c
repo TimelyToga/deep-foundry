@@ -1,24 +1,7 @@
-#include "app.h"
+#include "industry_internal.h"
 #include "solar.h"
 #include "lift.h"
 #include "studies.h"
-
-// Browser history lives only as long as a panel is open. The snapshot contains
-// selections, never game data. Returning to a recipe rechecks today's stock.
-typedef struct {
-    Panel panel;
-    int tab,scroll,detail,sub,selected,filter,recipe,qty;
-    char search[96];
-} Visit;
-typedef struct Industry {
-    Visit history[32];
-    int count;
-    bool following,entered;
-    char query[96];
-    char message[144];
-    Color color;
-    double until;
-} Industry;
 
 void industry_destroy(App *a){free(a->industry);a->industry=NULL;}
 void industry_reset(App *a){
@@ -26,37 +9,38 @@ void industry_reset(App *a){
     Industry *p=a->industry;
     if(!p)return;
     if(!p->following)p->count=0;
-    p->entered=false;
+    p->entered=false;p->card_count=0;
     p->query[0]=0;
     p->until=0;
 }
 
-static void report(App *a,const char *message,Color color){
+void industry_report(App *a,const char *message,Color color){
     Industry *p=a->industry;
     snprintf(p->message,sizeof p->message,"%s",message);
     p->color=color;
     p->until=a->time+4;
 }
 
-static void message(App *a,Rect r,const char *fallback,Color color){
+void industry_message(App *a,Rect r,const char *fallback,Color color){
     Industry *p=a->industry;
     bool show=p->until>a->time;
     fit(&a->screen,r.x,r.y,r.w,REG,17,show?p->color:color,show?p->message:fallback);
 }
 
-static void browse(App *a,Panel panel,int id,int qty){
+void industry_browse(App *a,Panel panel,int id,int qty){
     Industry *p=a->industry;
     if(p->count==COUNT(p->history)){
         --p->count;
         memmove(p->history,p->history+1,p->count*sizeof(Visit));
     }
     Visit *v=p->history+p->count++;
-    *v=(Visit){a->panel,a->tab,a->scroll,a->detail,a->sub,a->selected,a->filter,a->recipe,a->qty,{0}};
+    *v=(Visit){a->panel,a->tab,a->scroll,a->detail,a->sub,a->selected,a->filter,a->recipe,a->qty,a->guided,{0}};
     snprintf(v->search,sizeof v->search,"%s",a->search);
     p->following=true;
     open_panel(a,panel);
     p->following=false;
     if(panel==FABRICATE)a->recipe=id;
+    else if(panel==STATION)a->selected=id;
     else a->detail=id;
     a->qty=bound(qty,1,BATCH);
 }
@@ -70,12 +54,12 @@ static void back(App *a){
     p->entered=true;
     a->tab=v.tab;a->scroll=v.scroll;a->detail=v.detail;
     a->sub=v.sub;a->selected=v.selected;a->filter=v.filter;
-    a->recipe=v.recipe;a->qty=v.qty;
+    a->recipe=v.recipe;a->qty=v.qty;a->guided=v.guided;
     snprintf(a->search,sizeof a->search,"%s",v.search);
     snprintf(p->query,sizeof p->query,"%s",v.search);
 }
 
-static int lock(Game *g,int ri){
+int industry_lock(Game *g,int ri){
     Recipe *r=&recipes[ri];
     if(!unlocked(g,r->tech))return r->tech;
     int t=machines[r->machine].tech;
@@ -91,7 +75,7 @@ static int source_recipe(Game *g,Id id){
     return -1;
 }
 
-static bool tile(App *a,Rect r,bool selected){
+bool industry_tile(App *a,Rect r,bool selected){
     bool hot=over(a,r);
     Color base=selected?0x393337:hot?UI_HOVER:UI_SHEET;
     panel_box(&a->screen,r,base,selected?GOLD:hot?BLUE:UI_EDGE);
@@ -116,8 +100,7 @@ static int tabs(App *a,Rect r,const char *names[],int n,int active){
     return answer;
 }
 
-typedef struct {Rect r;int cols,rows,first,last;} Grid;
-static Grid grid(App *a,Rect r,int count,int cols,int height,int *scroll,int reveal){
+Grid industry_grid(App *a,Rect r,int count,int cols,int height,int *scroll,int reveal){
     int rows=max_i(1,r.h/height),n=(count+cols-1)/cols;
     if(reveal>=0)*scroll=(reveal/cols/rows)*rows;
     *scroll=bound(*scroll,0,max_i(0,n-rows));
@@ -127,12 +110,12 @@ static Grid grid(App *a,Rect r,int count,int cols,int height,int *scroll,int rev
     }
     return (Grid){r,cols,rows,*scroll*cols,min_i(count,(*scroll+rows)*cols)};
 }
-static Rect slot(Grid g,int i){
+Rect industry_slot(Grid g,int i){
     int x=(i-g.first)%g.cols,y=(i-g.first)/g.cols;
     return (Rect){g.r.x+x*g.r.w/g.cols,g.r.y+y*g.r.h/g.rows,
         g.r.w/g.cols-5,g.r.h/g.rows-5};
 }
-static void empty(App *a,Rect r,const char *line){
+void industry_empty(App *a,Rect r,const char *line){
     center(&a->screen,r,REG,18,MUTED,line);
 }
 static void art(App *a,int kind,int x,int y,int size,int dir,int level,bool run){
@@ -151,7 +134,7 @@ static void shortcuts(App *a,Rect r,int tool,int id){
         Rect cell={x,r.y+21,w,36};
         bool active=s.tool==tool&&s.id==id;
         if(active&&tool==PAINT&&circuit_modes(id))active=s.mode==a->paint_mode[id]&&s.turn==a->paint_turn[id];
-        if(tile(a,cell,active))assign_shortcut(a,i,tool,id);
+        if(industry_tile(a,cell,active))assign_shortcut(a,i,tool,id);
         int left=x+w-24;
         if(s.tool==PAINT)icon(c,s.id,left,cell.y+7,22);
         else if(s.tool==BUILD)art(a,s.id,left,cell.y+7,22,0,0,false);
@@ -166,7 +149,7 @@ static void shortcuts(App *a,Rect r,int tool,int id){
 static void item_card(App *a,Rect r,Id id){
     Canvas *c=&a->screen;
     bool selected=id==a->detail;
-    if(tile(a,r,selected)){
+    if(industry_tile(a,r,selected)){
         a->detail=id;a->sub=a->filter=0;
     }
     int count=inventory(a->g,id),pin=shortcut(a,PAINT,id);
@@ -191,36 +174,9 @@ static void item_card(App *a,Rect r,Id id){
     }
 }
 
-static bool recipe_card(App *a,Rect r,int ri,bool selected,bool available){
-    Recipe *recipe=&recipes[ri];
-    int t=lock(a->g,ri);
-    bool pressed=tile(a,r,selected);
-    Canvas *c=&a->screen;
-    int y=r.y+r.h/2;
-    icon(c,recipe->out.id,r.x+9,y-19,38);
-    int x=r.x+55;
-    char out[16];
-    snprintf(out,sizeof out,"x%d",recipe->out.n);
-    fit(c,x,y-23,r.w-72-width(MONO,14,out),BOLD,19,selected?GOLD:WHITE,name_of(recipe->out.id));
-    right_text(c,r.x+r.w-8,y-21,MONO,14,CYAN,out);
-    disk(c,x+4,y+12,3,t?DIM:available?CYAN:GOLD);
-    int end=r.x+r.w-6;
-    if(!t){
-        int count=0;
-        while(count<4&&recipe->in[count].n)count++;
-        end-=19*count;
-        for(int i=0;i<count;i++)icon(c,recipe->in[i].id,end+i*19,y+3,18);
-    }
-    fit(c,x+14,y+3,end-x-17,REG,16,t?MUTED:available?CYAN:WHITE,
-        t?techs[t].name:machines[recipe->machine].name);
-    if(over(a,r))tip(a,name_of(recipe->out.id),"%s  /  %s",machines[recipe->machine].name,
-        t?"Research required":available?"Ready":"Click for ingredients");
-    return pressed;
-}
-
 // Click an ingredient to follow a production route. The icon always opens
 // its complete entry, including alternate recipes and physical sources.
-static bool cost_rows(App *a,Rect r,const Stack *cost,int len,int batches){
+bool industry_cost_rows(App *a,Rect r,const Stack *cost,int len,int batches){
     Canvas *c=&a->screen;
     Game *g=a->g;
     int h=min_i(54,r.h/len);
@@ -232,7 +188,7 @@ static bool cost_rows(App *a,Rect r,const Stack *cost,int len,int batches){
         int n=batches*cost[i].n,have=inventory(g,id);
         Rect row={r.x,r.y+i*h,r.w,h-4};
         int y=row.y+row.h/2;
-        bool pressed=tile(a,row,false);
+        bool pressed=industry_tile(a,row,false);
         icon(c,id,r.x+8,y-14,28);
         char qty[48];snprintf(qty,sizeof qty,"%d / %d",have,n);
         fit(c,r.x+44,y-10,r.w-76-width(MONO,15,qty),BOLD,18,WHITE,name_of(id));
@@ -243,8 +199,8 @@ static bool cost_rows(App *a,Rect r,const Stack *cost,int len,int batches){
             if(ri>=0)tip(a,name_of(id),"Open a recipe for this ingredient. Click the icon for all sources.");
             else tip(a,name_of(id),"Inspect sources, uses and storage.");
             if(pressed){
-                if(ri<0)browse(a,PACK,id,1);
-                else browse(a,FABRICATE,ri,1+max_i(0,n-have-1)/recipes[ri].out.n);
+                if(ri<0)industry_browse(a,PACK,id,1);
+                else industry_browse(a,FABRICATE,ri,1+max_i(0,n-have-1)/recipes[ri].out.n);
                 return true;
             }
         }
@@ -260,7 +216,7 @@ static bool contains(const Stack *s,int n,Id id){
     return false;
 }
 
-static void recipe_inputs(const Recipe *q,char *inputs,size_t size){
+void industry_recipe_inputs(const Recipe *q,char *inputs,size_t size){
     inputs[0]=0;
     for(int j=0;j<4&&q->in[j].id;j++){
         size_t off=strlen(inputs);
@@ -307,18 +263,18 @@ static void related(App *a,Rect r,Id id){
     if(!n){
         const char *info[]={"No production recipe. Try collecting it in the world.","No catalogued uses.",
             "No phase changes at fixed temperatures.","No listed contact reactions."};
-        empty(a,r,info[tab]);return;
+        industry_empty(a,r,info[tab]);return;
     }
     bool variants=!tab&&n>1&&links[1].kind==MAKES;
-    Grid g=grid(a,r,n,1,variants?62:tab==3?51:40,&a->filter,-1);
+    Grid g=industry_grid(a,r,n,1,variants?62:tab==3?51:40,&a->filter,-1);
     Canvas *c=&a->screen;
     for(int i=g.first;i<g.last;i++){
-        Rect row=slot(g,i);
+        Rect row=industry_slot(g,i);
         int y=row.y+row.h/2,x=row.x+7;
         Link l=links[i];
         int target=l.id;
         Panel panel=PACK;
-        bool pressed=tile(a,row,false);
+        bool pressed=industry_tile(a,row,false);
         char s[192];
         Color tint=WHITE;
         if(l.kind==CONTACT||l.kind==REACTANTS){
@@ -363,7 +319,7 @@ static void related(App *a,Rect r,Id id){
                 icon(c,q->out.id,x,y-13,26);
                 snprintf(s,sizeof s,"%s  /  %s%s",name_of(q->out.id),machines[q->machine].name,
                     l.kind==MAKES&&q->out.id!=id?"  (byproduct)":"");
-                tint=lock(a->g,l.id)?MUTED:CYAN;
+                tint=industry_lock(a->g,l.id)?MUTED:CYAN;
             }else{
                 icon(c,target,x,y-13,26);
                 if(l.kind==SAME_METAL)snprintf(s,sizeof s,"Related  /  %s",name_of(target));
@@ -377,7 +333,7 @@ static void related(App *a,Rect r,Id id){
             }
             if(variants&&l.kind==MAKES){
                 Recipe *q=&recipes[l.id];
-                char inputs[192];recipe_inputs(q,inputs,sizeof inputs);
+                char inputs[192];industry_recipe_inputs(q,inputs,sizeof inputs);
                 snprintf(s,sizeof s,"%d x %s   /   %s%s",q->out.id==id?q->out.n:q->by.n,name_of(id),
                     machines[q->machine].name,q->out.id==id?"":"   (byproduct)");
                 fit(c,x+36,y-22,row.w-68,BOLD,17,tint,s);
@@ -388,7 +344,7 @@ static void related(App *a,Rect r,Id id){
         }
         if(pressed&&target>=0){
             if(panel==RESEARCH)pick_tech(a,target);
-            else browse(a,panel,target,1);
+            else industry_browse(a,panel,target,1);
             return;
         }
     }
@@ -449,94 +405,6 @@ static void item_detail(App *a,Rect r,Id id){
     related(a,(Rect){r.x,y,r.w,bottom-footer-y},id);
 }
 
-static bool batch_control(App *a,Rect r,int maximum){
-    Canvas *c=&a->screen;
-    int old=a->qty;
-    text(c,r.x,r.y+8,BOLD,16,MUTED,"BATCHES");
-    int x=r.x+r.w-267;
-    Rect minus={x,r.y,38,34},plus={x+111,r.y,38,34};
-    if(button(a,minus,"-",WHITE,false))a->qty-=a->in.shift?10:1;
-    if(button(a,plus,"+",WHITE,false))a->qty+=a->in.shift?10:1;
-    if(button(a,(Rect){x+155,r.y,48,34},"1",WHITE,false))a->qty=1;
-    if(button(a,(Rect){x+209,r.y,58,34},"Max",WHITE,false))a->qty=max_i(maximum,1);
-    if(over(a,r)){
-        a->qty+=a->in.scroll*(a->in.shift?10:1);
-        tip(a,"Batch size","Scroll to adjust. Shift changes ten at once. Max uses ingredients in storage.");
-    }
-    a->qty=bound(a->qty,1,BATCH);
-    char s[16];snprintf(s,sizeof s,"%d",a->qty);
-    center(c,(Rect){x+38,r.y,73,34},MONO,18,GOLD,s);
-    return old!=a->qty;
-}
-
-static void fabricate(App *a,Rect r,int ri){
-    Game *g=a->g;
-    Canvas *c=&a->screen;
-    Recipe *q=&recipes[ri];
-    int k=q->machine,t=lock(g,ri),bottom=r.y+r.h;
-    int max_batches=craftable(g,ri);
-    if(batch_control(a,(Rect){r.x,bottom-113,r.w,34},max_batches))a->industry->until=0;
-    int total=a->qty*q->out.n;
-    Rect product={r.x,r.y,r.w,61};
-    if(over(a,product))tip(a,name_of(q->out.id),"View all sources and uses.");
-    if(click(a,product)){browse(a,PACK,q->out.id,1);return;}
-    icon(c,q->out.id,r.x,r.y,58);
-    char s[128];
-    snprintf(s,sizeof s,"%d x %s",total,name_of(q->out.id));
-    fit(c,r.x+70,r.y,r.w-70,BOLD,27,WHITE,s);
-    int ticks=q->ticks+(!k?(q->ticks+2)/3:0);
-    snprintf(s,sizeof s,"%d stored    /    %.1f s per batch at base speed",inventory(g,q->out.id),ticks/30.);
-    fit(c,r.x+70,r.y+35,r.w-70,REG,17,MUTED,s);
-    int y=r.y+68;
-    if(q->by.n){
-        Rect secondary={r.x,y,r.w,31};
-        icon(c,q->by.id,r.x+3,y+2,26);
-        snprintf(s,sizeof s,"Also makes   %d x %s",q->by.n*a->qty,name_of(q->by.id));
-        fit(c,r.x+38,y+5,r.w-40,BOLD,17,CYAN,s);
-        if(click(a,secondary)){browse(a,PACK,q->by.id,1);return;}
-        y+=38;
-    }
-    bool placed=!k||g->placed[k];
-    Rect machine={r.x,y,r.w,40};
-    if(tile(a,machine,false)&&k){browse(a,CONSTRUCT,k,1);return;}
-    if(k)art(a,k,r.x+6,y+4,32,0,0,false);
-    else tool_icon(c,DRILL,r.x+9,y+7,26,GOLD);
-    fit(c,r.x+45,y+9,r.w-145,BOLD,18,WHITE,machines[k].name);
-    right_text(c,r.x+r.w-12,y+11,BOLD,15,placed?CYAN:GOLD,k?(placed?"View  >":"Build  >"):"Portable");
-    y+=71;
-    if(cost_rows(a,(Rect){r.x,y,r.w,bottom-118-y},q->in,4,a->qty))return;
-    if(t){
-        snprintf(s,sizeof s,"Research   /   %s",techs[t].name);
-        if(action(a,(Rect){r.x,bottom-40,r.w,40},s,GOLD,true))pick_tech(a,t);
-        fit(c,r.x,bottom-68,r.w,REG,17,MUTED,ages[tech_tier(t)]);
-        return;
-    }
-    bool can_schedule=k&&unlocked(g,T_LOGISTICS);
-    int w=(r.w-(can_schedule?16:8))/(can_schedule?3:2);
-    Rect direct={r.x,bottom-40,w,40},chain={r.x+w+8,bottom-40,w,40};
-    if(can_schedule){
-        Rect schedule={r.x+2*w+16,bottom-40,w,40};
-        if(button(a,schedule,"Maintain",BLUE,false)){pick_order(a,ri,total);return;}
-        if(over(a,schedule))tip(a,"Dispatch","Keep this many units in stock using your stations and supplies.");
-    }
-    bool ready=max_batches>=a->qty;
-    if(over(a,direct))tip(a,"Craft","Use stored ingredients. Completed products go to storage.");
-    if(over(a,chain))tip(a,"Craft chain","Make missing ingredients first. Needs unlocked recipes and working stations.");
-    bool single=action(a,direct,"Craft",GOLD,ready);
-    bool recursive=action(a,chain,"Craft chain",CYAN,placed);
-    if(single||recursive){
-        const char *error=single?queue_job(g,ri,total):plan_job(g,ri,total);
-        if(error)report(a,error,RED);
-        else{
-            snprintf(s,sizeof s,"Queued %d x %s",total,name_of(q->out.id));
-            report(a,s,CYAN);
-        }
-    }
-    const char *status=ready?"Ready. Craft uses only the ingredients shown.":!placed?"Build the station above first.":
-        afford(g,q->in,4,a->qty)?"Check station power, pause and room walls.":"Open an ingredient or use Craft chain.";
-    message(a,(Rect){r.x,bottom-68,r.w,19},status,ready?CYAN:GOLD);
-}
-
 static bool grid_machine(int k){return k>=B_TURBINE&&k<=B_FUSION;}
 static bool logistics(int k){return k==B_ELEVATOR||k<=B_DRILL||(k>=B_DEPOT&&k<=B_WARP);}
 static bool affordable(Game *g,int k){return g->s.p.sandbox||afford(g,machines[k].cost,3,1);}
@@ -546,7 +414,7 @@ static void building_card(App *a,Rect r,int k){
     Canvas *c=&a->screen;
     const Machine *m=machines+k;
     bool selected=a->detail==k,known=unlocked(g,m->tech),ready=known&&affordable(g,k);
-    if(tile(a,r,selected)&&!selected){a->detail=k;a->modal=0;}
+    if(industry_tile(a,r,selected)&&!selected){a->detail=k;a->modal=0;}
     int size=min_i(58,r.h-45);
     art(a,k,r.x+(r.w-size)/2,r.y+3,size,0,0,selected);
     if(g->placed[k])textf(c,r.x+6,r.y+6,MONO,14,CYAN,"%d",g->placed[k]);
@@ -608,7 +476,7 @@ static void machine_kits(App *a,Rect r,int k){
         if(bill.need[item]>storage_capacity(g,item))space=false;
     }
     y+=25;
-    if(cost_rows(a,(Rect){x,y,r.w,bottom-83-y},cost,bill.count,1))return;
+    if(industry_cost_rows(a,(Rect){x,y,r.w,bottom-83-y},cost,bill.count,1))return;
     fit(c,x,bottom-70,r.w,REG,16,space?MUTED:GOLD,space?
         "Stored parts count. Building and upgrades spend them.":
         "Exceeds storage. Build crates or reduce the order.");
@@ -641,13 +509,13 @@ static void construction(App *a,Rect r,int k){
     if(count){
         snprintf(s,sizeof s,"%d recipe%s",count,count==1?"":"s");
         if(button(a,(Rect){r.x+r.w-127,y,127,32},s,BLUE,false)){
-            browse(a,FABRICATE,-1,1);
+            industry_browse(a,FABRICATE,-1,1);
             snprintf(a->search,sizeof a->search,"%s",m->name);
             return;
         }
     }
     y+=62;
-    if(cost_rows(a,(Rect){r.x,y,r.w,bottom-140-y},m->cost,3,1))return;
+    if(industry_cost_rows(a,(Rect){r.x,y,r.w,bottom-140-y},m->cost,3,1))return;
     if(!known){
         snprintf(s,sizeof s,"Research   /   %s",techs[m->tech].name);
         if(action(a,(Rect){r.x,bottom-40,r.w,40},s,GOLD,true))pick_tech(a,m->tech);
@@ -667,86 +535,16 @@ static void construction(App *a,Rect r,int k){
         select_tool(a,BUILD,k);
 }
 
-static bool recipe_match(int ri,const char *query){
+bool industry_recipe_match(int ri,const char *query){
     Recipe *q=recipes+ri;
     if(!*query||matches(name_of(q->out.id),query)||matches(machines[q->machine].name,query))return true;
     return q->by.n&&matches(name_of(q->by.id),query);
 }
 
-static void queue_list(App *a,Rect r){
-    Game *g=a->g;
-    Canvas *c=&a->screen;
-    int ids[MAX_TASKS],n=0;
-    for(int i=0;i<g->s.job_count;i++)
-        if(recipe_match(g->s.jobs[i].recipe,a->search))ids[n++]=i;
-    if(!n){empty(a,r,g->s.job_count?"No matching orders":"Your fabrication queue is empty.");return;}
-    Grid gridview=grid(a,r,n,1,73,&a->scroll,-1);
-    for(int i=gridview.first;i<gridview.last;i++){
-        int index=ids[i];
-        Job *job=g->s.jobs+index;
-        int ri=job->steps[job->step].recipe;
-        Recipe *step=recipes+ri;
-        Recipe *final=recipes+job->recipe;
-        Rect card=slot(gridview,i);
-        Rect cancel={card.x+card.w-86,card.y+(card.h-34)/2,80,34};
-        if(button(a,cancel,"Cancel",RED,false)){
-            cancel_job(g,index);
-            report(a,"Cancelled. Unused parts returned to storage.",GOLD);
-            return;
-        }
-        if(over(a,cancel))tip(a,"Cancel order","Returns unused ingredients and completed parts to storage.");
-        card.w-=92;
-        Id full=job->ticks==1?blocked_output(g,step):0;
-        if(tile(a,card,a->recipe==job->recipe)){
-            if(full){pick_item(a,full);return;}
-            a->recipe=job->recipe;a->qty=1;a->industry->until=0;
-        }
-        int x=card.x+55,y=card.y+card.h/2;
-        icon(c,final->out.id,card.x+9,y-19,38);
-        char s[160];
-        snprintf(s,sizeof s,"%d x %s",job->remaining*final->out.n,name_of(final->out.id));
-        fit(c,x,y-26,card.w-64,BOLD,19,WHITE,s);
-        Building *b=job->station<0?NULL:g->s.buildings+job->station;
-        int base=recipe_ticks(g,b,ri);
-        int ticks=base+((base+2)/3)*((!step->machine)+(job->count>1));
-        bool wait=step->machine&&(!b||b->status!=WORKING);
-        bool hand_wait=false;
-        if(!step->machine)for(int j=0;j<index;j++){
-            Job *earlier=&g->s.jobs[j];
-            if(!recipes[earlier->steps[earlier->step].recipe].machine){hand_wait=true;break;}
-        }
-        snprintf(s,sizeof s,"%d/%d   %s   /   %s",job->step+1,job->count,name_of(step->out.id),
-            hand_wait?"Waiting for handwork":wait?b?status_name[b->status]:"Waiting for station":machines[step->machine].name);
-        if(full)snprintf(s,sizeof s,"%s full   /   Open pack  >",name_of(full));
-        fit(c,x,y-3,card.w-64,REG,16,full||wait||hand_wait?GOLD:CYAN,s);
-        bar(c,(Rect){x,y+20,card.w-68,4},(float)(ticks-job->ticks)/max_i(1,ticks),CYAN);
-        if(full&&over(a,card))tip(a,"No room for output","Make space for %s or build another crate. The job will resume automatically.",name_of(full));
-        else if(over(a,card))tip(a,name_of(final->out.id),"Step %d of %d. %d batches of %s left in this step.",
-            job->step+1,job->count,job->steps[job->step].batches,name_of(step->out.id));
-    }
-}
-
-static int results(App *a,int ids[],bool available[]){
+static int results(App *a,int ids[]){
     Game *g=a->g;
     int tab=a->tab,n=0;
-    if(a->panel==FABRICATE){
-        int stations[B_COUNT]={0};
-        for(int i=0;i<recipe_count;i++){
-            Recipe *q=recipes+i;
-            if((tab==1&&lock(g,i))||(tab==3&&q->machine)||!recipe_match(i,a->search))continue;
-            available[i]=false;
-            if(tab==2){
-                // A powered station can serve more than one recipe. Probe
-                // each type at most once, even in very large factories.
-                int k=q->machine;
-                if(lock(g,i)||!afford(g,q->in,4,1)||(k&&!g->placed[k]))continue;
-                if(!stations[k])stations[k]=craftable(g,i)?1:-1;
-                if(stations[k]<0)continue;
-                available[i]=true;
-            }
-            ids[n++]=i;
-        }
-    }else if(a->panel==CONSTRUCT){
+    if(a->panel==CONSTRUCT){
         for(int i=1;i<B_COUNT;i++){
             const Machine *m=machines+i;
             bool known=unlocked(g,m->tech);
@@ -778,12 +576,12 @@ static bool capacity_summary(App *a,Rect r){
     snprintf(s,sizeof s,"%d per material    /    %d per part",materials,parts_cap);
     fit(c,r.x,r.y+24,r.w,REG,19,WHITE,s);
     Rect row={r.x,r.y+58,r.w,60};
-    bool pressed=tile(a,row,false);
+    bool pressed=industry_tile(a,row,false);
     art(a,B_CRATE,row.x+9,row.y+6,48,0,0,false);
     text(c,row.x+70,row.y+7,BOLD,18,CYAN,"Build a field crate");
     text(c,row.x+70,row.y+31,REG,17,MUTED,"Add 256 base storage per item");
     right_text(c,row.x+row.w-15,row.y+20,BOLD,18,GOLD,">");
-    if(pressed)browse(a,CONSTRUCT,B_CRATE,1);
+    if(pressed)industry_browse(a,CONSTRUCT,B_CRATE,1);
     return pressed;
 }
 
@@ -817,69 +615,71 @@ void industry_panel(App *a,Rect area){
            (!a->editing&&key(a,SDL_SCANCODE_BACKSPACE))){back(a);return;}
         left+=86;
     }
-    search_field(a,(Rect){left,area.y,area.x+w-left-68,37},craft?"Find product or station":
+    search_field(a,(Rect){left,area.y,area.x+w-left-68,37},craft?(a->tab==4?"Find order or station":"Find product, station or ingredient"):
         build?"Find building or technology":paint?"Find material":"Find material or part");
-    if(strcmp(p->query,a->search)){
+    bool changed=strcmp(p->query,a->search)!=0;
+    if(changed){
         if(a->panel==PACK&&!a->tab&&*a->search&&!*p->query)a->tab=3;
         snprintf(p->query,sizeof p->query,"%s",a->search);
         a->scroll=0;
     }
     int tab=tabs(a,(Rect){area.x,area.y+45,w,35},names,ntabs,a->tab);
     if(tab!=a->tab){
-        a->scroll=0;
-        a->tab=tab;
-    }
-    int ids[MAX_RECIPES+ITEM_COUNT+B_COUNT];
-    bool available[MAX_RECIPES];
-    int selected=craft?a->recipe:a->detail;
-    if(craft&&a->tab==4){
-        queue_list(a,list);
-        selected=a->recipe;
-    }else{
-        int n=results(a,ids,available);
-        char s[16];snprintf(s,sizeof s,"%d",n);
-        right_text(c,area.x+w-8,area.y+9,MONO,17,MUTED,s);
-        int cols=craft?2:build?3:max_i(4,w/103);
-        if(a->panel==PACK&&a->tab==0&&!*a->search&&!g->s.p.sandbox&&
-            (n+cols-1)/cols<=(list.h-145)/78){
-            Rect summary={list.x,list.y+list.h-126,list.w-6,126};
-            if(capacity_summary(a,summary))return;
-            list.h-=145;
+        // A product search must never hide unrelated active orders.
+        // Return to the exact recipe, quantity and filter after checking them.
+        if(craft&&tab==4){
+            industry_browse(a,FABRICATE,a->recipe,1);
+            a->tab=4;return;
         }
-        if(!n){
-            empty(a,list,a->panel==PACK&&!a->tab&&!*a->search?
-                "Your pack is empty. Drill into the ground to collect materials.":
-                "No matches. Try a different search or filter.");
-            empty(a,detail,craft?"Select a recipe to inspect its ingredients.":build?"Select a building.":"Select a material or part.");
+        if(craft&&a->tab==4&&p->count&&p->history[p->count-1].panel==FABRICATE){
+            back(a);
+            if(a->tab!=tab){a->tab=tab;a->scroll=0;p->entered=false;}
             return;
         }
-        int pos=0;
-        while(pos<n&&ids[pos]!=selected)pos++;
-        if(pos==n){
-            pos=0;selected=ids[0];
-            if(craft){a->recipe=selected;a->qty=1;}
-            else a->detail=selected;
-            a->sub=a->filter=0;p->until=0;
-        }
-        Grid gridview=grid(a,list,n,cols,craft?62:build?94:78,&a->scroll,enter?pos:-1);
-        for(int i=gridview.first;i<gridview.last;i++){
-            int id=ids[i];
-            Rect r=slot(gridview,i);
-            if(craft){
-                bool ready=available[id]||(afford(g,recipes[id].in,4,1)&&craftable(g,id));
-                if(recipe_card(a,r,id,id==a->recipe,ready)&&id!=a->recipe){
-                    a->recipe=id;a->qty=1;p->until=0;
-                }
-            }else if(build)building_card(a,r,id);
-            else item_card(a,r,id);
-            if(a->panel==CLOSED)return;
-        }
-        selected=craft?a->recipe:a->detail;
+        a->scroll=0;
+        a->tab=tab;changed=true;
     }
     if(craft){
-        if(selected>=0&&selected<recipe_count)fabricate(a,detail,selected);
-        else empty(a,detail,"Select an order to view the recipe.");
-    }else if(build)construction(a,detail,selected);
+        if(changed){a->modal=0;a->recipe=-1;a->qty=1;p->until=0;}
+        crafting_panel(a,list,detail,enter||changed);
+        return;
+    }
+    int ids[ITEM_COUNT+B_COUNT];
+    int selected=a->detail;
+    int n=results(a,ids);
+    char s[16];snprintf(s,sizeof s,"%d",n);
+    right_text(c,area.x+w-8,area.y+9,MONO,17,MUTED,s);
+    int cols=build?3:max_i(4,w/103);
+    if(a->panel==PACK&&a->tab==0&&!*a->search&&!g->s.p.sandbox&&
+        (n+cols-1)/cols<=(list.h-145)/78){
+        Rect summary={list.x,list.y+list.h-126,list.w-6,126};
+        if(capacity_summary(a,summary))return;
+        list.h-=145;
+    }
+    if(!n){
+        industry_empty(a,list,a->panel==PACK&&!a->tab&&!*a->search?
+            "Your pack is empty. Drill into the ground to collect materials.":
+            "No matches. Try a different search or filter.");
+        industry_empty(a,detail,build?"Select a building.":"Select a material or part.");
+        return;
+    }
+    int pos=0;
+    while(pos<n&&ids[pos]!=selected)pos++;
+    if(pos==n){
+        pos=0;selected=ids[0];
+        a->detail=selected;
+        a->sub=a->filter=0;p->until=0;
+    }
+    Grid gridview=industry_grid(a,list,n,cols,build?94:78,&a->scroll,enter?pos:-1);
+    for(int i=gridview.first;i<gridview.last;i++){
+        int id=ids[i];
+        Rect r=industry_slot(gridview,i);
+        if(build)building_card(a,r,id);
+        else item_card(a,r,id);
+        if(a->panel==CLOSED)return;
+    }
+    selected=a->detail;
+    if(build)construction(a,detail,selected);
     else item_detail(a,detail,selected);
 }
 
@@ -887,7 +687,7 @@ void industry_panel(App *a,Rect area){
 // ingredients and products. A pull by material alone could take the wrong one.
 static bool can_transfer(App *a,Building *b){
     if(unlocked(a->g,T_DRONES)||check_range(a,b->x+8,b->y+8))return true;
-    report(a,"Move closer or research drones for remote transfers.",GOLD);
+    industry_report(a,"Move closer or research drones for remote transfers.",GOLD);
     return false;
 }
 
@@ -897,7 +697,7 @@ static void extract(App *a,Building *b,Stack *s,int n){
     int before=inventory(g,s->id);
     gain(g,s->id,min_i(s->n,min_i(n,free_space(g,s->id))));
     int moved=inventory(g,s->id)-before;
-    if(!moved){report(a,"Storage full. Build another field crate.",GOLD);return;}
+    if(!moved){industry_report(a,"Storage full. Build another field crate.",GOLD);return;}
     s->n-=moved;
     if(!s->n){
         *s=(Stack){0};
@@ -909,9 +709,9 @@ static void load_item(App *a,Building *b,Id id,int n){
     Game *g=a->g;
     if(!can_transfer(a,b)||!station_accepts(g,b,id))return;
     if(!g->s.p.sandbox)n=min_i(n,inventory(g,id));
-    if(!n){report(a,"No stock. Find or craft this item first.",GOLD);return;}
+    if(!n){industry_report(a,"No stock. Find or craft this item first.",GOLD);return;}
     int moved=stock_add(b,id,n);
-    if(!moved){report(a,"No room in the input slots.",GOLD);return;}
+    if(!moved){industry_report(a,"No room in the input slots.",GOLD);return;}
     if(!g->s.p.sandbox)g->s.p.amount[id]-=moved;
     a->industry->until=0;
 }
@@ -923,7 +723,7 @@ static void bin_card(App *a,Rect r,Building *b,Stack *s,bool output){
         center(c,r,MONO,16,DIM,"-");
         return;
     }
-    bool pressed=tile(a,r,false);
+    bool pressed=industry_tile(a,r,false);
     if(output)box(c,r.x+2,r.y+3,2,r.h-6,CYAN);
     int y=r.y+r.h/2;
     int size=min_i(38,r.h-5);
@@ -1011,7 +811,7 @@ static void array_status(App *a,Rect r,Building *b,SolarScan sky){
     else snprintf(s,sizeof s,"Cover fitted");
     if(action(a,install,s,GOLD,need&&enough&&b->y<=64)){
         const char *why=cover_array(g,b,need);
-        report(a,why?why:"Glass fitted. Shallow rain can no longer stop this array.",why?GOLD:GREEN);
+        industry_report(a,why?why:"Glass fitted. Shallow rain can no longer stop this array.",why?GOLD:GREEN);
     }
     if(over(a,install))tip(a,"Glass cover","%s",need?"Adds glass pixels directly to the panel. A drill can recover them. Move close to install.":"The glass is part of the terrain. Drilling it leaves the array exposed.");
 }
@@ -1026,14 +826,14 @@ static void station_status(App *a,Rect r,Building *b){
     if(job>=0){
         Job *j=g->s.jobs+job;
         current=j->steps[j->step].recipe;
-        ticks=recipe_ticks(g,b,current);
-        if(j->count>1)ticks+=(ticks+2)/3;
+        ticks=batch_ticks(g,b,current,j->count);
         done=ticks-j->ticks;
     }
     int status=b->disabled?PAUSED:b->status;
     Color tint=status==WORKING?CYAN:status==IDLE?MUTED:GOLD;
     art(a,k,r.x,r.y,67,b->dir,b->level,status==WORKING);
-    fit(c,r.x+80,r.y,r.w-80,BOLD,26,WHITE,machines[k].name);
+    snprintf(s,sizeof s,"%s  #%d",machines[k].name,a->selected+1);
+    fit(c,r.x+80,r.y,r.w-80,BOLD,26,WHITE,s);
     snprintf(s,sizeof s,"%s    /    %dx    /    %llu made",status_name[status],1<<b->level,(unsigned long long)b->made);
     if(k==B_ELEVATOR){
         done=g->s.p.sandbox?LIFT_CHARGE:b->progress;ticks=LIFT_CHARGE;
@@ -1058,7 +858,7 @@ static void station_status(App *a,Rect r,Building *b){
     }
     fit(c,r.x+80,r.y+36,r.w-80,BOLD,17,tint,s);
     if(current>=0&&current<recipe_count){
-        const char *mode=job>=0?"Queue":b->recipe<0?"Auto":"Fixed";
+        const char *mode=job>=0?"Craft queue":b->recipe<0?"Automatic":"Local recipe";
         if(ticks&&status==WORKING)
             snprintf(s,sizeof s,"%s   /   %s   /   %.1f s left",mode,name_of(recipes[current].out.id),
                 max_i(0,ticks-done)/30.*100/max_i(1,b->fraction));
@@ -1110,7 +910,7 @@ static void station_status(App *a,Rect r,Building *b){
         snprintf(s,sizeof s,"Upgrade  %dx",2<<b->level);
         if(button(a,upgrade,s,CYAN,false)&&!upgrade_machine(g,b)){
             snprintf(s,sizeof s,"Needs %d metal plates and %s.",2*(1+b->level),ages[1+2*b->level]);
-            report(a,s,GOLD);
+            industry_report(a,s,GOLD);
         }
     }
     Rect content={r.x,r.y+197,r.w,r.h-197};
@@ -1149,8 +949,8 @@ static void station_recipe(App *a,Rect r,Building *b){
     bool locked=false;
     for(int i=0;i<recipe_count;i++){
         if(recipes[i].machine!=b->kind)continue;
-        if(lock(g,i)){locked=true;continue;}
-        if(recipe_match(i,a->search))ids[n++]=i;
+        if(industry_lock(g,i)){locked=true;continue;}
+        if(industry_recipe_match(i,a->search))ids[n++]=i;
     }
     int next=b->recipe;
     Rect automatic={r.x,r.y,126,36};
@@ -1158,13 +958,13 @@ static void station_recipe(App *a,Rect r,Building *b){
     if(over(a,automatic))tip(a,"Automatic","Choose a recipe from available inputs. Changing mode resets progress.");
     fit(c,r.x+138,r.y+8,r.w-141,REG,18,WHITE,b->recipe<0?"Choose from available inputs":name_of(recipes[b->recipe].out.id));
     r.y+=45;r.h-=45;
-    if(!n)empty(a,r,locked?"No matching unlocked recipes.":"No matching recipes.");
-    Grid list=grid(a,r,n,1,59,&a->scroll,-1);
+    if(!n)industry_empty(a,r,locked?"No matching unlocked recipes.":"No matching recipes.");
+    Grid list=industry_grid(a,r,n,1,59,&a->scroll,-1);
     for(int i=list.first;i<list.last;i++){
         int ri=ids[i];
         Recipe *q=&recipes[ri];
-        Rect row=slot(list,i);
-        if(tile(a,row,ri==b->recipe))next=ri;
+        Rect row=industry_slot(list,i);
+        if(industry_tile(a,row,ri==b->recipe))next=ri;
         int y=row.y+row.h/2;
         icon(c,q->out.id,row.x+8,y-19,38);
         char head[96],inputs[192]="";
@@ -1172,14 +972,14 @@ static void station_recipe(App *a,Rect r,Building *b){
         fit(c,row.x+56,y-23,row.w-145,BOLD,18,ri==b->recipe?GOLD:WHITE,head);
         snprintf(head,sizeof head,"%.1f s",recipe_ticks(g,b,ri)/30.);
         right_text(c,row.x+row.w-10,y-22,MONO,15,CYAN,head);
-        recipe_inputs(q,inputs,sizeof inputs);
+        industry_recipe_inputs(q,inputs,sizeof inputs);
         fit(c,row.x+56,y+3,row.w-66,REG,16,MUTED,inputs);
         if(over(a,row))tip(a,name_of(q->out.id),"%s. Click to set this recipe. Changing the recipe resets automatic progress.",inputs);
     }
     if(next!=b->recipe){
         b->recipe=next;
         b->progress=b->counter=b->energy=b->target=0;
-        report(a,next<0?"Automatic recipe selection enabled.":"Recipe set. Open Load to supply ingredients.",CYAN);
+        industry_report(a,next<0?"Automatic recipe selection enabled.":"Recipe set. Open Load to supply ingredients.",CYAN);
     }
 }
 
@@ -1187,14 +987,18 @@ static void station_items(App *a,Rect r,Building *b,bool filter){
     Canvas *c=&a->screen;
     Game *g=a->g;
     int ids[ITEM_COUNT],n=0;
+    bool fixed=!filter&&processor(b->kind)&&b->recipe>=0;
     if(filter){
         if(button(a,(Rect){r.x,r.y,114,35},"Clear filter",WHITE,false))b->filter=0;
         char s[96];snprintf(s,sizeof s,"Filter   /   %s",b->filter?name_of(b->filter):"None");
         fit(c,r.x+127,r.y+7,r.w-130,BOLD,18,b->filter?GOLD:MUTED,s);
     }else{
-        const char *amounts[]={"1","10","64","Stack"};
+        const char *amounts[]={"1","10","64","Stack","Batch"};
         text(c,r.x,r.y+9,BOLD,15,MUTED,"LOAD AMOUNT");
-        a->sub=tabs(a,(Rect){r.x+120,r.y,r.w-120,35},amounts,COUNT(amounts),a->sub);
+        int choices=fixed?5:4;
+        a->sub=tabs(a,(Rect){r.x+120,r.y,r.w-120,35},amounts,choices,bound(a->sub,0,choices-1));
+        if(fixed&&over(a,(Rect){r.x+r.w-(r.w-120)/5,r.y,(r.w-120)/5,35}))
+            tip(a,"One batch","Click each ingredient to load just the amount still needed for one batch.");
     }
     r.y+=45;r.h-=45;
     // Prefer available items, retaining zero-count entries to show what fits.
@@ -1209,30 +1013,38 @@ static void station_items(App *a,Rect r,Building *b,bool filter){
         }
     }
     if(!n){
-        empty(a,r,*a->search?"No matching items.":b->filter?"No inputs match. Try clearing the filter.":"This device takes no manual input.");
+        industry_empty(a,r,*a->search?"No matching items.":b->filter?"No inputs match. Try clearing the filter.":"This device takes no manual input.");
         return;
     }
-    Grid list=grid(a,r,n,2,56,&a->scroll,-1);
+    Grid list=industry_grid(a,r,n,2,56,&a->scroll,-1);
     for(int i=list.first;i<list.last;i++){
         Id id=ids[i];
-        Rect row=slot(list,i);
+        Rect row=industry_slot(list,i);
         bool on=filter&&b->filter==id;
-        bool pressed=tile(a,row,on);
+        bool pressed=industry_tile(a,row,on);
         int y=row.y+row.h/2,stock=inventory(g,id);
         icon(c,id,row.x+8,y-16,32);
         fit(c,row.x+48,y-19,row.w-54,BOLD,17,on?GOLD:WHITE,name_of(id));
         char s[72];
+        int need=fixed?station_shortfall(b,id):0;
         if(g->s.p.sandbox&&!filter)snprintf(s,sizeof s,"Unlimited");
         else snprintf(s,sizeof s,"%d stored",stock);
+        if(fixed){
+            size_t used=strlen(s);
+            if(need)snprintf(s+used,sizeof s-used,"  /  Need %d",need);
+            else snprintf(s+used,sizeof s-used,"  /  Loaded");
+        }
         fit(c,row.x+48,y+2,row.w-54,REG,16,stock||g->s.p.sandbox?CYAN:MUTED,s);
-        if(over(a,row))tip(a,name_of(id),"%s",filter?"Click to filter by this item.":stock||g->s.p.sandbox?
-            "Click to load. Shift-click for a full stack.":"Click to find sources.");
+        if(over(a,row))tip(a,name_of(id),"%s",filter?"Click to filter by this item.":!stock&&!g->s.p.sandbox?
+            "Click to find sources.":a->sub==4?"Load the amount missing for one batch.":"Click to load. Shift-click for a full stack.");
         if(pressed){
             if(filter)b->filter=on?0:id;
-            else if(!stock&&!g->s.p.sandbox){browse(a,PACK,id,1);return;}
+            else if(!stock&&!g->s.p.sandbox){industry_browse(a,PACK,id,1);return;}
             else{
                 const int amounts[]={1,10,64,BATCH};
-                load_item(a,b,id,a->in.shift?BATCH:amounts[a->sub]);
+                int qty=a->in.shift_click?BATCH:a->sub==4?need:amounts[a->sub];
+                if(qty)load_item(a,b,id,qty);
+                else industry_report(a,"This ingredient is loaded for the next batch.",CYAN);
             }
         }
     }
@@ -1288,7 +1100,7 @@ static void overview(App *a,Rect r,Building *b){
     bool bore=k==B_DRILL&&!g->s.p.sandbox;
     int wide=bore||b->network?r.w-158:r.w;
     if(button(a,(Rect){r.x,r.y+r.h-38,wide,38},"Building costs and recipes",BLUE,false)){
-        browse(a,CONSTRUCT,k,1);return;
+        industry_browse(a,CONSTRUCT,k,1);return;
     }
     if(bore){
         if(button(a,(Rect){r.x+r.w-150,r.y+r.h-38,150,38},"Steam bores",GOLD,false)){
@@ -1348,7 +1160,7 @@ void station_panel(App *a,Rect area){
     if(!a->industry)return;
     Game *g=a->g;
     if(a->selected<0||a->selected>=g->s.used||!g->s.buildings[a->selected].kind){
-        empty(a,area,"Station no longer available.");return;
+        industry_empty(a,area,"Station no longer available.");return;
     }
     Building *b=g->s.buildings+a->selected;
     int k=b->kind,w=(area.w-16)/2;
@@ -1385,7 +1197,13 @@ void station_panel(App *a,Rect area){
         a->industry->entered=true;
         if(!recipes_here&&!load_here&&k!=B_SUPPLY)a->tab=overview_tab;
     }
-    int tab=tabs(a,(Rect){r.x,r.y,r.w,37},names,n,bound(a->tab,0,n-1));
+    int start=r.x;
+    if(a->industry->count){
+        if(button(a,(Rect){start,r.y,80,37},"< Back",GOLD,false)||
+           (!a->editing&&key(a,SDL_SCANCODE_BACKSPACE))){back(a);return;}
+        start+=87;
+    }
+    int tab=tabs(a,(Rect){start,r.y,r.w+r.x-start,37},names,n,bound(a->tab,0,n-1));
     if(tab!=a->tab){
         a->tab=tab;a->scroll=a->sub=0;a->search[0]=0;a->editing=false;
         a->industry->until=0;
@@ -1399,8 +1217,9 @@ void station_panel(App *a,Rect area){
         if(recipes_here&&tab==0)station_recipe(a,r,b);
         else station_items(a,r,b,tab==filter_tab);
     }
-    if(a->panel==STATION)message(a,(Rect){r.x,bottom-22,r.w,20},
+    if(a->panel==STATION)industry_message(a,(Rect){r.x,bottom-22,r.w,20},
         tab==filter_tab?"Click an item to set or remove the filter.":
-        tab==overview_tab?"":tab==load_tab?"Click to load. Shift-click for a full stack.":
-        "Selecting a new recipe resets automatic progress.",MUTED);
+        tab==overview_tab?"":tab==load_tab?(b->recipe>=0&&processor(k)?
+        "Batch fills the missing amount of each item you click.":"Click to load. Shift-click for a full stack."):
+        "Set a local recipe, then open Load. Changing it resets progress.",MUTED);
 }

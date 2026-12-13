@@ -23,11 +23,14 @@ static int night_shift_input(App *a){
     simulate(a,130);render(a,0);
     VERIFY(!g->s.p.research&&!a->trip_item&&unlocked(g,T_HARVEST));
 
-    // The lab needs vials. The Guide starts a hand order for kiln bricks.
+    // The lab needs vials. Craft confirms the hand order for kiln bricks.
     VERIFY(scene(a,"steam"));a->paused=false;
     gain(g,M_CLAY,16);
     guide_action(a);
+    VERIFY(a->panel==FABRICATE&&!g->s.job_count&&recipes[a->recipe].out.id==M_BRICK);
+    workshop_action(a);
     VERIFY(g->s.job_count&&order_pending(g,M_BRICK)>=8);
+    tap(a,SDL_SCANCODE_G);
     tap_at(a,x,y);
     VERIFY(a->panel==CLOSED&&a->trip_item&&a->tool==DRILL&&g->s.job_count);
     Id item=a->trip_item;

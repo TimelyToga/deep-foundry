@@ -7,7 +7,7 @@ Place a blueprint or a machine plan. Press **U** and select **Plans** to see wha
 - **Queued** counts products that will reach your pack, including spare parts and byproducts from craft chains. The queue keeps what later steps need.
 - **Short** is the amount still missing after pack and queued stock. Hover over a row for exact counts.
 
-Select a row, then **Recipe** to open Fabrication with the shortage rounded up to whole batches. Adjust the amount and choose **Craft** or **Craft chain**. **Sources** shows other ways to make the part. For raw materials, track a deposit in the guide or use **Survey** to mark a site.
+Select a row, then **Recipe** to open Fabrication with the shortage rounded up to whole batches. Adjust the amount and choose **Craft** or **Review chain → Queue chain**. **Sources** shows other ways to make the part. For raw materials, track a deposit in the guide or use **Survey** to mark a site.
 
 ## Prepare machines before choosing sites
 

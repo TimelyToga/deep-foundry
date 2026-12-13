@@ -12,7 +12,7 @@ The C11 version builds with Make. The [original project](classic/README.md) is p
 
 On a Mac with the development libraries installed, run `make app` and open `build/TimTech.app`. The app contains its fonts, sprite sheet and libraries. The first build needs Clang, Make, pkg-config, SDL2, FreeType, libpng and zlib. On macOS with the command line tools, `brew install pkgconf sdl2 freetype libpng` provides the other dependencies.
 
-- **New expedition** starts the campaign. Walk left to the red clay under the tree. Hold the left mouse button to dig. Press **G** to act on the next instruction. **Warm clay** is the first study. Aim at your feet to cut a shaft wide enough to enter. Hold **S** while drilling below you to keep the shaft centered.
+- **New expedition** starts the campaign. Walk left to the red clay under the tree. Hold the left mouse button to dig. Press **G** to read the next step. Open **T** and start **Warm clay** for six clay. Aim at your feet to cut a shaft wide enough to enter. Hold **S** while drilling below you to keep the shaft centered.
 - **Sandbox** offers the generated planet, a flat platform or empty space. Press **X** for 437 paintable materials. Build a vessel, pour molten metal, add a cooling loop or wire a gate.
 - **Laboratory** has 40 editable scenes. Try **The Copper Twins** to compare [casting and cooling rates](docs/casting.md), **Solar mine** to inspect a 237-machine factory or **Daylight Mine** to wire a light-controlled bore. Press **Z** to configure [pixel circuits](docs/circuits.md).
 
@@ -25,7 +25,9 @@ On a Mac with the development libraries installed, run `make app` and open `buil
 
 The first age teaches firing, smelting and casting. Steam opens the first production lines. Industrial power, chemistry and electronics lead to field construction, fusion, fold gates and the shipyard. The campaign has eight Hub deliveries, a 64-node technology tree including the starting node, 546 recipes and 54 building types. After the signal, build four sets of sixteen orbital modules, finish eight sections of the Crown and launch four classes of interstellar ships.
 
-- **G** shows the next paid step. **Plan trips** estimates what you still need for the age. When **Trip for 40** appears beside a smaller request, choose it to keep tracking that material through the next few jobs. **C** can queue an entire chain. The queue reserves inputs, uses available machines and returns unused materials on cancellation. The Guide can [suggest a trip while you wait](docs/night-shift.md).
+- **G** explains the next step and highlights it in **T** for Research, **C** for Craft or **B** for Build. Review the costs in that menu. The Guide still accepts the final Hub delivery.
+- **C** groups 546 recipes into 321 products. Press **/** or **Cmd/Ctrl+F** to search by product, ingredient or station. **Compare** shows alternatives. **Shift-click** or **Shift+Enter** queues one paid batch. Use **Review chain** to see all steps and costs before you pay. See [crafting and local production](docs/crafting.md).
+- **G → Plan trips** estimates what you still need for the age. When **Trip for 40** appears beside a smaller request, choose it to keep tracking that material through the next few jobs. The Guide can [suggest a trip while you wait](docs/night-shift.md).
 - **G → Field kit** compares [equipment for the first descent](docs/descent.md). **Tunnel lights** adds a headlamp and improves storage, reach and drilling. **Courier thrusters** make deep shafts easier to climb. You can discard excess ordinary rock for one descent.
 - **J → Stock orders → Steam bores** finds [a filtered bore, belt and crate site](docs/boreline.md) within reach. Check the forecast before paying for clearance. Choose **Wide** to add two plates and reach a larger deposit. **Live lines → Auto freight** [ships up to 64 ore for one steam](docs/freight.md). Set a steam reserve in **J** to keep the line running.
 - **T → Program** lets a powered [research mainframe](docs/studies.md) work through a study, a Hub goal or an entire age. It pays for one study at a time. **Auto craft** orders missing parts. **Mine missing inputs** also hires crews after Quantum memory. Keep steam or cell packs for shipping. The [program pilot](docs/program-run.md) reached the first satellite with 79 manual fabrication orders on seed 2177.
@@ -89,6 +91,8 @@ After **Remote construction** and **Quantum memory**, press **L** to [place a fa
 | V + drag or middle drag | Pan. Move or press Esc to follow the robot again |
 | E / C / B | Pack, fabrication, construction |
 | G / T | Guide and research |
+| / or Cmd/Ctrl+F | Focus search. From the world, open Craft and search |
+| Shift-click or Shift+Enter in Craft | Queue one batch of the displayed recipe |
 | U / O | Supplies and orbital program |
 | X / Z | Matter and circuits |
 | Shift + F | Edit the samples of the nearest sorter or custom loom |
@@ -152,4 +156,4 @@ The motion test follows the rendered helmet, checks stop and reverse at 30, 60, 
 
 `make verify` runs the engine tests, synthetic input checks and hidden SDL loops. `make bench` measures simulation and CPU rendering without display presentation or audio. The 20,000 and 65,536 site render tests use real ore, steam, generation and transport with simplified machine footprints. The Industrial test checks every footprint and includes power loss and a save. See [the 65,536-site trial](docs/scale.md).
 
-For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.15.1 reads saves from 1.0 through 1.15.0. Existing orders and devices keep their settings. Auto supply starts off. Versions before 1.15 cannot open a 1.15 save. The first save after an upgrade [keeps the old file](docs/saves.md).
+For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.16.0 reads saves from 1.0 through 1.15.1 and uses the same save format as 1.15. Existing orders and devices keep their settings. Auto supply starts off. Versions before 1.15 cannot open a 1.15 save. The first save after an upgrade [keeps the old file](docs/saves.md).

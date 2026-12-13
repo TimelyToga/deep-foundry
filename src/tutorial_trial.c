@@ -131,21 +131,46 @@ int tutorial_trial(App *a) {
             REQUIRE(!g->s.job_count && !g->s.p.research);
         }
 
-        // Return to the HUD. Research, production, construction and delivery
-        // should all advertise the Guide key before we try its golden button.
+        // Follow the menu key printed on the HUD. Exercise both the Guide
+        // link and the direct hotkey. Neither should spend or equip anything.
         if (a->panel == GUIDE) tap(a, SDL_SCANCODE_G);
         Point site;
         guide_hint(a, label, sizeof label, hint, sizeof hint, &site);
         trace(a, ++actions, "hud", label);
         if (site.x != LIMIT) REQUIRE(walk_to_reach(a, site));
-        else REQUIRE(strstr(hint, " G "));
-
-        tap(a, SDL_SCANCODE_G);
-        REQUIRE(a->panel == GUIDE);
-        hover(a, 1, 1);
-        trace(a, actions, "guide", label);
+        Panel next = strstr(hint," T ")?RESEARCH:strstr(hint," C ")?FABRICATE:
+                     strstr(hint," B ")?CONSTRUCT:GUIDE;
+        SDL_Scancode shortcut = next==RESEARCH?SDL_SCANCODE_T:next==FABRICATE?SDL_SCANCODE_C:SDL_SCANCODE_B;
+        if(site.x!=LIMIT)next=GUIDE;
+        if(next==GUIDE&&site.x==LIMIT)REQUIRE(strstr(hint," G "));
+        int stock[ITEM_COUNT];
+        Tool tool=a->tool;
+        memcpy(stock,g->s.p.amount,sizeof stock);
         int age = rank_of(g);
-        REQUIRE(primary_action(a));
+        if(next==GUIDE||actions%3){
+            tap(a, SDL_SCANCODE_G);
+            REQUIRE(a->panel == GUIDE);
+            hover(a, 1, 1);
+            trace(a, actions, "guide", label);
+            if(next==GUIDE||actions%3==1)REQUIRE(primary_action(a));
+            else tap(a,shortcut);
+        }else tap(a,shortcut);
+        if(next!=GUIDE){
+            REQUIRE(a->panel==next&&a->guided&&!g->s.job_count&&!g->s.p.research);
+            REQUIRE(a->tool==tool&&!memcmp(stock,g->s.p.amount,sizeof stock));
+            hover(a,1,1);
+            trace(a,actions,next==RESEARCH?"study":next==CONSTRUCT?"build":"craft",label);
+            int w=bound(a->screen.w-92,984,1184),h=bound(a->screen.h-80,616,812);
+            int x=(a->screen.w-w)/2+w*70/100,y=(a->screen.h+h)/2-78;
+            left_click(a,x,y);
+            if(next==FABRICATE&&a->modal){
+                REQUIRE(!g->s.job_count&&!memcmp(stock,g->s.p.amount,sizeof stock));
+                hover(a,1,1);trace(a,actions,"review",label);
+                left_click(a,(a->screen.w-w)/2+w*84/100,y);
+                REQUIRE(!a->modal&&g->s.job_count);
+            }
+            if(a->panel==RESEARCH||a->panel==FABRICATE)tap(a,SDL_SCANCODE_ESCAPE);
+        }
         if (site.x != LIMIT) {
             // View site equips the drill and centers the highlighted deposit.
             REQUIRE(a->panel == CLOSED && a->tool == DRILL && a->cam.detached);

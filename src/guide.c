@@ -596,10 +596,8 @@ static Step instruction(App *a) {
                 else if (busy)
                     snprintf(s.hint,sizeof s.hint,"%d seconds left. Press %s to speed up research.",
                              seconds,binding(a,"Faster"));
-                else if (a->panel==GUIDE)
-                    snprintf(s.hint,sizeof s.hint,"%s",t->info);
-                else snprintf(s.hint,sizeof s.hint,"Press %s and choose Start research. It takes %d seconds.",
-                              binding(a,"Guide"),t->seconds);
+                else snprintf(s.hint,sizeof s.hint,"Press %s for Research. Check the cost, then choose Start research.",
+                              binding(a,"Research"));
                 break;
             }
         } else if (!need.id) {
@@ -653,13 +651,15 @@ static Step instruction(App *a) {
             s.amount=batches;
             s.recursive=!afford(g,r->in,4,batches);
             snprintf(s.title,sizeof s.title,"Make %d %s",batches*r->out.n,name_of(r->out.id));
-            if (a->panel==GUIDE)
-                snprintf(s.hint,sizeof s.hint,"%s",s.recursive ?
-                    "Craft chain makes the missing parts first. It uses stock from your pack." :
-                    "Craft now uses your pack. Finished goods return there automatically.");
-            else snprintf(s.hint,sizeof s.hint,s.recursive ?
-                "Press %s and choose Craft chain. Stations make the parts for you." :
-                "Press %s and choose Craft now. The order uses your pack.",binding(a,"Guide"));
+            if(s.recursive)
+                snprintf(s.hint,sizeof s.hint,"Press %s for Craft. Open a missing part or use Review chain to check all costs.",binding(a,"Craft"));
+            else if(r->machine)
+                snprintf(s.hint,sizeof s.hint,"Press %s for Craft. A free %s uses your pack. Press %s over it for manual loading.",
+                         binding(a,"Craft"),machines[r->machine].name,binding(a,"Scan"));
+            else if(batches==1)
+                snprintf(s.hint,sizeof s.hint,"Press %s for Craft. Shift-click the product to make one batch from your pack.",binding(a,"Craft"));
+            else snprintf(s.hint,sizeof s.hint,"Press %s for Craft. Check the %d batches, then choose Craft %d.",
+                          binding(a,"Craft"),batches,batches*r->out.n);
             break;
         }
         need=missing(g,r->in,4,batches);
@@ -710,7 +710,7 @@ void guide_hint(App *a, char *label, int llen, char *hint, int hlen, Point *targ
     if (llen > 0) snprintf(label, (size_t)llen, "%s", s.title);
     if (hlen > 0) {
         if (s.kind==BUILD_STATION && (a->tool!=BUILD || a->kind!=s.index))
-            snprintf(hint,(size_t)hlen,"Press %s and choose Place machine. Click a clear tile.",binding(a,"Guide"));
+            snprintf(hint,(size_t)hlen,"Press %s for Build. Choose Place building, then click a clear tile.",binding(a,"Build"));
         else if (s.kind==GATHER && !s.scout && a->tool!=DRILL && !a->g->s.p.sandbox) {
             int slot=0;
             while (slot<POINTS && a->bar[slot].tool!=DRILL) slot++;
@@ -719,6 +719,82 @@ void guide_hint(App *a, char *label, int llen, char *hint, int hlen, Point *targ
         } else snprintf(hint, (size_t)hlen, "%s", s.hint);
     }
     if (target) *target = s.scout?(Point){LIMIT,LIMIT}:s.site;
+}
+
+// Both the menu key and the Guide link land on the same choice. Only
+// the destination can charge for research, submit orders or equip a tool.
+static Panel destination(const Step *s) {
+    switch(s->kind){
+    case STUDY: case WAIT_TECH:return RESEARCH;
+    case MAKE: case WAIT_JOB:return FABRICATE;
+    case BUILD_STATION:return CONSTRUCT;
+    default:return CLOSED;
+    }
+}
+
+static void open_step(App *a,const Step *s) {
+    switch(s->kind){
+    case STUDY: case WAIT_TECH:
+        if(a->g->s.p.studies.running&&(a->panel==CLOSED||a->age==rank_of(a->g))){
+            study_view(a,s->index);
+            return;
+        }
+        pick_tech(a,s->index);
+        break;
+    case MAKE:
+        pick_recipe(a,s->index);
+        a->qty=s->amount;
+        break;
+    case BUILD_STATION:pick_building(a,s->index);break;
+    case WAIT_JOB:
+        open_panel(a,FABRICATE);a->tab=4;
+        for(int i=0;i<a->g->s.job_count;i++){
+            int ri=a->g->s.jobs[i].recipe;
+            if(recipes[ri].out.id==s->item){a->selected=i;a->recipe=ri;break;}
+        }
+        return;
+    default:return;
+    }
+    a->guided=s->index+1;
+}
+
+void navigate_panel(App *a,Panel panel) {
+    bool hud=a->panel==CLOSED&&a->prefs.tips;
+    bool guide=a->panel==GUIDE&&!a->sub&&a->age==rank_of(a->g);
+    if((hud||guide)&&!a->g->s.p.sandbox&&(panel==RESEARCH||panel==FABRICATE||panel==CONSTRUCT)){
+        Step s=instruction(a);
+        if(panel==destination(&s)&&(guide||s.kind!=WAIT_JOB)){
+            open_step(a,&s);return;
+        }
+    }
+    open_panel(a,panel);
+}
+
+bool guide_lesson(App *a,char *out,size_t size) {
+    int id=a->guided-1;
+    if(id<0)return false;
+    const char *back=binding(a,"Guide");
+    if(a->panel==RESEARCH&&id==a->detail&&!a->sub){
+        if(unlocked(a->g,id))snprintf(out,size,"Study complete. Press %s for the next step.",back);
+        else if(a->g->s.p.research==id)snprintf(out,size,"Research started. Press %s to see what you can do while you wait.",back);
+        else snprintf(out,size,"Guide    /    Start research pays the listed cost. Press %s to return to Guide.",back);
+    }else if(a->panel==CONSTRUCT&&id==a->detail&&!a->modal)
+        snprintf(out,size,"Guide    /    Choose Place building, then click a clear tile to spend the parts.");
+    else if(a->panel==STATION&&a->selected>=0&&a->selected<a->g->s.used){
+        Building *b=&a->g->s.buildings[a->selected];
+        if(reserved(a->g,b))snprintf(out,size,"Craft is using this station. The local recipe resumes when the order finishes.");
+        else if(a->tab==0&&b->recipe!=id)snprintf(out,size,"Choose a recipe here to run the machine with local inputs. Then open Load.");
+        else snprintf(out,size,"Load each ingredient. Use Take output to move finished goods into your pack.");
+    }else if(a->panel==FABRICATE&&id==a->recipe&&a->tab!=4){
+        if(a->modal==CRAFT_CHAIN)snprintf(out,size,"Guide    /    Queue chain pays for every step. Back lets you make parts separately.");
+        else if(a->modal)return false;
+        else if(order_pending(a->g,recipes[id].out.id))
+            snprintf(out,size,"Order in progress. Open Queue to see each step or press %s to return to Guide.",back);
+        else if(recipes[id].machine)
+            snprintf(out,size,"Guide    /    Inspect the station to load it yourself. Press %s to return to Guide.",back);
+        else snprintf(out,size,"Guide    /    Press %s to search. Shift-click makes one batch. %s returns to Guide.",slash_search(a)?"/":"Cmd/Ctrl+F",back);
+    }else return false;
+    return true;
 }
 
 // Age selector, shared between the Hub log and the research tree. The small
@@ -933,34 +1009,20 @@ static void next_action(App *a,Rect r,int age) {
             "Travel closer to see this deposit, or research Echo mapping for a longer view.");
         break;
     }
-    case STUDY: case WAIT_TECH:
-        if(current&&g->s.p.studies.running){
-            if(action(a,first,"View program",GOLD,true))study_view(a,s.index);
-        }else if (current && s.kind==STUDY && can_research(g,s.index)) {
-            if (action(a,first,"Start research",GOLD,true)) research(g,s.index);
-        } else if (action(a,first,"View research",GOLD,true)) pick_tech(a,s.index);
+    case STUDY: case WAIT_TECH: case MAKE: case BUILD_STATION: case WAIT_JOB: {
+        Panel panel=destination(&s);
+        const char *key=panel==RESEARCH?"Research":panel==CONSTRUCT?"Build":"Craft";
+        const char *where=s.kind==WAIT_JOB?"Queue":panel==RESEARCH&&current&&g->s.p.studies.running?"Program":key;
+        if(current)snprintf(name,sizeof name,"%s    Open %s",binding(a,key),where);
+        else snprintf(name,sizeof name,"Open %s",where);
+        if(action(a,first,name,GOLD,true))open_step(a,&s);
+        if(over(a,first))tip(a,s.title,"Open %s to review this step. Nothing is spent here.",where);
         break;
-    case MAKE:
-        if (action(a,first,s.recursive?"Craft chain":"Craft now",GOLD,true)) {
-            const char *error = plan_job(g,s.index,recipes[s.index].out.n*s.amount);
-            if (error) notice(g,RED,"%s",error);
-        }
-        if (over(a,first)) tip(a,s.title,"Use the stored ingredients to start this order.");
-        break;
+    }
     case INSPECT:
         if (s.focus>=0) {
             if (action(a,first,"Open station",GOLD,true)) { open_panel(a,STATION); a->selected=s.focus; }
         } else if (action(a,first,"View fleet",GOLD,true)) open_panel(a,FLEET);
-        break;
-    case BUILD_STATION:
-        if (action(a,first,"Place machine",GOLD,true)) {
-            select_tool(a,BUILD,s.index);
-            if (s.index==B_DRILL) a->dir=1;
-            else if (s.index==B_BELT) a->dir=0;
-        }
-        break;
-    case WAIT_JOB:
-        if (action(a,first,"View queue",GOLD,true)) { open_panel(a,FABRICATE); a->tab=4; }
         break;
     case ORBITAL:
         if (action(a,first,g->s.p.sandbox?"Palette":"Orbital program",GOLD,true))
@@ -998,9 +1060,8 @@ static void next_action(App *a,Rect r,int age) {
         if(button(a,second,"Power forecast",CYAN,false))grid_view(a,s.focus);
     } else if(s.kind==GATHER&&unlocked(g,T_BORE)&&bore_item(s.item)){
         if(button(a,second,"Plan steam bore",CYAN,false))bore_view(a,s.item);
-    } else if (s.build || s.kind==BUILD_STATION) {
-        int k=s.build?s.build:s.index;
-        if (button(a,second,s.build?machines[k].name:"Build costs",CYAN,false)) pick_building(a,k);
+    } else if (s.build&&s.kind!=BUILD_STATION) {
+        if (button(a,second,machines[s.build].name,CYAN,false)) pick_building(a,s.build);
     } else if (s.kind==MAKE && recipes[s.index].machine && unlocked(g,T_LOGISTICS) &&
                g->placed[B_ASSEMBLER] && (!s.recursive || unlocked(g,T_DRONES))) {
         Stack out=recipes[s.index].out;
@@ -1010,6 +1071,15 @@ static void next_action(App *a,Rect r,int age) {
         if (over(a,second)) tip(a,"Dispatch","Set a target for %s. Each shipment uses parts and %s.",
             name_of(recipes[s.index].out.id),unlocked(g,T_NETWORK)?"cell pack charge":"steam");
         if (button(a,second,name,CYAN,false)) pick_order(a,s.index,units);
+    } else if (s.kind==MAKE && recipes[s.index].machine) {
+        Building *b=first_machine(g,recipes[s.index].machine);
+        if (b && (check_range(a,b->x+8,b->y+8)||unlocked(g,T_DRONES))) {
+            if(over(a,second))tip(a,"Local production","Set the recipe, open Load, then collect the output at the machine.");
+            if(button(a,second,"Open station",CYAN,false)){
+                open_panel(a,STATION);a->selected=(int)(b-g->s.buildings);
+                highlight_station_recipe(a,s.index);
+            }
+        }else if(button(a,second,"View fleet",CYAN,false))open_panel(a,FLEET);
     } else if (s.supply.id) {
         Id id=s.supply.id;
         int n=s.supply.n;
@@ -1023,12 +1093,12 @@ static void next_action(App *a,Rect r,int age) {
         }
     } else if ((s.kind==WAIT_JOB || s.kind==WAIT_TECH || (s.kind==GATHER && s.amount>=24)) && g->s.p.tier>0) {
         if (button(a,second,"Dispatch",CYAN,false)) open_panel(a,DISPATCHER);
-    } else if (s.kind==STUDY && can_research(g,s.index)) {
-        if (button(a,second,"View research",CYAN,false)) pick_tech(a,s.index);
-    } else if (s.chain>=0 && (s.kind==GATHER||s.kind==MAKE||s.kind==WAIT_JOB)) {
+    } else if (s.kind==STUDY && s.item) {
+        if (button(a,second,"View materials",CYAN,false)) pick_item(a,s.item);
+    } else if (s.chain>=0 && (s.kind==GATHER||s.kind==WAIT_JOB)) {
         const Recipe *order=&recipes[s.chain];
         snprintf(name,sizeof name,"Recipe  /  %s",name_of(order->out.id));
-        if (over(a,second)) tip(a,"Craft chain","Use Craft chain here to make missing parts automatically at available stations.");
+        if (over(a,second)) tip(a,"View recipe","Click an ingredient to make it yourself. Review chain shows the total cost of all steps.");
         if (button(a,second,name,CYAN,false)) { pick_recipe(a,s.chain); a->qty=s.batches; }
     } else if (s.kind==GATHER||s.kind==MAKE||s.kind==WAIT_JOB) {
         if (button(a,second,"Item record",CYAN,false)) pick_item(a,s.item);

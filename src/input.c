@@ -23,6 +23,10 @@ static const struct {const char *name;SDL_Scancode key;} defaults[]={
 };
 _Static_assert(COUNT(defaults)<=32,"Not enough key bindings");
 int settings_key_count(void){return COUNT(defaults);}
+bool slash_search(const App *a){
+    for(int i=0;i<COUNT(defaults);i++)if(a->prefs.keys[i]==SDL_SCANCODE_SLASH)return false;
+    return true;
+}
 void reset_keys(App *a){for(int i=0;i<COUNT(defaults);i++)a->prefs.keys[i]=defaults[i].key;}
 const char *action_name(int action){return defaults[action].name;}
 const char *key_name(App *a,int code){return SDL_GetScancodeName(a->prefs.keys[code]);}
@@ -31,6 +35,7 @@ static bool holding(App *a,int code){return held(a,a->prefs.keys[code]);}
 void begin_input(App *a){
     Input *in=&a->in;
     in->lc=in->rc=in->mc=in->lu=in->ru=in->mu=false;
+    in->shift_click=in->quick_enter=in->find_key=in->find=in->has_search=in->select_all=false;
     in->ui=in->consumed=false;in->scroll=0;in->px=in->mx;in->py=in->my;
     in->typed[0]=0;memset(in->pressed,0,sizeof(in->pressed));
     a->title[0]=a->hint[0]=0;
@@ -91,6 +96,7 @@ void handle_input(App *a,const SDL_Event *e){
             if(left&&!down)in->pan_drag=false;
             break;
         }
+        if(left&&down)in->shift_click=in->shift;
         if(left){in->left=down;in->lc|=down;in->lu|=!down;}
         if(e->button.button==SDL_BUTTON_RIGHT){in->right=down;in->rc|=down;in->ru|=!down;}
 
@@ -101,7 +107,16 @@ void handle_input(App *a,const SDL_Event *e){
             in->down[k]=e->type==SDL_KEYDOWN;
             if(in->down[k]&&(!e->key.repeat||k==SDL_SCANCODE_BACKSPACE))in->pressed[k]=true;
         }
-        modifiers(in,e->key.keysym.mod);break;}
+        modifiers(in,e->key.keysym.mod);
+        // Match the modifiers at key-down, even if the key-up arrives
+        // before the next rendered frame.
+        if(e->type==SDL_KEYDOWN&&!e->key.repeat){
+            if(in->ctrl&&k==SDL_SCANCODE_F)in->find_key=true;
+            if(in->ctrl&&k==SDL_SCANCODE_A)in->select_all=true;
+            if(!in->ctrl&&!in->alt&&in->shift&&(k==SDL_SCANCODE_RETURN||k==SDL_SCANCODE_KP_ENTER))in->quick_enter=true;
+            if(k==SDL_SCANCODE_SLASH&&!in->ctrl&&!in->alt&&!in->shift&&slash_search(a))in->find_key=true;
+        }
+        break;}
     case SDL_TEXTINPUT:{
         size_t n=strlen(in->typed);
         for(const char *s=e->text.text;*s&&n<sizeof(in->typed)-1;s++)if(*s>=32&&*s<=126)in->typed[n++]=*s;
@@ -114,10 +129,10 @@ static void edit_string(App *a,char *s,int lim,bool digits){
     for(const char *p=a->in.typed;*p&&n<lim-1;p++)if(!digits||(*p>='0'&&*p<='9'))s[n++]=*p;
     s[n]=0;
     if(a->in.typed[0]||key(a,SDL_SCANCODE_BACKSPACE))a->scroll=0;
-    if(key(a,SDL_SCANCODE_ESCAPE)||key(a,SDL_SCANCODE_RETURN))a->editing=false;
+    if(key(a,SDL_SCANCODE_ESCAPE)||key(a,SDL_SCANCODE_RETURN)||key(a,SDL_SCANCODE_KP_ENTER))a->editing=false;
 }
 static void toggle(App *a,Panel p){
-    open_panel(a,a->panel==p?CLOSED:p);
+    navigate_panel(a,a->panel==p?CLOSED:p);
 }
 static void inspect(App *a,bool copy){
     Game *g=a->g;
@@ -171,7 +186,6 @@ static void shortcut(App *a){
         if(save_slot(a,a->slot))chime(a->g,SND_SAVE);
         return;
     }
-    if(key(a,SDL_SCANCODE_F))a->editing=a->panel==STENCIL||a->panel==PACK||a->panel==PALETTE||a->panel==CONSTRUCT||a->panel==STATION||a->panel==FABRICATE||a->panel==FLEET||(a->panel==SURVEY&&a->sub==9)||(a->panel==DISPATCHER&&(((a->tab==0||a->tab==3)&&a->sub)||(a->tab==7&&a->sub==2)));
 }
 // The tools occupy part of the image. Keep the scene centered in the free
 // space without moving the saved camera or changing which chunks simulate.
@@ -191,7 +205,7 @@ static void follow_robot(App *a){
 }
 void leave_panel(App *a){
     if(a->panel==ORBIT&&a->sub==5&&a->modal==2)a->modal=1;
-    else if(((a->panel==ORBIT&&a->sub==5)||a->panel==CONSTRUCT)&&a->modal)a->modal=0;
+    else if(((a->panel==ORBIT&&a->sub==5)||a->panel==CONSTRUCT||a->panel==FABRICATE)&&a->modal)a->modal=0;
     else if(a->panel==ORBIT&&a->sub==5)port_view(a,a->tab);
     else if(a->panel==ORBIT&&a->sub==3)close_outposts(a);
     else if((a->panel==SUPPLIES||(a->panel==ORBIT&&(a->sub==2||a->sub==4||a->sub==6)))&&a->modal)a->modal=0;
@@ -214,9 +228,25 @@ void controls(App *a){
     if(a->page==RUNNING&&a->panel==DISPATCHER&&stock_input(a))return;
     Input *in=&a->in;
     Game *g=a->g;
+    // A visible search box accepts the request when drawn. A panel without
+    // one must never steal typing from a name, quantity or game controls.
+    if(a->page==RUNNING&&(!a->editing||a->search_focus)&&in->find_key){
+        if(a->panel==CLOSED)open_panel(a,FABRICATE);
+        in->find=true;
+        return;
+    }
     if(a->editing){
+        if(a->search_focus){
+            if(in->select_all){a->search_selected=a->search[0]!=0;return;}
+            if(in->ctrl)in->typed[0]=0;
+            if(in->typed[0]||key(a,SDL_SCANCODE_BACKSPACE)||key(a,SDL_SCANCODE_DELETE)){
+                if(a->search_selected)a->search[0]=0;
+                a->search_selected=false;
+            }
+        }
         if(a->page==CHOOSE)edit_string(a,a->seed_edit,11,true);
         else edit_string(a,a->search,sizeof(a->search),false);
+        if(!a->editing)a->search_focus=a->search_selected=false;
         if(!in->lc)return;
     }
     if(a->bind>=0&&a->page==SETTINGS){
@@ -491,6 +521,7 @@ void frame(App *a,double dt){
         if(!a->ui_off&&!open&&!experiment_placing(a))preview_tool(a);
         if(open)panels(a);
         else if(!a->ui_off)hud(a);
+        if(a->search_focus&&!a->in.has_search)a->editing=a->search_focus=a->search_selected=false;
         if(!open&&a->page==RUNNING&&a->panel==CLOSED&&!experiment_pointer(a)&&
            !a->in.consumed&&(!a->in.ui||a->dragging))
             world_tools(a);

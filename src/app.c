@@ -40,10 +40,10 @@ static void reset_view(App *a){
     a->speed=1;a->paused=false;a->step=false;a->accum=0;a->overlay=NORMAL;
     a->in.wheel_context=0;a->in.wheel_fraction=0;
     a->ui_off=false;a->page=RUNNING;a->panel=CLOSED;a->bind=-1;a->selection=0;
-    a->grid=a->prefs.grid;a->started=true;a->editing=false;a->dragging=false;a->erasing=false;
+    a->grid=a->prefs.grid;a->started=true;a->editing=a->search_focus=a->search_selected=false;a->dragging=false;a->erasing=false;
     a->shape=ROUND;a->dir=0;a->lab=a->g->s.p.scenario;
     a->kit=(Cell){0};
-    a->trip_goal=a->trip_item=0;
+    a->trip_goal=a->trip_item=a->guided=0;
     a->steam_control=false;
     memset(a->paint_mode,0,sizeof(a->paint_mode));
     memset(a->paint_turn,0,sizeof(a->paint_turn));
@@ -94,7 +94,8 @@ void restart_lab(App *a){
 void open_panel(App *a,Panel panel){
     a->previous=a->panel;
     a->panel=panel;
-    a->editing=false;a->dragging=false;a->erasing=false;
+    a->guided=0;
+    a->editing=a->search_focus=a->search_selected=false;a->dragging=false;a->erasing=false;
     a->search[0]=0;a->scroll=a->tab=a->sub=a->modal=a->focus=a->filter=a->selected=0;
     a->detail=panel==RESEARCH?-1:0;
     a->age=rank_of(a->g);a->recipe=-1;a->qty=1;
@@ -124,6 +125,12 @@ void pick_item(App *a,Id id){
 }
 void pick_building(App *a,int k){open_panel(a,CONSTRUCT);a->detail=k;}
 void pick_recipe(App *a,int r){open_panel(a,FABRICATE);a->recipe=r;}
+void highlight_station_recipe(App *a,int ri){
+    if(a->panel!=STATION||a->selected<0||a->selected>=a->g->s.used||ri<0||ri>=recipe_count)return;
+    if(recipes[ri].machine!=a->g->s.buildings[a->selected].kind)return;
+    a->guided=ri+1;
+    snprintf(a->search,sizeof a->search,"%s",name_of(recipes[ri].out.id));
+}
 void pick_tech(App *a,int t){open_panel(a,RESEARCH);a->age=t/8;a->detail=t;}
 void select_tool(App *a,int tool,int id){
     if(tool<0||tool>=TOOL_COUNT)return;
@@ -134,6 +141,10 @@ void select_tool(App *a,int tool,int id){
             pick_tech(a,machines[id].tech);return;
         }
         a->kind=id;
+        if(a->panel==CONSTRUCT&&a->guided==id+1){
+            if(id==B_DRILL)a->dir=1;
+            if(id==B_BELT)a->dir=0;
+        }
     }
     if(tool==PAINT&&id>M_FRAME&&id<MAT_COUNT){
         a->material=id;

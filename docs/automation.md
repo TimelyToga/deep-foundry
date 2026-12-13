@@ -10,7 +10,7 @@ Start with a **Field crate → Wooden belt → Stamp crusher → Wooden belt →
 2. Leave the crusher on **Automatic**. It takes two ore cells per batch and makes two crushed grains in 24 ticks. There are 30 ticks in one second.
 3. Open the last crate. Click a slot to take one item, Shift-click for the stack, or use **Take all**.
 
-The **Recipe** tab fixes a machine to one recipe. This helps when several products share ingredients. Switching recipes resets the timer. A queued fabrication order uses materials from your pack and temporarily reserves the station. Its products return to the pack. When it finishes, the station resumes its local work.
+The **Recipe** tab fixes a machine to one recipe. This helps when several products share ingredients. Switching recipes resets the timer. For [one local batch](crafting.md), select **Load → Batch**, then click each ingredient to transfer the missing amount. A queued fabrication order uses materials from your pack and temporarily reserves the station. Its products return to the pack. When it finishes, the station resumes its local work.
 
 ## Build from a blueprint
 

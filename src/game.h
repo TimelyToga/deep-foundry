@@ -309,9 +309,12 @@ bool valid_job(const Game *g,const Job *job);
 Id blocked_output(Game *g,const Recipe *r);
 int recipe_for(Game *g,Id output,bool available);
 int craftable(Game *g,int recipe);
+bool station_online(Game *g,Building *b);
+int batch_ticks(Game *g,Building *b,int ri,int steps);
 bool reserved(Game *g,Building *b);
 void tick_factory(Game *g);
 int stock_count(const Building *b,Id id);
+int station_shortfall(const Building *b,Id id);
 int stock_add(Building *b,Id id,int n); // quantity actually stored
 int stock_take(Building *b,Id id,int n); // quantity removed
 int watts_used(const Building *b);

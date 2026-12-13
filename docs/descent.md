@@ -2,7 +2,7 @@
 
 ![An upgraded drill, helmet lamp and flight pack](starfall/descentbuilt.png)
 
-Open **G → Field kit** in the current age. Both studies are optional. Select a missing material to inspect it in Pack. Select a prerequisite to open its research page. **Pay and start research** spends the listed parts once and starts the usual research timer.
+Open **G → Field kit** in the current age. Both studies are optional. Select a missing material to inspect it in Pack. Select a prerequisite to open its research page. **Open Research** highlights the study. Choose **Start research** there to spend the parts and start the timer.
 
 | Choice | Earliest cost | Effect in Surface craft |
 | --- | --- | --- |

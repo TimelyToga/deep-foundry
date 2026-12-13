@@ -221,6 +221,21 @@ static void guide(App *a){
     if(over(a,r))border(c,r.x,r.y,r.w,r.h,GOLD);
     if(click(a,r))open_panel(a,GUIDE);
 }
+// Show the same bindings that the Guide teaches, including remapped keys.
+static bool nav_button(App *a,Rect r,Panel panel,Color color,bool active){
+    static const struct {const char *action,*label;} links[]={
+        [PACK]={"Inventory","Pack"},[FABRICATE]={"Craft","Craft"},[CONSTRUCT]={"Build","Build"},
+        [RESEARCH]={"Research","Tech"},[GUIDE]={"Guide","Guide"},[SURVEY]={"Survey","Map"},
+        [FLEET]={"Fleet","Fleet"},[SCHEMATICS]={"Blueprints","Plans"},[DISPATCHER]={"Dispatch","Dispatch"},
+        [ORBIT]={"Orbital link","Orbit"},[PALETTE]={"Materials","Matter"},[CIRCUITS]={"Circuits","Circuits"}
+    };
+    char title[80];
+    const char *key=binding(a,links[panel].action);
+    snprintf(title,sizeof title,"%s  %s",key,links[panel].label);
+    bool abbreviated=width(BOLD,13,title)>r.w-6;
+    if(abbreviated&&over(a,r))tip(a,links[panel].label,"Open with %s.",key);
+    return button(a,r,abbreviated?links[panel].label:title,color,active);
+}
 static void tools(App *a){
     Canvas *c=&a->screen;int size=c->w>=1290?55:48;
     int w=size*10+16,y=c->h-size-20,x=(c->w-w)/2;
@@ -269,12 +284,11 @@ static void tools(App *a){
         shade(c,xx,y-31,ww,27,UI_BG,221);center(c,(Rect){xx,y-31,ww,27},BOLD,16,GOLD,label_);
     }
     int bw=min_i((x-35)/3,114);
-    const char *titles[]={"E  Pack","C  Craft","B  Build","T  Tech","M  Map","N  Fleet"};
     Panel links[]={PACK,FABRICATE,CONSTRUCT,RESEARCH,SURVEY,FLEET};
-    if(a->g->s.p.sandbox){titles[0]="X  Matter";links[0]=PALETTE;titles[3]="L  Plans";links[3]=SCHEMATICS;titles[4]="Z  Circuits";links[4]=CIRCUITS;}
+    if(a->g->s.p.sandbox){links[0]=PALETTE;links[3]=SCHEMATICS;links[4]=CIRCUITS;}
     for(int i=0;i<6;i++){
         Rect r={(i<3?x-bw*3-8:x+w+11)+(i%3)*bw,y+(size-38)/2+4,bw-5,38};
-        if(button(a,r,titles[i],i==2?GOLD:WHITE,false))open_panel(a,links[i]);
+        if(nav_button(a,r,links[i],i==2?GOLD:WHITE,false))navigate_panel(a,links[i]);
     }
 }
 static void clock_controls(App *a){
@@ -390,7 +404,7 @@ static void runner(App *a){
             icon(c,id,r.x+7,yy+8,24);
             fit(c,r.x+40,yy+10,157,BOLD,17,CYAN,name_of(id));
             textf(c,r.x+203,yy+10,BOLD,16,MUTED,"%d jobs",g->s.job_count);
-            if(click(a,r))open_panel(a,FABRICATE);
+            if(click(a,r)){pick_recipe(a,j->recipe);a->tab=4;}
             yy-=47;
         }
     }
@@ -486,7 +500,7 @@ static void help(App *a,Rect r){
     int y=r.y+405;
     wrap(c,r.x,y,r.w,REG,18,MUTED,a->g->s.p.sandbox?
         "X opens Matter and Z opens Circuits. R rotates a device. Shift + R changes its mode. Q copies a pixel. F6 sets a start. F7 resets. Shift + F7 undoes a reset. F8 opens the scope to compare two runs.":
-        "G guides Hub repairs. J manages orders and mining drones. U lists parts for placed plans. Z opens Circuits. With Charge storage, hold Shift while drilling to spend a cell pack for extra ore cuts. O opens the shipyard.");
+        "G opens the Guide. C opens Craft. Press / or Cmd/Ctrl+F to search. Shift-click a product for one batch. T opens Research. J manages orders and mining drones. U lists plan costs. Z opens Circuits. O opens the shipyard.");
     if(r.h>526&&button(a,(Rect){r.x,r.y+r.h-45,223,42},"Settings & key bindings",CYAN,false)){
         open_panel(a,CLOSED);push_page(a,SETTINGS);
     }
@@ -504,13 +518,12 @@ void panels(App *a){
     box(c,x+2,y+2,w-4,53,UI_SHEET);
     box(c,x+22,y+16,4,24,GOLD);
     text(c,x+38,y+10,BOLD,28,WHITE,names[panel]);
-    const char *nav[]={"E  Pack","C  Craft","B  Build","T  Tech","G  Guide","M  Map","N  Fleet","L  Plans","J  Dispatch","O  Orbit"};
     Panel links[]={PACK,FABRICATE,CONSTRUCT,RESEARCH,GUIDE,SURVEY,FLEET,SCHEMATICS,DISPATCHER,ORBIT};
-    if(a->g->s.p.sandbox){nav[4]="X  Matter";links[4]=PALETTE;nav[5]="Z  Circuits";links[5]=CIRCUITS;}
-    int nw=(w-290)/COUNT(nav);
-    for(int i=0;i<COUNT(nav);i++){
-        if(button(a,(Rect){x+214+i*nw,y+12,nw-4,31},nav[i],CYAN,panel==links[i])){
-            open_panel(a,links[i]);return;
+    if(a->g->s.p.sandbox){links[4]=PALETTE;links[5]=CIRCUITS;}
+    int nw=(w-290)/COUNT(links);
+    for(int i=0;i<COUNT(links);i++){
+        if(nav_button(a,(Rect){x+214+i*nw,y+12,nw-4,31},links[i],CYAN,panel==links[i])){
+            navigate_panel(a,links[i]);return;
         }
     }
     if(button(a,(Rect){x+w-57,y+12,43,31},"Esc",MUTED,false)){leave_panel(a);return;}
@@ -535,7 +548,9 @@ void panels(App *a){
     box(c,x+22,y+h-33,w-44,1,UI_EDGE);
     Log *log=&a->g->log[0];
     const char *s=panel==STENCIL?"Time held while editing. Esc cancels. Z opens Circuits.":log->ticks?log->text:a->paused?"Time paused. Press P to resume.":"Time is running. Press P to pause.";
-    fit(c,x+22,y+h-26,w-390,BOLD,15,log->ticks?log->color:MUTED,s);
+    char instruction[180];
+    bool lesson=panel==a->panel&&guide_lesson(a,instruction,sizeof instruction);
+    fit(c,x+22,y+h-26,w-390,BOLD,15,lesson?BLUE:log->ticks?log->color:MUTED,lesson?instruction:s);
     char summary[90];
     int orders=a->g->s.job_count,sites=a->g->s.used;
     snprintf(summary,sizeof(summary),"%d %s    /    %d %s    /    %s",sites,sites==1?"machine":"machines",

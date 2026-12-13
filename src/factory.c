@@ -98,6 +98,13 @@ int stock_count(const Building *b, Id id) {
     if (!b || !item(id)) return 0;
     return sat_add(count(b->slots, STOCK, id), count(&b->cargo, 1, id));
 }
+// Only the input slots feed a fixed recipe. An output of the same item
+// must still be collected or routed back to the input side.
+int station_shortfall(const Building *b, Id id) {
+    if (!b || !item(id) || !processor(b->kind) || b->recipe < 0 || b->recipe >= recipe_count) return 0;
+    const Recipe *q = recipes + b->recipe;
+    return max_i(0, count(q->in, COUNT(q->in), id) - count(b->slots, INPUTS, id));
+}
 int stock_add(Building *b, Id id, int n) {
     if (!b || !item(id) || n <= 0) return 0;
     if (lane(b->kind)) return add(&b->cargo, 1, id, n);

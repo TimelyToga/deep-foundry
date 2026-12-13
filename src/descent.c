@@ -45,7 +45,8 @@ static void study(App *a, Rect r, int t) {
         center(c,go,BOLD,17,accent,label);
         bar(c,(Rect){x,go.y+bh-4,w,4},1-g->s.p.research_left/(float)research_cost(g,t),accent);
     }else if(can_research(g,t)){
-        if(action(a,go,"Pay and start research",accent,true))research(g,t);
+        snprintf(label,sizeof label,"%s   Open Research",binding(a,"Research"));
+        if(action(a,go,label,accent,true)){pick_tech(a,t);a->guided=t+1;}
     }else if(!unlocked(g,req)){
         snprintf(label,sizeof label,"Requires %s",techs[req].name);
         if(button(a,go,label,accent,false))pick_tech(a,req);

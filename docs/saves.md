@@ -4,9 +4,9 @@ Expedition, Sandbox and Laboratory each have an autosave. Open **Esc → Save wo
 
 The game takes an autosave every 90 seconds of simulation time. **Saving world** means the snapshot is still being written. When you see **World saved**, the new file is in place. Let the application quit normally to keep your most recent progress. Manual saves, loading another world and normal exit wait for any earlier write.
 
-## Upgrading to Starfall 1.15
+## Upgrading to Starfall 1.16
 
-Starfall 1.15.1 reads saves from 1.0 through 1.15.0. Both 1.15 releases use the same format. The first time it replaces a save in an older format, it keeps the original beside it. For example, an Expedition save from 1.14 becomes `world-0.timtech.v12.bak`. Later saves keep this backup. If you return to an older app and save there, the next upgrade keeps a numbered backup.
+Starfall 1.16.0 reads saves from 1.0 through 1.15.1. Versions 1.15 and 1.16 use the same format. The first time it replaces a save in an older format, it keeps the original beside it. For example, an Expedition save from 1.14 becomes `world-0.timtech.v12.bak`. Later saves keep this backup. If you return to an older app and save there, the next upgrade keeps a numbered backup.
 
 Versions before 1.15 cannot read the new format. To return to 1.14, quit both apps, keep the current `world-0.timtech` somewhere safe and copy the backup back to `world-0.timtech`. The slot description updates the next time you save. The game uses a hard link to preserve the old file. If it cannot create one, it leaves the old save in place.
 
@@ -14,7 +14,7 @@ Versions before 1.15 cannot read the new format. To return to 1.14, quit both ap
 
 Travel generates new terrain from the seed. A visit alone does not reserve a permanent copy of every cell. The game saves pages that changed or still have activity to process. Each page covers 64 by 64 cells. Distant loose particles sleep. A boundary change can wake a sleeping neighbor when the area becomes active again.
 
-Starfall 1.14 and 1.15 can store 1,048,576 changed or active pages in a file of up to 8 GiB. Both limits apply. Version 1.13 has the same format with limits of 100,000 pages and 512 MiB. Keep an earlier copy if you plan to switch back. The older classic game uses a separate format.
+Starfall 1.14 through 1.16 can store 1,048,576 changed or active pages in a file of up to 8 GiB. Both limits apply. Version 1.13 has the same format with limits of 100,000 pages and 512 MiB. Keep an earlier copy if you plan to switch back. The older classic game uses a separate format.
 
 ## Safety and verification
 

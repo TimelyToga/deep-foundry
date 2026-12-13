@@ -250,17 +250,19 @@ bool reserved(Game *g, Building *b) {
   return false;
 }
 
+bool station_online(Game *g, Building *b) {
+  if (!b->kind || !usable(b))
+    return false;
+  if (b->kind >= B_KILN_ROOM && b->kind <= B_PLASMA_ROOM)
+    return room_check(g, b, NULL) == 1;
+  return true;
+}
+
 static int station_for(Game *g, int machine, bool idle) {
   for (int i = 0; i < g->s.used; ++i) {
     Building *b = &g->s.buildings[i];
-    if (b->kind != machine || !usable(b) || (idle && reserved(g, b)))
-      continue;
-    if (machine >= B_KILN_ROOM && machine <= B_PLASMA_ROOM) {
-      int temp = 0;
-      if (room_check(g, b, &temp) != 1)
-        continue;
-    }
-    return i;
+    if (b->kind == machine && (!idle || !reserved(g, b)) && station_online(g,b))
+      return i;
   }
   return -1;
 }
@@ -478,15 +480,17 @@ static int duration(int ticks, int kind, int steps) {
   return ticks + extra * ((ticks + 2) / 3);
 }
 
+int batch_ticks(Game *g, Building *b, int ri, int steps) {
+  return duration(recipe_ticks(g, b, ri), recipes[ri].machine, steps);
+}
+
 static void start_batch(Game *g, Job *job) {
   int ri = job->steps[job->step].recipe;
   int kind = recipes[ri].machine;
   if (job->station < 0 && kind)
     job->station = station_for(g, kind, true);
-  job->ticks = job->station < 0
-                   ? max_i(1, recipes[ri].ticks)
-                   : recipe_ticks(g, &g->s.buildings[job->station], ri);
-  job->ticks = duration(job->ticks, kind, job->count);
+  Building *b = job->station < 0 ? NULL : &g->s.buildings[job->station];
+  job->ticks = batch_ticks(g, b, ri, job->count);
 }
 
 static const char *prepare_order(Game *g, int recipe, int n, bool recursive,

@@ -127,7 +127,7 @@ The trial keeps advancing time until every outstanding crew returns and its depo
 
 ## Prepare a set at the research bench
 
-Use **Craft chain** for a single item, even before you build the research bench. Once the bench is ready, open **Plans** or **Milestone** in Supplies. With automatic ordering off, select **Craft set**. Check which missing parts it covers and what it will spend. Select **Queue set** to pay for one job. The bench keeps finished items for that delivery. If the review leaves parts out, use **Back to list**. Later in the campaign, **Order once** with mining enabled can collect missing raw materials.
+Use **Review chain → Queue chain** for a single item, even before you build the research bench. Once the bench is ready, open **Plans** or **Milestone** in Supplies. With automatic ordering off, select **Craft set**. Check which missing parts it covers and what it will spend. Select **Queue set** to pay for one job. The bench keeps finished items for that delivery. If the review leaves parts out, use **Back to list**. Later in the campaign, **Order once** with mining enabled can collect missing raw materials.
 
 The `bench` pilot queued **78 of 100 sets reviewed**. It accepted a set only if it covered every missing stack. Those 78 jobs supplied 174 stacks for 23 building plans, 43 studies, six Hub repairs, three orbital modules and three Crown sections. Of the 54 remaining manual jobs, 38 were multi-step chains. The pilot also used **Order once** with **Min. 128** for 22 requests. It harvested the eastern tree during **Courier thrusters** research to reach the same target of 380 wood before the terrain changed.
 
