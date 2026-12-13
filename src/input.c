@@ -52,18 +52,48 @@ void handle_input(App *a,const SDL_Event *e){
         break;
     case SDL_MOUSEMOTION:in->mx=e->motion.x;in->my=e->motion.y;break;
     case SDL_MOUSEWHEEL:{
-        int dy=e->wheel.y;
-        if(!dy&&fabs(e->wheel.preciseY)>.05)dy=e->wheel.preciseY>0?1:-1;
-        in->scroll+=e->wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-dy:dy;
-        in->scroll=bound(in->scroll,-5,5);
+        // A trackpad sends many fractional deltas (and a nonzero rounded
+        // wheel.y on some platforms). Keep the fraction across frames.
+        double amount=e->wheel.preciseY?e->wheel.preciseY:e->wheel.y;
+        if(!isfinite(amount)||amount==0)break;
+        if(e->wheel.direction==SDL_MOUSEWHEEL_FLIPPED)amount=-amount;
+        int context=a->page!=RUNNING||a->panel!=CLOSED?1:in->shift?2:3;
+        if(context!=in->wheel_context||a->time-in->wheel_time>.20||amount*in->wheel_fraction<0){
+            in->wheel_fraction=0;
+            in->wheel_step=-1;
+        }
+        in->wheel_time=a->time;
+        in->wheel_context=context;
+        bool fine=amount!=trunc(amount);
+        if(context==3&&fine&&a->time-in->wheel_step<.075)break;
+        if(!fine)in->wheel_fraction=0;
+        in->wheel_fraction+=clamp(amount,-5,5);
+        int steps=(int)in->wheel_fraction;
+        if(steps){
+            in->wheel_fraction-=steps;
+            in->scroll=bound(in->scroll+steps,-5,5);
+            in->wheel_step=a->time;
+        }
         break;}
     case SDL_MOUSEBUTTONDOWN:
     case SDL_MOUSEBUTTONUP:{
         bool down=e->type==SDL_MOUSEBUTTONDOWN;
         in->mx=e->button.x;in->my=e->button.y;
-        if(e->button.button==SDL_BUTTON_LEFT){in->left=down;in->lc|=down;in->lu|=!down;}
+        bool left=e->button.button==SDL_BUTTON_LEFT;
+        if(left&&down&&a->page==RUNNING&&a->panel==CLOSED&&!a->editing&&!a->dragging&&
+           !in->ctrl&&in->down[SDL_SCANCODE_V]){
+            in->pan_drag=true;
+            for(int i=0;i<COUNT(defaults);i++)if(a->prefs.keys[i]==SDL_SCANCODE_V)in->pan_drag=false;
+        }
+        if(e->button.button==SDL_BUTTON_MIDDLE||(left&&in->pan_drag)){
+            if(down){in->px=in->mx;in->py=in->my;}
+            in->middle=down;in->mc|=down;in->mu|=!down;
+            if(left&&!down)in->pan_drag=false;
+            break;
+        }
+        if(left){in->left=down;in->lc|=down;in->lu|=!down;}
         if(e->button.button==SDL_BUTTON_RIGHT){in->right=down;in->rc|=down;in->ru|=!down;}
-        if(e->button.button==SDL_BUTTON_MIDDLE){in->middle=down;in->mc|=down;in->mu|=!down;}
+
         break;}
     case SDL_KEYUP:case SDL_KEYDOWN:{
         int k=e->key.keysym.scancode;
@@ -152,6 +182,13 @@ static double view_center(const App *a){
         offset=(e->right?-1:1)*(scope_width(a)+20);
     return (a->screen.w+offset)*.5;
 }
+static void follow_robot(App *a){
+    Camera *c=&a->cam;
+    const Robot *r=display_robot(a);
+    c->detached=c->following=false;
+    c->x=r->x-42./c->zoom;
+    c->y=(r==&c->pose||!r->grounded?r->y:floor(r->y))-10-9./c->zoom;
+}
 void leave_panel(App *a){
     if(a->panel==ORBIT&&a->sub==5)port_view(a,a->tab);
     else if(a->panel==ORBIT&&a->sub==3)close_outposts(a);
@@ -197,7 +234,7 @@ void controls(App *a){
         if(a->panel!=CLOSED)leave_panel(a);
         else if(a->dragging||a->tool==BUILD||a->tool==SELECT||a->tool==PASTE||a->tool==REMOVE)
             select_tool(a,g->s.p.sandbox?PAINT:DRILL,a->material);
-        else if(a->cam.detached&&!g->s.p.sandbox){a->cam.detached=false;a->cam.x=g->s.bot.x;a->cam.y=g->s.bot.y-14;}
+        else if(a->cam.detached&&!g->s.p.sandbox){follow_robot(a);}
         else push_page(a,PAUSE);
         return;
     }
@@ -251,15 +288,26 @@ void controls(App *a){
     if(pressed(a,VIEW))a->overlay=(a->overlay+1)%OVERLAYS;
     if(pressed(a,RECALL)){
         if(g->s.p.sandbox)focus_camera(a,0,0);
-        else if(travel(g,38,0)){a->cam.detached=false;a->cam.x=g->s.bot.x-14;a->cam.y=g->s.bot.y-13;}
+        else if(travel(g,38,0)){follow_robot(a);}
     }
     if(in->scroll&&in->shift)a->radius=bound(a->radius+in->scroll,0,brush_limit(a));
     else if(in->scroll){
         int z=bound(a->cam.zoom+(in->scroll>0?1:-1),1,9);
         if(z!=a->cam.zoom){
-            if(a->cam.detached||g->s.p.sandbox){
-                double dx=in->mx-view_center(a),dy=in->my-a->screen.h*.5;
-                a->cam.x+=dx/a->cam.zoom-dx/z;a->cam.y+=dy/a->cam.zoom-dy/z;
+            Camera *c=&a->cam;
+            if(c->detached||g->s.p.sandbox){
+                // Map the centre of the pixel under the pointer to its new
+                // cell. At 1x that cell may have only one pixel on screen.
+                double dx=(mod(in->mx+c->crop_x,c->zoom)+.5)/c->zoom;
+                double dy=(mod(in->my+c->crop_y,c->zoom)+.5)/c->zoom;
+                c->x=a->wx+(floor(dx*z)+view_center(a)-in->mx)/z;
+                c->y=a->wy+(floor(dy*z)+a->screen.h*.5-in->my)/z;
+            }else{
+                const Robot *r=display_robot(a);
+                double scale=(double)c->zoom/z;
+                c->x=r->x+(c->x-r->x)*scale;
+                c->y=r->y-10+(c->y-r->y+10)*scale;
+                c->following=false;
             }
             a->cam.zoom=z;
         }
@@ -280,6 +328,8 @@ static void viewport(App *a){
 bool descending(App *a){
     return holding(a,DOWN)||held(a,SDL_SCANCODE_DOWN);
 }
+static const double speed[]={.25,1.,2.,4.};
+
 // The collision system tests the floor of the feet coordinate. Fractional
 // gravity accumulates even on level ground. It must never drive the camera.
 static double feet(const Robot *r){return r->grounded?floor(r->y):r->y;}
@@ -288,26 +338,46 @@ static void present_motion(App *a,double dt,bool stepped){
     Camera *c=&a->cam;
     const Game *g=a->g;
     const Robot *b=&g->s.bot;
-    bool reset=!c->sampled||c->dives!=g->s.p.dives||c->tick!=g->s.p.elapsed;
+    bool warped=c->sampled&&c->dives!=g->s.p.dives;
+    bool reset=!c->sampled||warped||c->tick!=g->s.p.elapsed;
     if(reset||stepped)c->previous=*b;
     c->sampled=true;c->tick=g->s.p.elapsed;c->dives=g->s.p.dives;
     double alpha=clamp(a->accum,0,1);
     const Robot *from=&c->previous;
     Robot *r=&c->pose;
+    double body=r->y,previous_foot=c->foot_y;
     *r=*b;
     r->x=from->x+(b->x-from->x)*alpha;
-    r->y=feet(from)+(feet(b)-feet(from))*alpha;
+    c->foot_y=feet(from)+(feet(b)-feet(from))*alpha;
+    r->y=c->foot_y;
     r->gait=from->gait+(b->gait-from->gait)*alpha;
     r->vx=from->vx+(b->vx-from->vx)*alpha;
-    r->vy=b->grounded?0:from->vy+(b->vy-from->vy)*alpha;
+    // A short step down should not alternate the running and falling
+    // animations. Actual collision and thrust still use the unsmoothed state.
+    if(!reset&&!b->flight&&b->vy>=0&&b->vy<=1.1&&fabs(r->vx)>.15&&c->fall_ticks<=2)
+        r->grounded=true;
+    r->vy=r->grounded?0:from->vy+(b->vy-from->vy)*alpha;
+    if(!reset&&!stepped&&r->grounded&&!r->flight){
+        // The boots track the terrain. Let the knees take up the height
+        // change before it reaches the head, lamp and camera.
+        if(!a->paused&&dt>0){
+            double s=dt*18,decay=exp(-s),k=1-decay;
+            body+=(c->foot_y-body)*k-(c->foot_y-previous_foot)*(k/s-decay);
+        }
+        r->y=clamp(body,c->foot_y-1.8,c->foot_y+2);
+    }
     if(c->detached||g->s.p.sandbox){c->following=false;return;}
-    double tx=r->x-fmin(14.,42./c->zoom),ty=r->y-13;
+    double tx=r->x-42./c->zoom,ty=r->y-10-9./c->zoom;
+    if(warped){c->x=tx;c->y=ty;}
     if(!c->following||reset){c->target_x=tx;c->target_y=ty;}
     c->following=true;
     // Exact exponential response to a linearly moving target. Following the
     // newest tick instead would pull backwards between each pair of ticks.
     if(dt>0&&(!a->paused||stepped)){
-        double s=dt*(a->prefs.reduced?26.:13.),decay=exp(-s),k=1-decay;
+        // Limit follow lag in screen pixels. A jet or fall at 4x speed
+        // and high zoom used to take the robot outside the play area.
+        double response=(a->prefs.reduced?26.:13.)*fmax(1.,speed[a->speed])*fmax(1.,c->zoom/6.);
+        double s=dt*response,decay=exp(-s),k=1-decay;
         double drift=k/s-decay;
         c->x+=clamp(tx-c->x,-480,480)*k-(tx-c->target_x)*drift;
         c->y+=clamp(ty-c->y,-480,480)*k-(ty-c->target_y)*drift;
@@ -322,7 +392,10 @@ static void advance(App *a,double dt){
     bool up=free&&(holding(a,UP)||holding(a,JET)||held(a,SDL_SCANCODE_UP));
     int ay=free?(descending(a)-up):0;
     bool sandbox=g->s.p.sandbox;
-    if(a->in.middle&&free){
+    if((a->in.middle||a->in.mu)&&free){
+        ax=ay=0;up=false;
+    }
+    if((a->in.middle||a->in.mu)&&free&&(a->in.mx!=a->in.px||a->in.my!=a->in.py)){
         a->cam.detached=true;
         a->cam.x-=((double)a->in.mx-a->in.px)/a->cam.zoom;
         a->cam.y-=((double)a->in.my-a->in.py)/a->cam.zoom;
@@ -333,7 +406,7 @@ static void advance(App *a,double dt){
         g->s.bot.x=a->cam.x;g->s.bot.y=a->cam.y;
     }else{
         if((ax||ay)&&a->cam.detached){
-            a->cam.detached=false;a->cam.x=g->s.bot.x-14;a->cam.y=g->s.bot.y-13;
+            follow_robot(a);
         }
         if(a->cam.detached&&!unlocked(g,T_SONAR)){
             a->cam.x=clamp(a->cam.x,g->s.bot.x-190,g->s.bot.x+190);
@@ -346,7 +419,7 @@ static void advance(App *a,double dt){
     g->remote_view=a->cam.detached;
     g->auto_cell=a->prefs.auto_cell;
     g->view_x=(Pos)a->cam.x;g->view_y=(Pos)a->cam.y;
-    static const double speed[]={.25,1.,2.,4.};
+
     bool stepped=a->paused&&a->step;
     if(!a->paused)a->accum+=dt*30*speed[a->speed];
     else if(stepped)a->accum=1;
@@ -357,10 +430,13 @@ static void advance(App *a,double dt){
         a->cam.previous=g->s.bot;
         tick_game(g,sandbox?0:ax,sandbox?0:ay,!sandbox&&up);
         a->cam.tick=g->s.p.elapsed;
+        if(g->s.bot.grounded)a->cam.fall_ticks=0;
+        else if(g->s.bot.flight||before!=g->s.p.dives)a->cam.fall_ticks=3;
+        else a->cam.fall_ticks=min_i(3,a->cam.fall_ticks+1);
         if(!sandbox&&a->radius==limit&&brush_limit(a)>limit)a->radius=brush_limit(a);
         if(!sandbox&&before!=g->s.p.dives){
-            a->cam.detached=g->remote_view=false;
-            a->cam.x=g->s.bot.x-14;a->cam.y=g->s.bot.y-13;
+            g->remote_view=false;
+            follow_robot(a);
             g->view_x=(Pos)a->cam.x;g->view_y=(Pos)a->cam.y;
             a->dragging=false;a->in.consumed=true;
         }
@@ -368,7 +444,9 @@ static void advance(App *a,double dt){
         a->accum-=1;
         if(sandbox)experiment_tick(a);
     }
-    if(a->accum>8)a->accum=0;
+    // Drop excess whole ticks after a stall. Preserve the display phase
+    // and never carry work into a paused frame.
+    if(a->accum>=1)a->accum=fmod(a->accum,1.);
     if(a->trip_item){
         int have=inventory(g,a->trip_item);
         if(g->s.target_item||g->s.p.won)a->trip_item=0;
@@ -390,11 +468,20 @@ void frame(App *a,double dt){
     finish_slot(a,false);
     dt=clamp(dt,0,.125);
     a->time+=dt;a->frames++;
-    if(a->notify>0)a->notify--;
-    if(a->alert>0)a->alert--;
-    if(a->transition>0)a->transition--;
+    // Messages keep their duration regardless of the display refresh rate.
+    a->ui_fraction+=60*dt;
+    int elapsed=(int)a->ui_fraction;
+    a->ui_fraction-=elapsed;
+    a->notify=max_i(0,a->notify-elapsed);
+    a->alert=max_i(0,a->alert-elapsed);
+    a->transition=max_i(0,a->transition-elapsed);
     viewport(a);controls(a);
+    double x=a->cam.x,y=a->cam.y;
     if(a->page==RUNNING&&a->panel!=STENCIL)advance(a,dt);
+    if(dt>0&&(fabs(a->cam.x-x)+fabs(a->cam.y-y))*a->cam.zoom>dt*12)
+        a->cam.scroll_until=a->time+.14;
+    if(a->in.mx!=a->in.px||a->in.my!=a->in.py||a->in.left||a->in.right||a->in.scroll)
+        a->cam.pointer_until=a->time+.3;
     viewport(a);
     paint_world(a);
     if(a->page==RUNNING){

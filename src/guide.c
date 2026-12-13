@@ -149,10 +149,12 @@ static void gather(App *a, Step *s, Point origin) {
     switch (s->item) {
     case M_CLAY:
         if (nearby && !g->s.target_item && !unlocked(g,T_POTTERY)) {
-            if (g->s.bot.x-site.x>reach(g)-8)
-                snprintf(s->hint,sizeof s->hint,"Walk left with %s. Hold left click on red clay. Take 8 extra for a kiln.",
-                         binding(a,"Move left"));
-            else snprintf(s->hint,sizeof s->hint,"Hold left click on the marked red clay. Take 8 extra for a kiln.");
+            snprintf(s->title,sizeof s->title,"Dig %d red clay",s->amount);
+            if (!check_range(a,site.x,site.y)){
+                bool left=site.x<g->s.bot.x;
+                snprintf(s->hint,sizeof s->hint,"Walk %s with %s to the gold marker under the tree. Hold the left mouse button to dig.",
+                         left?"left":"right",binding(a,left?"Move left":"Move right"));
+            }else snprintf(s->hint,sizeof s->hint,"Hold the left mouse button on the marked clay. Collect 8 extra for a kiln.");
             return;
         }
         line="Hold left click on the marked red clay left of the Hub.";

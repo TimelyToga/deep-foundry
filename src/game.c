@@ -655,17 +655,19 @@ bool spray_configured(Game *g,Pos x,Pos y,int radius,Id id,int mode,int turn){
 
 // The robot walks in front of machines and plants. A 7x15 collision box is
 // integrated in substeps so a one-cell glass ledge catches even a fast fall.
-static bool blocking(Id m){
-    return m!=M_FRAME&&m!=M_VINE&&m!=M_WOOD&&m!=M_RESIN_WOOD&&m!=M_BARK&&
-           !(has(m,PLANT)&&m!=M_GRASS) && (rigid(m)||mat[m].state==POWDER);
+static bool blocking(World *w,Pos x,Pos y,Id m){
+    if(m==M_GRASS||m==M_HONEY)return !natural_plant(w,x,y,m);
+    if(m==M_BARK||m==M_WOOD||m==M_RESIN_WOOD)return natural_plant(w,x,y,m);
+    return m!=M_FRAME&&!has(m,PLANT)&&(rigid(m)||mat[m].state==POWDER);
 }
+static bool obstacle(World *w,Pos x,Pos y){return blocking(w,x,y,matter(w,x,y));}
 static bool clear_robot(World *w,double x,double y){
     Pos X=(Pos)floor(x),Y=(Pos)floor(y);
     for(int i=-3;i<=3;i++){
-        if(blocking(matter(w,X+i,Y-1))||blocking(matter(w,X+i,Y-15)))return false;
+        if(obstacle(w,X+i,Y-1)||obstacle(w,X+i,Y-15))return false;
     }
     for(int j=2;j<15;j++){
-        if(blocking(matter(w,X-3,Y-j))||blocking(matter(w,X+3,Y-j)))return false;
+        if(obstacle(w,X-3,Y-j)||obstacle(w,X+3,Y-j))return false;
     }
     return true;
 }
@@ -675,7 +677,7 @@ static bool footing(World *w,Pos x,Pos y){
     int support=0;
     for(int i=-3;i<=3;i++){
         Cell c=read_cell(w,x+i,y);
-        bool firm=rigid(c.id)&&blocking(c.id)&&!has(c.id,HOT|TOXIC)&&c.t>=-65&&c.t<=170;
+        bool firm=rigid(c.id)&&blocking(w,x+i,y,c.id)&&!has(c.id,HOT|TOXIC)&&c.t>=-65&&c.t<=170;
         if(firm)support++;
         if(!i&&!firm)return false;
     }
@@ -687,7 +689,7 @@ static bool footing(World *w,Pos x,Pos y){
         for(int j=1;j<=15;j++){
             Cell c=read_cell(w,x+i,y-j);
             if(c.id==M_WATER&&c.t>=0&&c.t<=65&&++water<=4)continue;
-            if(blocking(c.id)||has(c.id,HOT|TOXIC)||c.t>170||c.t< -65||
+            if(blocking(w,x+i,y-j,c.id)||has(c.id,HOT|TOXIC)||c.t>170||c.t< -65||
                c.id==M_ACID||c.id==M_NEGATIVE||mat[c.id].state==LIQUID)return false;
         }
     }
@@ -748,10 +750,14 @@ static void motion(Game *g,int ax,int ay,bool thrust){
         }
     }
     if(b->vx!=0){
+        // A submerged foot can clear the extra cell at a gravel bank.
+        // Dry walls and airborne movement still need the jetpack.
+        bool wading=swim||matter(w,(Pos)floor(b->x),(Pos)floor(b->y)-2)==M_WATER;
+        int max_step=b->grounded?(wading?5:4):0;
         int n=(int)ceil(fabs(b->vx));
         for(int i=0;i<n;i++){
             double tx=b->x+b->vx/n;
-            int step=0,max_step=b->grounded?4:0;
+            int step=0;
             while(step<=max_step&&!clear_robot(w,tx,b->y-step))step++;
             if(step>max_step){b->vx=0;break;}
             b->x=tx;b->y-=step;

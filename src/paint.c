@@ -11,12 +11,18 @@
 #endif
 
 typedef struct {uint8_t r,g,b,loss;} Light;
+// Terrain and the sky scroll at different speeds. A world cell can straddle
+// two sky columns. Only their shared edge needs a second background colour.
+typedef struct { int column; Color original,behind; } SkyEdge;
 typedef struct Painter {
     Cell *cells;
     const Cell **chunks;
     int columns;
     Light *lights;
-    int pitch,lw,lh;
+    int pitch,lw,lh,lx,ly;
+    int *edge_count;
+    SkyEdge *edges;
+    bool split_sky;
     Color *robot;
     int rw,rh;
 } Painter;
@@ -34,7 +40,7 @@ typedef struct {
     float night;
 } PaintPass;
 static void paint_bands(PaintPass *pass,void (*work)(void *,size_t)){
-    int count=(pass->view.h+BAND_ROWS-1)/BAND_ROWS;
+    int count=(pass->view.h+pass->p->ly+BAND_ROWS-1)/BAND_ROWS;
 #if defined(__APPLE__) && !defined(TIMTECH_SERIAL_PAINT)
     if((size_t)pass->view.w*pass->view.h>=PARALLEL_PIXELS){
         dispatch_apply_f(count,dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT,0),pass,work);
@@ -59,20 +65,27 @@ static Painter *prepare_paint(App *a){
     if(w!=a->view.w||h!=a->view.h){
         dispose(&a->view);a->view=canvas(w,h);
         free(p->cells);free(p->lights);free(p->chunks);
-        p->pitch=w+4;p->lw=(w+3)/4+2;p->lh=(h+3)/4+2;
+        free(p->edges);free(p->edge_count);
+        p->pitch=w+4;p->lw=(w+6)/4+2;p->lh=(h+6)/4+2;
+        p->edges=z>1?malloc((size_t)w*h*sizeof(SkyEdge)):NULL;
+        p->edge_count=malloc((size_t)h*sizeof(int));
         p->cells=malloc((size_t)p->pitch*(h+4)*sizeof(Cell));
         // A partial chunk can appear on both edges of the padded view.
         p->columns=(p->pitch+CH-1)/CH+1;
         int rows=(h+4+CH-1)/CH+1;
         p->chunks=malloc((size_t)p->columns*rows*sizeof(*p->chunks));
         p->lights=malloc((size_t)p->lw*p->lh*sizeof(Light));
-        if(!p->cells||!p->chunks||!p->lights){fprintf(stderr,"Out of render memory\n");abort();}
+        if(!p->cells||!p->chunks||!p->lights||!p->edge_count||(z>1&&!p->edges)){fprintf(stderr,"Out of render memory\n");abort();}
     }
+    // Align 4x4 light samples to the world, even across zero. Each parallel
+    // band starts on a sample boundary so adjacent workers never share one.
+    p->lx=mod(a->cam.left,4);p->ly=mod(a->cam.top,4);
+    p->split_sky=a->cam.crop_x&&a->g->w.terrain!=EMPTY;
     return p;
 }
 void painter_destroy(App *a){
     Painter *p=a->painter;if(!p)return;
-    free(p->robot);free(p->cells);free(p->lights);free(p->chunks);free(p);a->painter=NULL;dispose(&a->view);
+    free(p->edges);free(p->edge_count);free(p->robot);free(p->cells);free(p->lights);free(p->chunks);free(p);a->painter=NULL;dispose(&a->view);
 }
 static inline Color factor(Color c,int n){
     n=bound(n,0,256);
@@ -94,7 +107,8 @@ static inline int propagate(int current,int left,int right,int prev,int side,int
 }
 static inline int channels(Light light){return light.r|light.g|light.b;}
 static void radiance(Painter *p,int x,int y,Color color,int power){
-    if(x<0||y<0||x/4+1>=p->lw||y/4+1>=p->lh)return;
+    x+=p->lx;y+=p->ly;
+    if(x<0||y<0||x/4+1>=p->lw-1||y/4+1>=p->lh-1)return;
     light_at(&p->lights[(y/4+1)*p->lw+1+x/4],color,power);
 }
 // Resolve in the original row-major order: at() can load terrain and update
@@ -144,17 +158,18 @@ static void light_sources(void *context,size_t band){
     const PaintPass *pass=context;
     const Painter *p=pass->p;
     int pitch=p->pitch,lw=p->lw;
-    int first=band*BAND_ROWS,end=min_i(first+BAND_ROWS,pass->view.h);
+    int start=(int)band*BAND_ROWS-p->ly;
+    int first=max_i(0,start),end=min_i(start+BAND_ROWS,pass->view.h);
     if(pass->terrain==EMPTY)lab_band(pass,first,end);
     copy_band(pass,first,end);
     for(int j=first;j<end;j++){
         const Cell *row=p->cells+(j+2)*pitch+2;
-        Light *l=p->lights+(j/4+1)*lw+1;
+        Light *l=p->lights+((j+p->ly)/4+1)*lw+1;
         int red_hot=max_i(460,ambient(pass->top+j)+35);
         for(int i=0;i<pass->view.w;i++){
             Cell v=row[i];
             if(v.id==M_AIR)continue;
-            Light *f=&l[i/4];
+            Light *f=&l[(i+p->lx)/4];
             int flags=mat[v.id].flags;
             if(rigid(v.id)&&!(flags&(PLANT|WINDOW)))f->loss++;
             if(flags&LIT){
@@ -326,28 +341,56 @@ static void shade_band(void *context,size_t band){
     const Painter *p=pass->p;
     int w=pass->view.w,s=p->pitch;
     Pos left=pass->left,top=pass->top;
-    int first=band*BAND_ROWS,end=min_i(first+BAND_ROWS,pass->view.h);
+    int start=(int)band*BAND_ROWS-p->ly;
+    int first=max_i(0,start),end=min_i(start+BAND_ROWS,pass->view.h);
     for(int j=first;j<end;j++){
         const Cell *row=p->cells+(j+2)*s+2;
         Color *dest=pass->view.pixels+j*w;
-        const Light *l=p->lights+(1+j/4)*p->lw+1;
+        const Light *l=p->lights+(1+(j+p->ly)/4)*p->lw+1;
         int depth=(int)clamp(top+j-(pass->terrain==FLAT?64:0),0,160);
         int dark=pass->terrain==EMPTY?0:bound((int)(pass->night*46)+depth*3/4,0,129);
         int red_hot=max_i(460,ambient(top+j)+35);
+        int count=0;
+        Color prev=dest[0];
         for(int i=0;i<w;i++){
-            dest[i]=shade_cell(row+i,s,(int)((left+i)&0x7fffff),(int)((top+j)&0x7fffff),dest[i],l[i/4],dark,pass->tick,pass->overlay,red_hot);
+            Light f=l[(i+p->lx)/4];
+            Color bg=dest[i];
+            dest[i]=shade_cell(row+i,s,(int)((left+i)&0x7fffff),(int)((top+j)&0x7fffff),bg,f,dark,pass->tick,pass->overlay,red_hot);
+            if(p->split_sky&&!row[i].id&&prev!=bg){
+                Color behind=channels(f)?lit_color(prev,f,90):prev;
+                p->edges[j*w+count++]=(SkyEdge){i,dest[i],behind};
+            }
+            prev=bg;
         }
+        p->edge_count[j]=count;
     }
 }
-static void sprite(Canvas *c,Painter *p,int x,int y,int z,int row,int frame,bool flip,bool flash){
+static void sprite(Canvas *c,Painter *p,int x,int y,int z,int row,int frame,bool flip,bool flash,int step){
     const Color *src=p->robot+frame*16+row*20*p->rw;
     // These four poses lower the whole helmet by a cell. Keep the torso
     // anchored and let the knees and feet absorb the stride instead.
     bool low=(row==1&&(frame==1||frame==4))||(!row&&(frame==2||frame==3));
     for(int j=0;j<20;j++)for(int i=0;i<16;i++){
         Color v=src[(j+(low&&j<15))*p->rw+(flip?15-i:i)];
-        if(v>>24)box(c,x+i*z,y+j*z,z,z,flash?mix(v,0xff6157,150):v&0xffffff);
+        if(!(v>>24))continue;
+        int start=j*z+step*max_i(0,j-15)/5;
+        int end=(j+1)*z+step*max_i(0,j-14)/5;
+        box(c,x+i*z,y+start,z,end-start,flash?mix(v,0xff6157,150):v&0xffffff);
     }
+}
+// Both the beam and sprite use the same continuous pointer coordinates.
+// A two-cell dead zone prevents rapid reversals while drilling vertically.
+// Only a stroke that started in the world can turn the robot.
+static void aim_robot(App *a){
+    Camera *c=&a->cam;
+    const Robot *r=display_robot(a);
+    bool aim=a->page==RUNNING&&a->panel==CLOSED&&!a->g->s.p.sandbox&&
+             !a->in.middle&&(r->tool||(a->dragging&&(a->in.left||a->in.right)));
+    if(!aim||!c->aiming)c->aim_face=r->facing?1:-1;
+    c->aiming=aim;
+    if(!aim)return;
+    double dx=(a->in.mx-c->center_x)/c->zoom-(r->x-c->x);
+    if(fabs(dx)>2)c->aim_face=dx<0?-1:1;
 }
 // Work in the already-resolved cell buffer so a headlamp never loads chunks
 // or reveals a cave on the other side of a solid wall. One ray for each
@@ -358,11 +401,12 @@ static void headlamp(App *a,Painter *p){
     Canvas *c=&a->view;
     if(g->s.p.sandbox||!unlocked(g,T_HARVEST)||a->overlay!=NORMAL||
        fabs(r->x-a->cam.x)>c->w||fabs(r->y-a->cam.y)>c->h)return;
-    bool aim=r->tool||(!a->in.ui&&a->panel==CLOSED&&(a->in.left||a->in.right));
-    int dir=(aim?a->wx>=r->x:r->facing)?1:-1;
+    int dir=a->cam.aim_face;
     int x=(int)round(r->x-a->cam.left)+dir*3,y=(int)round(r->y-a->cam.top)-15;
     if(x<0||x>=c->w||y<0||y>=c->h)return;
-    double angle=aim?atan2(a->wy-r->y+15,a->wx-r->x):atan2(.18+clamp(r->vy*.10,-.7,.8),dir);
+    double dx=(a->in.mx-a->cam.center_x)/a->cam.zoom-(r->x-a->cam.x);
+    double dy=(a->in.my-a->screen.h*.5)/a->cam.zoom-(r->y-a->cam.y)+15;
+    double angle=a->cam.aiming&&dx*dx+dy*dy>4?atan2(dy,dx):atan2(.18+clamp(r->vy*.10,-.7,.8),dir);
     double ux=cos(angle),uy=sin(angle);
     enum { SPREAD=39, RANGE=106 };
     int power=bound((int)clamp(r->y*2,0,100)+(int)(100*(1-sky_daylight(g->w.tick))),12,100);
@@ -415,9 +459,8 @@ static void robot(App *a,Painter *p){
     if(r->flight){row=5;f=(int)(a->time*12)%3;arm=2;}
     else if(!r->grounded){row=r->vy<0?2:3;f=(int)(a->time*8)%2;arm=row==2?15:2;}
     else if(fabs(r->vx)>.15){row=1;f=(int)fmod(r->gait/3,6);arm=2;}
-    bool aim=r->tool||(!a->in.ui&&a->page==RUNNING&&a->panel==CLOSED&&(a->in.left||a->in.right));
-    int tx=sx(a,a->wx)+z/2,ty=sy(a,a->wy)+z/2;
-    bool flip=aim&&abs(tx-x-8*z)>z?tx<x+8*z:!r->facing;
+    bool aim=a->cam.aiming,flip=a->cam.aim_face<0;
+    int tx=a->in.mx,ty=a->in.my;
     int ox=x+(flip?6:9)*z,oy=y+12*z;
     if(aim){
         double angle=atan2(ty-oy,fabs((double)(tx-ox)));
@@ -425,15 +468,16 @@ static void robot(App *a,Painter *p){
     }
     if(r->flight){
         int plume=x+(flip?12:3)*z;
-        sprite(c,p,plume-8*z,y+16*z,z,9,(int)(a->time*16)%4,flip,false);
+        sprite(c,p,plume-8*z,y+16*z,z,9,(int)(a->time*16)%4,flip,false,0);
         glow(c,plume,y+20*z,12*z,0xffbe52,75);
     }
-    if(r->grounded)shade(c,x+3*z,y+20*z,10*z,z,0x081424,95);
+    int step=r->grounded&&r==&a->cam.pose?(int)round((a->cam.foot_y-r->y)*z):0;
+    if(r->grounded)shade(c,x+3*z,y+20*z+step,10*z,z,0x081424,95);
     if(r->shield>30&&r->damage)ring(c,x+8*z,y+11*z,13*z,0x87dbff);
-    bool flash=r->damage>0&&(r->damage%5)<3;
-    sprite(c,p,ox-(flip?7:8)*z,oy-10*z,z,8,arm,flip,flash);
-    sprite(c,p,x,y,z,row,f,flip,flash);
-    sprite(c,p,ox-(flip?7:8)*z,oy-10*z,z,7,arm,flip,flash);
+    bool flash=r->damage>0&&(a->prefs.reduced||(r->damage%5)<3);
+    sprite(c,p,ox-(flip?7:8)*z,oy-10*z,z,8,arm,flip,flash,0);
+    sprite(c,p,x,y,z,row,f,flip,flash,step);
+    sprite(c,p,ox-(flip?7:8)*z,oy-10*z,z,7,arm,flip,flash,0);
     glow(c,x+(flip?5:11)*z,y+9*z,6*z,0x86fefe,68);
     if(unlocked(g,T_HARVEST)){
         int lamp=x+(flip?4:10)*z,top=y+5*z;
@@ -554,7 +598,7 @@ static inline void expand_row(Color *restrict dest,const Color *src,int width,in
     for(int i=0;i<n;i++)for(int k=0;k<z;k++)dest[i*z+k]=src[i];
     for(int i=n*z;i<width;i++)dest[i]=src[n];
 }
-static void magnify(Canvas *c,Canvas *source,int z,int crop_x,int crop_y){
+static void magnify(Canvas *c,Canvas *source,const Painter *p,int z,int crop_x,int crop_y){
     if(z==1){
         memcpy(c->pixels,source->pixels,(size_t)c->w*c->h*sizeof(Color));
         return;
@@ -562,7 +606,8 @@ static void magnify(Canvas *c,Canvas *source,int z,int crop_x,int crop_y){
     int first=crop_x?z-crop_x:0,w=c->w-first;
     for(int j=-crop_y;j<c->h;j+=z){
         int y=max_i(0,j);
-        Color *row=c->pixels+c->w*y,*src=source->pixels+((j+crop_y)/z)*source->w;
+        int line=(j+crop_y)/z;
+        Color *row=c->pixels+c->w*y,*base=source->pixels+line*source->w,*src=base;
         for(int i=0;i<first;i++)row[i]=src[0];
         if(first)src++;
         // Constant repeat counts let the compiler vectorize the common zoom levels.
@@ -570,6 +615,13 @@ static void magnify(Canvas *c,Canvas *source,int z,int crop_x,int crop_y){
         else if(z==3)expand_row(row+first,src,w,3);
         else if(z==4)expand_row(row+first,src,w,4);
         else expand_row(row+first,src,w,z);
+        // Leave any later art (machines, light beams, particles) in front.
+        for(int i=0;i<p->edge_count[line];i++){
+            SkyEdge edge=p->edges[line*source->w+i];
+            if(base[edge.column]!=edge.original)continue;
+            int end=min_i(edge.column*z,c->w);
+            for(int x=edge.column*z-crop_x;x<end;x++)row[x]=edge.behind;
+        }
         for(int k=y+1;k<j+z&&k<c->h;k++)memcpy(c->pixels+k*c->w,row,c->w*sizeof(Color));
     }
 }
@@ -617,7 +669,7 @@ static void draw_sky(void *context){
         return;
     }
     if(world->terrain!=PLANET||cy> -4900)
-        sky(&c,left,top-(world->terrain==FLAT?64:0),world->seed,a->time,night,biome(world->seed,(Pos)a->cam.x),dawn_stars(g)>0,helios_on(g));
+        sky(&c,left,top-(world->terrain==FLAT?64:0),world->seed,a->prefs.reduced?0:a->time,night,biome(world->seed,(Pos)a->cam.x),dawn_stars(g)>0,helios_on(g));
     if(world->terrain==PLANET&&cy<= -3800)
         belt_sky(&c,left,top,world->seed,a->prefs.reduced?0:a->time,g->s.p.crown_mask);
     orbit_sky(a);
@@ -649,6 +701,7 @@ void paint_world(App *a){
     resolve_chunks(a,p);
     prepare_layers(a,&pass);
     paint_bands(&pass,shade_band);
+    aim_robot(a);
     headlamp(a,p);
     if(world->terrain==PLANET&&llabs(left)<w+80&&llabs(top)<h+126)
         draw_hub(c,(int)-left,(int)-top,g->s.p.tier,a->time,g->s.p.won);
@@ -657,7 +710,7 @@ void paint_world(App *a){
     if(a->g->placed[B_ELEVATOR])lift_fx(a);
     flotilla_draw(a);
     particles(a);
-    magnify(&a->screen,c,a->cam.zoom,a->cam.crop_x,a->cam.crop_y);
+    magnify(&a->screen,c,p,a->cam.zoom,a->cam.crop_x,a->cam.crop_y);
     robot(a,p);
     circuit_marks(a,p);
     if(a->overlay==BLOCKS||a->grid||(a->tool==BUILD&&a->panel==CLOSED&&a->page==RUNNING)){

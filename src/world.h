@@ -127,6 +127,13 @@ typedef struct {
     Pos x[MAX_PROBES],y[MAX_PROBES];
     unsigned enabled,high;
 } PulseSamples;
+// Collision distinguishes the natural tips of leaves from turf and from
+// placed blocks of the same material. Only the pages at the robot are needed.
+typedef struct {
+    Pos x,y;
+    bool valid;
+    uint64_t grass[CH],honey[CH],root[CH];
+} FloraPage;
 typedef struct {
     uint32_t seed, tick, frame;
     int terrain, gravity;
@@ -145,6 +152,7 @@ typedef struct {
     int pollution;
     uint8_t observed[MAT_COUNT];
     PulseSamples pulses;
+    FloraPage flora[4];
 } World;
 enum Region {GARDEN, DUNES, FROST, FEN, CINDER, REEF, SPIRES, RUINS, BIOMES};
 enum {TIERS=8};
@@ -158,6 +166,7 @@ int biome(uint32_t seed,Pos x);
 int layer(Pos y);
 int ambient(Pos y);
 int surface(uint32_t seed,Pos x);
+bool natural_plant(World *w,Pos x,Pos y,Id id);
 void generate(World *w,Chunk *chunk);
 void world_init(World *w,uint32_t seed,int terrain);
 void world_free(World *w);

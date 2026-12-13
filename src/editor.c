@@ -1087,7 +1087,9 @@ static void rectangle(App *a) {
 static void flood(App *a) {
     // The viewport bounds a spill into open sky. Mark on enqueue, so the
     // work list is bounded even when heating a region of unchanged matter.
-    int z = a->cam.zoom, w = (a->screen.w + z - 1) / z, h = (a->screen.h + z - 1) / z;
+    int z = a->cam.zoom;
+    int w = (a->screen.w + a->cam.crop_x + z - 1) / z;
+    int h = (a->screen.h + a->cam.crop_y + z - 1) / z;
     int x = (int)(a->wx - a->cam.left), y = (int)(a->wy - a->cam.top);
     if (x < 0 || x >= w || y < 0 || y >= h) return;
     if ((int64_t)w * h > 2 * CELLS) {
@@ -1413,7 +1415,7 @@ static void preview_stamp(App *a) {
     caption(a, u, v < 200 ? v + h + 5 : v - 54, buf, ink, detail, accent);
 }
 void preview_tool(App *a) {
-    if (a->in.middle || a->ui_off || a->page != RUNNING || a->panel != CLOSED || !editor(a)) return;
+    if (a->in.middle || a->ui_off || a->page != RUNNING || a->panel != CLOSED || !editor(a) || idle_pointer(a)) return;
     Game *g = a->g;
     Canvas *c = &a->screen;
     Pos x = a->wx, y = a->wy;
@@ -1505,7 +1507,11 @@ void preview_tool(App *a) {
     int mat_id = bound(a->material, 0, MAT_COUNT - 1);
     bool hard = !g->s.p.sandbox && erase && id && !diggable(id, rank_of(g));
     bool empty = !g->s.p.sandbox && !erase && !inventory(g, mat_id);
-    Color ink = !near || hard || empty ? RED
+    bool drill = a->tool == DRILL && !g->s.p.sandbox && erase;
+    // Keep an idle pointer quiet over empty sky, particularly near the HUD.
+    if (drill && !near && !id && !drag) return;
+    Color ink = !near && drill ? GOLD
+                : !near || hard || empty ? RED
                 : erase                ? (a->tool == DRILL ? WHITE : RED)
                 : a->tool == HEAT      ? GOLD
                 : a->tool == CHILL     ? BLUE
@@ -1531,8 +1537,10 @@ void preview_tool(App *a) {
         badge(a, u + 10, v + 10, "Fill connected cells in view", ink);
     } else {
         int rad = r * z + z / 2;
-        u += z / 2;
-        v += z / 2;
+        // The drill covers several cells. Its reticle can follow the mouse
+        // exactly as the terrain scrolls. Pixel brushes stay cell-aligned.
+        u = drill && r ? a->in.mx : u + z / 2;
+        v = drill && r ? a->in.my : v + z / 2;
         if (shape == SEGMENT && drag) {
             x0 += z / 2;
             y0 += z / 2;
@@ -1554,12 +1562,16 @@ void preview_tool(App *a) {
                 arrow(c, u + dx[face]*len - 8, v + dy[face]*len - 8, 16, face, ink, false);
             }
         }
-        if (!drag && (!near || hard || empty))
-            badge(a, u + rad + 6, v + 8,
-                  !near  ? "Out of reach"
-                  : hard ? "Harder drill needed"
-                         : "No stock",
-                  RED);
+        if (!drag && !near && drill) {
+            double dx = x - g->s.bot.x, dy = y - g->s.bot.y + 8;
+            if (fabs(dx) >= fabs(dy))
+                snprintf(buf, sizeof buf, "Move %s  /  %s", dx < 0 ? "left" : "right",
+                         binding(a, dx < 0 ? "Move left" : "Move right"));
+            else if (dy < 0) snprintf(buf, sizeof buf, "Fly up  /  %s", binding(a, "Jetpack"));
+            else snprintf(buf, sizeof buf, "Drill underfoot  /  %s", binding(a, "Descend"));
+            badge(a, u + rad + 7, v + 8, a->cam.detached ? "Esc to return to robot" : buf, GOLD);
+        } else if (!drag && (!near || hard || empty))
+            badge(a, u + rad + 6, v + 8, !near ? "Out of reach" : hard ? "Harder drill needed" : "No stock", RED);
     }
 }
 

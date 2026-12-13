@@ -630,6 +630,34 @@ static void flora(Patch *p) {
         }
     }
 }
+// Reconstruct just the vegetation layer. Older saves also use star grass
+// for both a walkable lawn and the tips of tall leaves. Keep the actual
+// cells intact so they can still be cut, burned or harvested.
+bool natural_plant(World *w, Pos x, Pos y, Id id) {
+    if (w->terrain != PLANET || y < -256 || y >= 128) return false;
+    Pos cx = div_floor(x, CH), cy = div_floor(y, CH);
+    // A 7 by 15 hull can overlap at most two pages on each axis.
+    FloraPage *page = &w->flora[(cx & 1) + 2 * (cy & 1)];
+    if (!page->valid || page->x != cx || page->y != cy) {
+        *page = (FloraPage){.valid = true, .x = cx, .y = cy};
+        Cell cells[AREA] = {0};
+        Patch p = {cx * CH, cy * CH, w->seed, cells};
+        flora(&p);
+        for (int u = 0; u < CH; u++) {
+            Pos ground = surface(w->seed, p.x + u) - p.y;
+            uint64_t bit = 1ull << u;
+            for (int v = 0; v < CH && v <= ground; v++) {
+                Id m = cells[v * CH + u].id;
+                if (v == ground) {
+                    if (m == M_BARK || m == M_WOOD || m == M_RESIN_WOOD) page->root[v] |= bit;
+                } else if (m == M_GRASS) page->grass[v] |= bit;
+                else if (m == M_HONEY) page->honey[v] |= bit;
+            }
+        }
+    }
+    uint64_t *rows = id == M_GRASS ? page->grass : id == M_HONEY ? page->honey : page->root;
+    return (rows[y & (CH - 1)] & (1ull << (x & (CH - 1)))) != 0;
+}
 static void island(Patch *p, Pos x, Pos y, int r, uint32_t h, bool settlement) {
     if (!touches(p, x, y, r + 8, r + 44)) return;
     for (int i = -r; i <= r; i++) {

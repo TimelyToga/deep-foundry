@@ -24,7 +24,9 @@ enum { UI_BG=0x0d1828,UI_EDGE=0x394959,UI_SHEET=0x152335,UI_DARK=0x0a1422,UI_HOV
 typedef struct {int tool,id,mode,turn;} Shortcut;
 typedef struct {
     int mx,my,px,py,scroll;
-    bool left,right,middle,lc,rc,mc,lu,ru,mu;
+    double wheel_fraction,wheel_time,wheel_step;
+    int wheel_context;
+    bool left,right,middle,lc,rc,mc,lu,ru,mu,pan_drag;
     bool ctrl,shift,alt,ui,consumed;
     bool down[SDL_NUM_SCANCODES],pressed[SDL_NUM_SCANCODES];
     char typed[64];
@@ -35,13 +37,14 @@ typedef struct {
     Pos left,top; // first cell, possibly clipped along its upper and left edges
     int crop_x,crop_y;
     bool detached;
-    int shake;
+    int aim_face,fall_ticks;
+    double foot_y,scroll_until,pointer_until;
     // Presentation only. Physics, mining range and saves use the authoritative robot.
     Robot previous,pose;
     double target_x,target_y,center_x;
     uint64_t tick;
     int dives;
-    bool sampled,following;
+    bool sampled,following,aiming;
 } Camera;
 typedef struct {
     float volume,music,sfx;
@@ -94,7 +97,7 @@ typedef struct App {
     Id quoted_ore;
     uint64_t quoted_tick;
     int site_cursor;
-    double time,fps,accum,ms;
+    double time,fps,accum,ms,ui_fraction;
     uint32_t seed;
     Slot slots[SLOTS],pending_slot;
     int pending_index;
@@ -126,6 +129,14 @@ typedef struct App {
 static inline bool key(App *a,int k){return k>0&&k<SDL_NUM_SCANCODES&&a->in.pressed[k];}
 static inline bool held(App *a,int k){return k>0&&k<SDL_NUM_SCANCODES&&a->in.down[k];}
 static inline bool over(App *a,Rect r){return inside(r,a->in.mx,a->in.my);}
+// Reading each passing material produces a flashing label while running.
+// Keep the reticle and readout immediate for deliberate mouse input.
+static inline bool idle_pointer(const App *a){
+    const Input *in=&a->in;
+    return a->tool==DRILL&&!a->g->s.p.sandbox&&a->overlay==NORMAL&&!a->paused&&
+           !a->dragging&&!in->left&&!in->right&&!in->lc&&!in->rc&&!in->shift&&
+           a->time<a->cam.scroll_until&&a->time>=a->cam.pointer_until;
+}
 static inline Pos cursor_x(App *a){return a->cam.left+div_floor(a->in.mx+a->cam.crop_x,a->cam.zoom);}
 static inline Pos cursor_y(App *a){return a->cam.top+div_floor(a->in.my+a->cam.crop_y,a->cam.zoom);}
 static inline int sx(App *a,Pos x){return (int)((x-a->cam.left)*a->cam.zoom)-a->cam.crop_x;}

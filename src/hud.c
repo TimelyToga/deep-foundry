@@ -57,9 +57,28 @@ static void pane(App *a,Rect r){
 static void mark_target(App *a,Point p){
     if(p.x>=LIMIT||p.y>=LIMIT||a->tool!=DRILL||a->g->s.p.sandbox)return;
     Canvas *c=&a->screen;
-    if(fabs(p.x-a->cam.x)>c->w||fabs(p.y-a->cam.y)>c->h)return;
-    int x=sx(a,p.x),y=sy(a,p.y),r=bound(a->cam.zoom*5,14,34);
-    if(x<20||x>c->w-20||y<50||y>c->h-90)return;
+    int r=bound(a->cam.zoom*5,14,34);
+    int x=(int)clamp((p.x-a->cam.x)*a->cam.zoom+a->cam.center_x,-1,c->w+1);
+    int y=(int)clamp((p.y-a->cam.y)*a->cam.zoom+c->h*.5,-1,c->h+1);
+    if(x<r+5||x>c->w-r-5||y<r+62||y>c->h-r-80){
+        // Leave a direction cue if zoom, a long trip or a deep seam puts
+        // the marked cell outside the viewport. Don't cover menu buttons.
+        if(a->cam.detached)return;
+        double dx=p.x-a->cam.x,dy=p.y-a->cam.y;
+        double t=fmin((c->w*.5-25)/fmax(.01,fabs(dx)),(c->h*.5-157)/fmax(.01,fabs(dy)));
+        x=(int)(c->w*.5+dx*t);y=(int)(c->h*.5+dy*t);
+        double d=hypot(dx,dy);
+        if(d<1)return;
+        dx/=d;dy/=d;
+        disk(c,x,y,15,UI_BG);ring(c,x,y,15,GOLD);
+        for(int i=0;i<=12;i++){
+            int h=(12-i)*2/3;
+            int u=x+(int)round((i-5)*dx),v=y+(int)round((i-5)*dy);
+            line(c,u-(int)round(dy*h),v+(int)round(dx*h),u+(int)round(dy*h),v-(int)round(dx*h),GOLD);
+        }
+        return;
+    }
+    x=sx(a,p.x)+a->cam.zoom/2;y=sy(a,p.y)+a->cam.zoom/2;
     int wait=a->prefs.reduced?0:(int)(sin(a->time*3)*2.1);
     r+=wait;
     for(int i=-1;i<=1;i+=2)for(int j=-1;j<=1;j+=2){
@@ -190,7 +209,7 @@ static void guide(App *a){
     int x=r.x+14,y=r.y+9;
     if(a->trip_item)textf(c,x,y,BOLD,15,CYAN,"SUPPLY TRIP    /    %s",ages[rank_of(g)]);
     else textf(c,x,y,BOLD,15,GOLD,"HUB  %02d    /    %s",rank_of(g)+1,ages[rank_of(g)]);
-    right_text(c,r.x+w-14,y,MONO,14,MUTED,"G");
+    right_text(c,r.x+w-14,y,MONO,14,MUTED,binding(a,"Guide"));
     fit(c,x,y+18,w-24,BOLD,21,WHITE,line1);
     if(a->prefs.tips){
         Rect old=c->clip;clip(c,(Rect){x,y+45,w-28,h});
@@ -310,7 +329,7 @@ static void sandbox(App *a){
 static void runner(App *a){
     Canvas *c=&a->screen;Game *g=a->g;
     int x=16,y=c->h-129;
-    if(!a->in.ui&&a->in.mx>=0&&a->in.my>=0){
+    if(!idle_pointer(a)&&!a->in.ui&&!a->in.middle&&a->in.mx>=0&&a->in.my>=0){
         Cell v=read_cell(&g->w,a->wx,a->wy);Building *b=building_at(g,a->wx,a->wy);
         char s[128]={0};Color co=WHITE;
         if(b){
@@ -332,7 +351,7 @@ static void runner(App *a){
             else snprintf(s,sizeof(s),"%s   /   %d C   /   %d held",mat[v.id].name,v.t,held);
         }
         if(*s){
-            int w=min_i(width(BOLD,17,s)+46,338);
+            int w=min_i(width(BOLD,17,s)+46,min_i(338,c->w/2-246));
             shade(c,x,y,w,33,UI_DARK,230);
             if(b)machine_art(c,b->kind,x+7,y+6,20,b->dir,b->level,0,false,0);
             else icon(c,v.id,x+7,y+6,20);
@@ -433,19 +452,23 @@ void hud(App *a){
     if(!a->g->s.p.sandbox && a->g->s.p.elapsed<460&&a->prefs.tips&&!a->g->s.p.harvested[M_CLAY]){
         Rect r={c->w/2-221,c->h-126,442,32};
         shade(c,r.x,r.y,r.w,r.h,UI_BG,200);
-        center(c,r,BOLD,16,WHITE,"A D   walk      /      Space   fly      /      Hold left mouse   dig");
+        char moves[120];
+        snprintf(moves,sizeof moves,"%s %s   walk      /      %s   fly      /      Hold left mouse   dig",
+                 binding(a,"Move left"),binding(a,"Move right"),binding(a,"Jetpack"));
+        if(width(BOLD,16,moves)<=r.w-20)center(c,r,BOLD,16,WHITE,moves);
+        else fit(c,r.x+10,r.y+6,r.w-20,BOLD,16,WHITE,moves);
     }
 }
 static void help(App *a,Rect r){
     Canvas *c=&a->screen;
     const char *labels[]={"Robot & camera","Build & automate","Tools & time"};
     static const char *keys[][9]={
-        {"A   D","W   Space","S","Left mouse","Right mouse","Middle drag","Wheel","Home","M"},
+        {"A   D","W   Space","S","Left mouse","Right mouse","V + drag","Wheel","Home","M"},
         {"B","R","Q","Shift + drag","Backspace","Ctrl + C   /   V","Ctrl + Z   /   Y","L","Alt"},
         {"[    ]","F","X","Tab","P   /   .","-    +","F5   /   F9","F2   /   F3","F11"}
     };
     static const char *meaning[][9]={
-        {"Walk or pan","Thrust or rise","Descend or align shaft","Use tool or open station","Spray or erase","Pan camera","Zoom","Recall to Hub","Find ores and mark sites"},
+        {"Walk or pan","Thrust or rise","Descend or align shaft","Use tool or open station","Spray or erase","Pan or middle drag","Zoom","Recall to Hub","Find ores and mark sites"},
         {"Choose machine","Rotate","Copy under pointer","Lock belt direction","Dismantle tool","Copy or stamp an area","Undo or redo","Blueprint archive","Show directions and recipes"},
         {"Change brush size","Inspect material","Materials","Cycle overlays","Pause or step","Game speed","Save or load","Hide UI or show performance","Fullscreen"}
     };

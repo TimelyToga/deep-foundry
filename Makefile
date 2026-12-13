@@ -82,6 +82,7 @@ app: all
 verify: all test
 	$(BINARY) --selftest
 	$(BINARY) --size 1100x700 --selftest
+	$(BINARY) --size 1100x700 --motion-test
 	$(BINARY) --hidden --play --frames 60
 	$(BINARY) --hidden --lab 9 --frames 30
 

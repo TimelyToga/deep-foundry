@@ -38,6 +38,7 @@ void activate_shortcut(App *a,int slot){
 static void reset_view(App *a){
     experiment_destroy(a);
     a->speed=1;a->paused=false;a->step=false;a->accum=0;a->overlay=NORMAL;
+    a->in.wheel_context=0;a->in.wheel_fraction=0;
     a->ui_off=false;a->page=RUNNING;a->panel=CLOSED;a->bind=-1;a->selection=0;
     a->grid=a->prefs.grid;a->started=true;a->editing=false;a->dragging=false;a->erasing=false;
     a->shape=ROUND;a->dir=0;a->lab=a->g->s.p.scenario;
@@ -256,7 +257,10 @@ bool load_slot(App *a,int idx){
     Progress *p=&a->g->s.p;
     a->cam.zoom=bound(p->cam_zoom,1,9);
     a->cam.x=clamp(p->cam_x,-LIMIT+8192,LIMIT-8192);a->cam.y=clamp(p->cam_y,-LIMIT+8192,LIMIT-8192);
-    a->cam.detached=p->sandbox;
+    // Loading a remote mine must not spend minutes scrolling through
+    // unvisited ground to get back to the robot. Keep the remote view.
+    a->cam.detached=p->sandbox||fabs(a->cam.x-a->g->s.bot.x)*a->cam.zoom>a->screen.w*.5||
+                    fabs(a->cam.y-a->g->s.bot.y+10)*a->cam.zoom>a->screen.h*.5;
     a->lab=bound(p->scenario,-1,LAB_COUNT-1);a->seed=a->g->w.seed;
     for(int i=0;i<POINTS;i++){
         int tool=p->hot_type[i],id=p->hot_id[i];

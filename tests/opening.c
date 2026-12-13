@@ -117,6 +117,43 @@ static bool opening(Game *g) {
     return true;
 }
 
+static bool walk_to(Game *g, int end) {
+    Robot *r = &g->s.bot;
+    int d = end > r->x ? 1 : -1;
+    for (int i = 0; i < 240 && (end - r->x) * d > 0; i++) tick_game(g, d, 0, false);
+    CHECK((end - r->x) * d <= 0 && r->hp == 100 && r->jet == 100);
+    return true;
+}
+
+// A new player holding just A or D must reach the first clay marker, walk
+// past the trees and come back from the pond without using the jetpack.
+static bool footpath(Game *g) {
+    CHECK(walk_to(g, -110));
+    CHECK(floor(g->s.bot.y) == 0);
+    CHECK(walk_to(g, 185));
+    CHECK(walk_to(g, 38));
+    CHECK(matter(&g->w, -107, 12) == M_CLAY && inventory(g, M_CLAY) == 0);
+    CHECK(matter(&g->w, -95, -4) == M_WOOD);
+    CHECK(!g->s.p.dives && !g->w.io_error);
+    return true;
+}
+
+static bool obstacles(Game *g) {
+    // A handmade grass bridge, dry five-cell step and one-cell glass wall
+    // must remain solid even where the planet also has vegetation.
+    World *w = &g->w;
+    rect_cells(w, 0, -48, 100, 80, M_AIR);
+    rect_cells(w, 0, 0, 100, 1, M_GRASS);
+    rect_cells(w, 58, -5, 3, 5, M_STONE);
+    for (int i = 0; i < 26; i++) tick_game(g, 1, 0, false);
+    CHECK(g->s.bot.x > 52 && g->s.bot.x < 55 && floor(g->s.bot.y) == 0);
+    rect_cells(w, 58, -5, 3, 5, M_AIR);
+    rect_cells(w, 72, -26, 1, 26, M_GLASS);
+    for (int i = 0; i < 26; i++) tick_game(g, 1, 0, false);
+    CHECK(g->s.bot.x > 66 && g->s.bot.x < 69 && floor(g->s.bot.y) == 0);
+    return true;
+}
+
 int test_opening(void) {
     Game *g = calloc(1, sizeof *g);
     if (!g) return 1;
@@ -124,6 +161,20 @@ int test_opening(void) {
     g->silent = true;
     bool ok = opening(g);
     game_free(g);
+    int count = getenv("TIMTECH_WALK") ? 64 : 3;
+    for (int i = 0; ok && i < count; i++) {
+        game_init(g, i ? 2399u * i : 2177, PLANET, false);
+        g->silent = true;
+        ok = footpath(g);
+        game_free(g);
+    }
+    if (ok) {
+        game_init(g, 2177, PLANET, false);
+        g->silent = true;
+        ok = obstacles(g);
+        game_free(g);
+    }
+    if (ok) printf("Walked to clay, across the pond and back on %d seeds. Bridge and wall passed.\n", count);
     free(g);
     return !ok;
 }

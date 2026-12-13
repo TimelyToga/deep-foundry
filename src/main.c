@@ -8,19 +8,20 @@
 
 typedef struct {
     int w,h,frames,lab;
-    bool mute,play,sandbox,hidden,bench,selftest,tutorial;
+    bool mute,play,sandbox,hidden,bench,selftest,tutorial,motion;
     uint32_t seed;
     const char *capture,*image,*gallery,*audio,*assets;
 } Options;
 
 int tutorial_trial(App *a);
+int motion_trial(App *a);
 int game_diagnostics(App *a,const char *capture,const char *image,const char *gallery,bool bench,bool selftest);
 
 static void usage(void){
     puts("TimTech • Starfall\n"
          "    --play | --sandbox | --lab 0..39    Start immediately\n"
          "    --seed N   --size 1440x810   --mute\n"
-         "    --bench   --selftest   --tutorial-test   --hidden --frames N\n"
+         "    --bench   --selftest   --tutorial-test   --motion-test   --hidden --frames N\n"
          "    --capture SCENE PATH.png   --gallery DIR   --sound PATH.wav\n"
          "    --assets DIR");
 }
@@ -34,6 +35,7 @@ static bool parse(int argc,char **argv,Options *opt){
         else if(!strcmp(arg,"--hidden"))opt->hidden=true;
         else if(!strcmp(arg,"--selftest"))opt->selftest=true;
         else if(!strcmp(arg,"--tutorial-test"))opt->tutorial=true;
+        else if(!strcmp(arg,"--motion-test"))opt->motion=true;
         else if(!strcmp(arg,"--bench"))opt->bench=true;
         else if(!strcmp(arg,"--mute"))opt->mute=true;
         else if(!strcmp(arg,"--help")||!strcmp(arg,"-h")){usage();exit(0);}
@@ -130,10 +132,19 @@ static int run(App *a,Options *o){
     int frames=0,ret=0;
     while(!a->quit){
         if(!texture){ret=1;break;}
+        SDL_Event e;
+        bool received=false;
+        // Focus loss pauses the game. Let an unfocused menu sleep until
+        // an input, expose or close event arrives instead of redrawing it.
+        if(!o->hidden&&!o->frames&&a->page!=RUNNING&&!(SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)){
+            received=SDL_WaitEventTimeout(&e,250)!=0;
+            last=SDL_GetPerformanceCounter();
+            if(!received){finish_slot(a,false);continue;}
+        }
         uint64_t t=SDL_GetPerformanceCounter();
         begin_input(a);
-        SDL_Event e;
-        while(SDL_PollEvent(&e)){
+        while(received||SDL_PollEvent(&e)){
+            received=false;
             handle_input(a,&e);
             if(e.type==SDL_WINDOWEVENT&&e.window.event==SDL_WINDOWEVENT_SIZE_CHANGED)
                 texture=resize(a,window,renderer,texture);
@@ -185,7 +196,7 @@ int main(int argc,char **argv){
     if(!parse(argc,argv,&opt)){usage();return 2;}
     SDL_SetMainReady();
     if(opt.audio)return sound_preview(opt.audio);
-    bool diagnostics=opt.capture||opt.gallery||opt.bench||opt.selftest||opt.tutorial;
+    bool diagnostics=opt.capture||opt.gallery||opt.bench||opt.selftest||opt.tutorial||opt.motion;
     bool isolated=diagnostics||opt.hidden||opt.frames;
     if(opt.hidden){
         SDL_setenv("SDL_VIDEODRIVER","dummy",1);SDL_setenv("SDL_AUDIODRIVER","dummy",1);
@@ -208,8 +219,8 @@ int main(int argc,char **argv){
     a->headless=diagnostics;
     setup(a,assets,folder,opt.w,opt.h);
     a->seed=opt.seed;
-    if(opt.play&&!opt.tutorial)new_game(a,opt.seed,opt.sandbox,lab_terrain(opt.lab),opt.lab);
-    int status=opt.tutorial?tutorial_trial(a):diagnostics?game_diagnostics(a,opt.capture,opt.image,opt.gallery,opt.bench,opt.selftest):run(a,&opt);
+    if(opt.play&&!opt.tutorial&&!opt.motion)new_game(a,opt.seed,opt.sandbox,lab_terrain(opt.lab),opt.lab);
+    int status=opt.motion?motion_trial(a):opt.tutorial?tutorial_trial(a):diagnostics?game_diagnostics(a,opt.capture,opt.image,opt.gallery,opt.bench,opt.selftest):run(a,&opt);
     if(status&&!diagnostics)fprintf(stderr,"Display failed. %s\n",SDL_GetError());
     if(!isolated)write_config(a);
     teardown(a);free(a);
