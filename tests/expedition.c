@@ -120,6 +120,12 @@ static bool migrate(Game *g, const char *path) {
     CHECK(g->s.p.discard_excess[M_STONE] && !g->s.p.crown_mask && !g->s.p.auto_supply);
     CHECK(save_game(g, path) && load_game(g, path));
     CHECK(g->s.p.mark_radius[3] == 128 && g->s.p.discard_excess[M_STONE]);
+    CHECK(offsetof(Progress, wing_power) == 33760);
+    CHECK(load_game(g, "tests/fixtures/starfall-v3.timtech"));
+    CHECK(g->w.seed == 2177 && g->w.tick == 174 && g->s.p.reserve_packs == 13);
+    for (int i = 0; i < MAX_MARKS; i++) CHECK(!g->s.p.wing_power[i]);
+    CHECK(save_game(g, path) && load_game(g, path));
+    CHECK(g->s.p.reserve_packs == 13 && !strcmp(g->s.p.mark_name[3], "West cutting"));
     return true;
 }
 

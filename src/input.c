@@ -138,7 +138,8 @@ void controls(App *a){
     if(key(a,SDL_SCANCODE_ESCAPE)){
         if(a->page!=RUNNING){leave_menu(a);return;}
         if(a->ui_off){a->ui_off=false;return;}
-        if(a->panel!=CLOSED)open_panel(a,CLOSED);
+        if((a->panel==SUPPLIES||(a->panel==ORBIT&&a->sub==2))&&a->modal)a->modal=0;
+        else if(a->panel!=CLOSED)open_panel(a,CLOSED);
         else if(a->dragging||a->tool==BUILD||a->tool==SELECT||a->tool==PASTE||a->tool==REMOVE)
             select_tool(a,g->s.p.sandbox?PAINT:DRILL,a->material);
         else if(a->cam.detached&&!g->s.p.sandbox){a->cam.detached=false;a->cam.x=g->s.bot.x;a->cam.y=g->s.bot.y-14;}
@@ -210,12 +211,15 @@ static void viewport(App *a){
     c->top=(Pos)round(c->y-a->screen.h*.5/z);
     a->wx=cursor_x(a);a->wy=cursor_y(a);
 }
+bool descending(App *a){
+    return holding(a,DOWN)||held(a,SDL_SCANCODE_DOWN);
+}
 static void advance(App *a,double dt){
     Game *g=a->g;
     bool free=a->panel==CLOSED&&!a->editing&&!a->in.ctrl;
     int ax=free?((holding(a,RIGHT)||held(a,SDL_SCANCODE_RIGHT))-(holding(a,LEFT)||held(a,SDL_SCANCODE_LEFT))):0;
     bool up=free&&(holding(a,UP)||holding(a,JET)||held(a,SDL_SCANCODE_UP));
-    int ay=free?((holding(a,DOWN)||held(a,SDL_SCANCODE_DOWN))-up):0;
+    int ay=free?(descending(a)-up):0;
     bool sandbox=g->s.p.sandbox;
     if(a->in.middle&&free){
         a->cam.detached=true;
@@ -246,8 +250,9 @@ static void advance(App *a,double dt){
     a->step=false;
     int n=0;
     while(a->accum>=1&&n++<8){
-        int before=g->s.p.dives;
+        int before=g->s.p.dives,limit=brush_limit(a);
         tick_game(g,sandbox?0:ax,sandbox?0:ay,!sandbox&&up);
+        if(!sandbox&&a->radius==limit&&brush_limit(a)>limit)a->radius=brush_limit(a);
         if(!sandbox&&before!=g->s.p.dives){
             a->cam.detached=g->remote_view=false;
             a->cam.x=g->s.bot.x-14;a->cam.y=g->s.bot.y-13;
@@ -258,6 +263,14 @@ static void advance(App *a,double dt){
         a->accum-=1;
     }
     if(a->accum>8)a->accum=0;
+    if(a->trip_item){
+        int have=inventory(g,a->trip_item);
+        if(g->s.target_item||g->s.p.won)a->trip_item=0;
+        else if(have>=a->trip_goal){
+            notice(g,GREEN,"Trip complete   /   %d %s in your pack",have,name_of(a->trip_item));
+            a->trip_item=0;
+        }
+    }
     if(!a->cam.detached&&!sandbox){
         Robot *b=&g->s.bot;
         double tx=b->x-14,ty=b->y-13;

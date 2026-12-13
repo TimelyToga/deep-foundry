@@ -18,3 +18,8 @@ typedef struct {
 
 // Read-only shopping estimate. The actual production planner chooses and pays for jobs.
 void sourcing(Game *g,const SupplyBill *bill,Sourcing *out);
+
+// Guide workshop suggestions and a read-only forecast through this Hub delivery.
+// Only natural materials are listed. Future ages are never used for recipes.
+extern const int guide_stations[TIERS][4];
+void age_sourcing(Game *g,Sourcing *out);

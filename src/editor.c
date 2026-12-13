@@ -832,6 +832,14 @@ static bool brush_ready(App *a) {
     e->brush_tick = now;
     return true;
 }
+// Short clicks underfoot line up the shaft automatically. Holding Descend
+// widens the targeting area so the player can keep drilling as the view moves.
+static bool shaft_aim(App *a) {
+    if (a->tool != DRILL || a->in.right || a->g->s.p.sandbox || radius(a)<3 || a->cam.detached) return false;
+    const Robot *b=&a->g->s.bot;
+    Pos x=llabs(a->wx-(Pos)floor(b->x)),y=a->wy-(Pos)floor(b->y);
+    return (x<=3 && y>=0 && y<=4) || (descending(a) && x<=24 && y>=-5 && y<=96);
+}
 static void campaign_brush(App *a, bool first) {
     Pos x = a->wx, y = a->wy;
     Game *g = a->g;
@@ -841,7 +849,10 @@ static void campaign_brush(App *a, bool first) {
     }
     if (!brush_ready(a)) return;
     if (erase_matter(a)) {
-        if (!cut_with_drill(g, x, y, radius(a), a->in.shift) && first) {
+        bool shaft=shaft_aim(a);
+        int count=shaft?cut_shaft(g,radius(a),a->in.shift):cut_with_drill(g,x,y,radius(a),a->in.shift);
+        if (!count && first) {
+            if(shaft){x=(Pos)floor(g->s.bot.x);y=(Pos)floor(g->s.bot.y);}
             Id id = matter(&g->w, x, y);
             if (id > M_FRAME && !diggable(id, rank_of(g)))
                 notice(g, GOLD, "%s requires drill tier %d", name_of(id), mat[id].hardness);
@@ -1292,6 +1303,20 @@ void preview_tool(App *a) {
         else
             snprintf(buf, sizeof buf, "Out of scanner range");
         badge(a, u + 14, v + 14, buf, ok ? CYAN : RED);
+        return;
+    }
+    if(shaft_aim(a)){
+        Pos bx=(Pos)floor(g->s.bot.x),by=(Pos)floor(g->s.bot.y);
+        int px=sx(a,bx),py=sy(a,by),width=(2*r+1)*z;
+        if(r==3){
+            border(c,px-r*z-1,py-1,width+2,4*z+2,UI_DARK);
+            border(c,px-r*z,py,width,4*z,CYAN);
+        }else{
+            int rad=r*z+z/2;
+            ring(c,px+z/2,py+(r/2)*z+z/2,rad+1,UI_DARK);
+            ring(c,px+z/2,py+(r/2)*z+z/2,rad,CYAN);
+        }
+        badge(a,px+r*z+9,py+6,"Shaft",CYAN);
         return;
     }
     bool erase = a->tool == DRILL ? !a->in.right : a->in.right;

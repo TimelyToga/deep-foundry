@@ -9,6 +9,16 @@ Place a blueprint or a machine plan. Press **U** and select **Plans** to see wha
 
 Select a row, then **Recipe** to open Fabrication with the shortage rounded up to whole batches. Adjust the amount and choose **Craft** or **Craft chain**. **Sources** shows other ways to make the part. For raw materials, track a deposit in the guide or use **Survey** to mark a site.
 
+## Make a set at the research bench
+
+Place a research bench. In **U**, choose **Plans** or a milestone with missing parts. With automatic orders off, select **Craft set**. The left column shows what you will pay. The right column shows what the job will produce, including surplus parts.
+
+![Checking the materials for a set of parts](starfall/workorder.png)
+
+Select **Queue set** to pay. The job works through recipes in sequence and uses machine time, power and handwork. The bench keeps parts needed for the delivery out of other steps in the same job. It can make a partial set when you lack materials. **G → Plan trips** estimates the raw materials for your current age.
+
+If a Dispatch order runs out of shipping fuel, select it in **J**. Use **Prepare steam** or **Prepare cell packs** to check the ingredients and start one batch. Dispatch can only use packs above your reserve.
+
 ## Prepare one milestone
 
 Open a materials list from a study, Hub delivery, orbital module, Crown section or ship. **U** returns to the selected list. You can also choose **Hub delivery** in Supplies while you have no list selected.

@@ -1,5 +1,6 @@
 #include "game.h"
 #include "sound.h"
+#include "procure.h"
 
 #include <limits.h>
 #include <string.h>
@@ -485,7 +486,7 @@ static void start_batch(Game *g, Job *job) {
 }
 
 static const char *prepare_order(Game *g, int recipe, int n, bool recursive,
-                                 bool commit) {
+                                 bool commit, Job *preview) {
   if (!g || !valid_recipe(recipe))
     return "That recipe does not exist.";
   if (!recipe_valid(g, recipe))
@@ -524,8 +525,10 @@ static const char *prepare_order(Game *g, int recipe, int n, bool recursive,
   for (int i = 1; i < ITEM_COUNT; ++i)
     if (job->held[i] > inventory(g, i))
       return "Missing ingredients.";
-  if (!commit)
+  if (!commit) {
+    if (preview) *preview = *job;
     return NULL;
+  }
   start_batch(g, job);
   for (int i = 1; i < ITEM_COUNT; ++i)
     g->s.p.amount[i] -= job->held[i];
@@ -537,14 +540,102 @@ static const char *prepare_order(Game *g, int recipe, int n, bool recursive,
 }
 
 const char *queue_job(Game *g, int recipe, int n) {
-  return prepare_order(g, recipe, n, false, true);
+  return prepare_order(g, recipe, n, false, true, NULL);
 }
 const char *plan_job(Game *g, int recipe, int n) {
-  return prepare_order(g, recipe, n, true, true);
+  return prepare_order(g, recipe, n, true, true, NULL);
+}
+
+const char *preview_chain(Game *g, int recipe, int n, Job *out) {
+  return prepare_order(g, recipe, n, true, false, out);
 }
 
 bool can_plan(Game *g, int recipe, int n) {
-  return prepare_order(g, recipe, n, true, false) == NULL;
+  return preview_chain(g, recipe, n, NULL) == NULL;
+}
+
+// Assemble a set in one job. Keep finished cargo out of the ingredient
+// search and share excess from earlier steps across all targets. A missing
+// ingredient must roll back only its own stack, so independent work can start.
+const char *bench_preview(Game *g, const SupplyBill *bill, BenchOrder *out) {
+  memset(out, 0, sizeof *out);
+  if (g->s.p.sandbox || !bill->count)
+    return "Select a delivery or place some plans.";
+  if (!unlocked(g, T_STUDY) || !first_machine(g, B_LAB))
+    return "Build or enable a research bench.";
+  if (g->s.job_count >= MAX_TASKS)
+    return "The fabrication queue is full.";
+  Plan p = {.g = g, .budget = 8192};
+  p.job.recipe = -1;
+  p.job.station = -1;
+  index_recipes(&p);
+  int stock[ITEM_COUNT];
+  const Progress *progress = &g->s.p;
+  for (int i = 0; i < ITEM_COUNT; ++i) {
+    int keep = bill->need[i];
+    if (i == P_BATTERY)
+      keep = bill->manifest ? max_i(keep, progress->reserve_packs) : keep + progress->reserve_packs;
+    stock[i] = max_i(0, inventory(g, i) - keep);
+  }
+  for (int i = 0; i < progress->order_count; ++i) {
+    Order o = progress->orders[i];
+    Id item = recipes[o.recipe].out.id;
+    if (!o.paused) stock[item] = min_i(stock[item], max_i(0, inventory(g,item) - o.target));
+  }
+  memcpy(p.stock, stock, sizeof stock);
+  for (int i = 0; i < bill->count; ++i) {
+    Id id = bill->ids[i];
+    int n = shortfall(g,bill,id) - (id == P_PLATE ? bill->locked_plates : 0);
+    if (n <= 0) continue;
+    ++out->short_stacks;
+    if (p.budget < 1) continue;
+    int start = p.job.count, saved[ITEM_COUNT];
+    memcpy(saved, p.stock, sizeof saved);
+    // Avoid turning a very large blueprint into a single unbounded order.
+    int batch = min_i(n, BATCH);
+    if (!need(&p, id, batch, 0)) {
+      memcpy(p.stock, saved, sizeof saved);
+      p.job.count = start;
+      continue;
+    }
+    ++out->stacks;
+  }
+  if (!p.job.count)
+    return out->short_stacks ? "Check Inputs for materials, research or missing stations." :
+                               "All unlocked parts are stored or queued.";
+  int last = p.job.count - 1;
+  p.job.recipe = p.job.steps[last].recipe;
+  p.job.remaining = p.job.steps[last].batches;
+  if (!payment(&p.job))
+    return "This order is too large.";
+  for (int i = 1; i < ITEM_COUNT; ++i)
+    if (p.job.held[i] > stock[i]) return "This batch would spend reserved items.";
+  out->job = p.job;
+  for (int i = 0; i < p.job.count; ++i) {
+    const Recipe *r = &recipes[p.job.steps[i].recipe];
+    int n = p.job.steps[i].batches;
+    out->batches += n;
+    out->ticks += (int64_t)n * duration(r->ticks,r->machine,p.job.count);
+  }
+  out->blocked = job_overflow(g,&p.job);
+  return out->blocked ? "Make room for the highlighted output." : NULL;
+}
+
+const char *bench_queue(Game *g, const SupplyBill *bill, const Job *approved) {
+  BenchOrder now;
+  const char *why = bench_preview(g,bill,&now);
+  if (why) return why;
+  Job *job = &now.job;
+  if (!approved || approved->count != job->count ||
+      memcmp(approved->held,job->held,sizeof job->held) ||
+      memcmp(approved->steps,job->steps,(size_t)job->count * sizeof job->steps[0]))
+    return "Materials changed. Review the new order.";
+  start_batch(g,job);
+  for (int i = 1; i < ITEM_COUNT; ++i) g->s.p.amount[i] -= job->held[i];
+  g->s.jobs[g->s.job_count++] = *job;
+  notice(g,0x9cebdc,"Bench order queued   /   %d batches in %d steps",now.batches,job->count);
+  chime(g,SND_CRAFT);
+  return NULL;
 }
 
 // Validate a loaded job by replaying its remaining material transfers. Only

@@ -43,4 +43,12 @@ The first hull needs 8,192 units from one mine and 4,096 from the other. Each ra
 
 For a mine with a large order, change **Stay here** to **Sector +** or **Sector −** in Dispatch. Apply the change to the crew. When the mine runs out it moves to the next unmarked sector for one spare pack. The new mine needs a powered depot in range. If the route stalls, add a depot, extend the network with a sailship or recall the crew and start another mine.
 
+## Coordinate several mines
+
+Select **Mine fleet** on the ship page. The planner checks ore on hand, cargo in transit, remaining one-time orders and cuts already credited to the ship. Set a crew limit, drones per crew and travel direction. It uses powered sites first. It can create more sites on empty waypoints or reuse idle Guide pins. Renamed waypoints remain yours.
+
+![Reviewing the crews for a stellar forge](starfall/portship3fleet.png)
+
+Check the extra load on each grid. The warning uses current sunlight and assumes generators have fuel. It shows the largest deficit. Reduce crew size or bring another generator online if necessary. **Dispatch crews** costs one pack. Cuts and moves consume additional packs as work proceeds. Routes stop if the next mine is out of reach. The drones return to storage when their quota is delivered.
+
 For measured runs see the [campaign journey](journey.md), [fleet trial](armada.md) and [ship trials](ship-trial.md).

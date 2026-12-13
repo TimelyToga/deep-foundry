@@ -69,8 +69,12 @@ int order_pending(Game *g,Id item){
     int64_t pending=0;
     for(int i=0;i<g->s.job_count;i++){
         Job *j=&g->s.jobs[i];
-        Stack out=recipes[j->recipe].out;
-        if(out.id==item)pending+=(int64_t)j->remaining*out.n;
+        for(int k=j->step;k<j->count;k++){
+            const Recipe *r=&recipes[j->steps[k].recipe];
+            int n=j->steps[k].batches;
+            if(r->out.id==item)pending+=(int64_t)n*r->out.n-j->steps[k].keep_out;
+            if(r->by.id==item)pending+=(int64_t)n*r->by.n-j->steps[k].keep_by;
+        }
     }
     return pending>INT_MAX?INT_MAX:(int)pending;
 }

@@ -1,5 +1,15 @@
 # Planning a mining trip
 
+## Gather for the rest of an age
+
+From **Steam & bloom** onward, open **Guide → Plan trips** for your current age. Select a deposit to track a quantity that fits in your pack. **End trip** returns to the usual Guide steps. Starting a trip does not spend stock or send drones.
+
+For example, iron research calls for four Hematite. At the start of Steam, with an empty pack and no new stations, the forecast suggests **52 Hematite**. That includes the four for research and enough ore to make iron and steel for later work. If you gather seven, 45 remain. Washing ore or using another recipe can change the amount.
+
+The forecast combines unpaid studies, the Hub delivery, one of each missing workshop recommendation, and the standard processing stations introduced in this age. It includes a research bench if you still need one. It assumes access to earlier workshops and recipes through the end of this age, including those you have yet to unlock. It leaves active Dispatch targets and personal cell packs in reserve. Extra machines, upgrades, and operating fuel are outside the estimate.
+
+## Gather for one order
+
 Open **Supplies → Inputs** for the current construction bill or selected milestone. The list estimates how much more to gather for the entire bill. If a mine already has an order for some of that amount, the remaining shortage excludes those units. A zero shortage on a mine row means assigned crews or depot cargo cover it. Check the crew if deliveries stop.
 
 For example, suppose you need two glass and four glass vials, starting with none of either. A kiln makes four glass per batch. Two go directly to the bill and the other two make the four vials. The glass batch needs three sand and one charcoal. If you have no charcoal, gather three wood and one water to make six. You will have five charcoal left over.

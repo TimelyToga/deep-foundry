@@ -14,6 +14,8 @@ void supply_bill(Game *g,SupplyBill *bill);
 // Check all outputs of an unstarted automatic job, including byproducts.
 // If it cannot fit, undo both the order and the shipping charge.
 Id check_shipment(Game *g,int jobs,int credit,const SupplyBill *bill);
+// Read-only check for a preview, net of products due before it.
+Id job_overflow(Game *g,const Job *preview);
 static inline int supply_stock(Game *g,const SupplyBill *bill,Id id){
     return bill->manifest?inventory(g,id):automation_stock(g,id);
 }
@@ -28,6 +30,17 @@ static inline bool supply_unlocked(Game *g){
     return !g->s.p.sandbox&&unlocked(g,T_DRONES)&&unlocked(g,T_NETWORK);
 }
 void tick_supply(Game *g);
+
+// A bench order is a single, prepaid craft chain. Jobs from the same
+// queue can run in parallel, the recipes inside one job run in sequence.
+typedef struct {
+    Job job;
+    int stacks, short_stacks, batches;
+    int64_t ticks;
+    Id blocked;
+} BenchOrder;
+const char *bench_preview(Game *g,const SupplyBill *bill,BenchOrder *order);
+const char *bench_queue(Game *g,const SupplyBill *bill,const Job *approved);
 
 enum { MAN_NONE, MAN_STUDY, MAN_HUB, MAN_MODULE, MAN_CROWN, MAN_SHIP };
 bool manifest_valid(Game *g);

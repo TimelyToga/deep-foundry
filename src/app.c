@@ -39,11 +39,12 @@ static void reset_view(App *a){
     a->ui_off=false;a->page=RUNNING;a->panel=CLOSED;a->bind=-1;a->selection=0;
     a->grid=a->prefs.grid;a->started=true;a->editing=false;a->dragging=false;a->erasing=false;
     a->shape=ROUND;a->dir=0;a->lab=a->g->s.p.scenario;
+    a->trip_goal=a->trip_item=0;
     memset(a->paint_mode,0,sizeof(a->paint_mode));
     memset(a->paint_turn,0,sizeof(a->paint_turn));
     a->cam=(Camera){.zoom=a->prefs.zoom,.x=24,.y=-13};
     a->kind=B_BELT;a->material=a->g->s.p.sandbox?M_SAND:M_WOOD;
-    a->radius=a->g->s.p.sandbox?5:3;a->tool=a->g->s.p.sandbox?PAINT:DRILL;
+    a->radius=a->g->s.p.sandbox?5:brush_limit(a);a->tool=a->g->s.p.sandbox?PAINT:DRILL;
     a->seen_stage=rank_of(a->g);a->transition=0;
     a->last_saved=a->g->s.p.elapsed;
     a->in.consumed=true;

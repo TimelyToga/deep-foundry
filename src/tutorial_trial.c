@@ -169,5 +169,30 @@ int tutorial_trial(App *a) {
     REQUIRE(gathered && crafted && !g->s.p.dives && g->s.p.mastered == 5);
     printf("Tutorial %dx%d: first delivery and research bench in %u ticks, %d guide actions (%d drills, %d orders).\n",
            a->screen.w, a->screen.h, g->w.tick, actions, gathered, crafted);
+    if (a->panel == GUIDE) tap(a, SDL_SCANCODE_G);
+    tap(a, SDL_SCANCODE_1);
+    REQUIRE(a->tool == DRILL && a->radius == 3 && !a->cam.detached);
+    double start = g->s.bot.y;
+    for (int i = 0; i < 12; i++) {
+        Point target = {(Pos)floor(g->s.bot.x), (Pos)floor(g->s.bot.y) + 1};
+        REQUIRE(world_click(a, target));
+    }
+    REQUIRE(g->s.bot.y > start + 28 && !g->s.p.dives);
+    double shallow = g->s.bot.y;
+    int sand = inventory(g,M_SAND);
+    REQUIRE(research(g,T_HARVEST) && inventory(g,M_SAND) == sand - 4);
+    for (int i = 0; i < 60 && g->s.p.research; i++) idle(a);
+    REQUIRE(unlocked(g,T_HARVEST) && a->radius == 5);
+    key_event(a, SDL_SCANCODE_S, true);
+    int px=sx(a,(Pos)floor(g->s.bot.x)+8),py=sy(a,(Pos)floor(g->s.bot.y)+25);
+    SDL_Event mouse = {.button = {.type = SDL_MOUSEBUTTONDOWN, .button = SDL_BUTTON_LEFT, .x = px, .y = py}};
+    send_event(a, mouse);
+    for (int i = 0; i < 12; i++) idle(a);
+    mouse.type=SDL_MOUSEBUTTONUP;
+    send_event(a,mouse);
+    key_event(a, SDL_SCANCODE_S, false);
+    REQUIRE(g->s.bot.y > shallow + 32 && !g->s.p.dives);
+    printf("Shaft: first 12 strokes reached depth %.1f, paid Tunnel lights and held drill reached %.1f.\n",
+           shallow,g->s.bot.y);
     return 0;
 }

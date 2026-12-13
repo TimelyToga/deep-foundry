@@ -6,7 +6,8 @@
 
 typedef struct {
     Game *g;
-    bool solar_only, automatic;
+    bool solar_only, automatic, bench;
+    int sets[MAN_CROWN + 1], reviews, stacks, chains;
     int requests[MAN_CROWN + 1], topups, shipments, fees, auto_batches, auto_steps;
     int discards, drill_packs;
     int mining, coordinated, managed_cells, managed_lots, managed_packs;
@@ -291,6 +292,68 @@ static bool can_fly(Game *g, Id id) {
     return unlocked(g, T_TELEPORT) && inventory(g, P_DRONE) >= 16 && id != M_BRINE && wing_material(g, id);
 }
 
+// The queue can spend one step's output on later steps. Replay each
+// recipe's net change exactly once and compare once all parts arrive.
+static int account_job(Trip *t, const Job *job) {
+    int total = 0;
+    for (int j = 0; j < job->count; j++) {
+        const Recipe *r = &recipes[job->steps[j].recipe];
+        int batches = job->steps[j].batches;
+        total += batches;
+        for (int k = 0; k < COUNT(r->in); k++) t->expected[r->in[k].id] -= batches * r->in[k].n;
+        t->expected[r->out.id] += batches * r->out.n;
+        t->expected[r->by.id] += batches * r->by.n;
+    }
+    return total;
+}
+
+// Review and pay for a real bench set, or select Craft chain for one item.
+// An unpaid site can install automatically on the tick after its parts arrive.
+static bool manual_job(Trip *t, const SupplyBill *bill, const BenchOrder *set, Building *site, int recipe,
+                       int amount) {
+    Game *g = t->g;
+    CHECK(!g->s.job_count, "busy manual queue");
+    memcpy(t->expected, g->s.p.amount, sizeof t->expected);
+    const char *why = set ? bench_queue(g, bill, &set->job) : plan_job(g, recipe, amount);
+    CHECK(!why, "manual order: %s", why);
+    Job *job = &g->s.jobs[0];
+    CHECK(g->s.job_count == 1 && valid_job(g, job), "manual job");
+    for (int i = 1; i < ITEM_COUNT; i++)
+        CHECK(inventory(g, i) == t->expected[i] - job->held[i], "manual payment of %s", name_of(i));
+    ++t->jobs;
+    int batches = account_job(t, job);
+    t->batches += batches;
+    if (set) {
+        CHECK(set->batches == batches, "set size");
+        ++t->sets[site ? MAN_NONE : g->s.p.manifest_kind];
+        t->stacks += set->stacks;
+    } else if (job->count > 1)
+        ++t->chains;
+    uint32_t start = g->w.tick;
+    while (g->s.job_count || (site && site->ghost)) {
+        if (g->s.job_count && job->station >= 0 && !g->s.buildings[job->station].fraction) ++t->unpowered;
+        CHECK(g->w.tick - start < 54000, "manual order stalled");
+        wait_ticks(t, 1);
+    }
+    if (site) {
+        const Machine *m = &machines[site->kind];
+        for (int k = 0; k < COUNT(m->cost); k++) t->expected[m->cost[k].id] -= m->cost[k].n;
+        CHECK(!g->plans, "unbuilt site");
+    }
+    return paid(t);
+}
+
+static bool at_bench(Trip *t) {
+    return t->bench && first_machine(t->g, B_LAB);
+}
+
+// The review can offer a partial order. Accept only complete sets here
+// and let Order once arrange missing inputs when it is available.
+static bool whole_set(Trip *t, const SupplyBill *bill, BenchOrder *set) {
+    ++t->reviews;
+    return !bench_preview(t->g, bill, set) && set->short_stacks == set->stacks;
+}
+
 static bool craft(Trip *t, Id id, int count) {
     Game *g = t->g;
     int need = count - inventory(g, id);
@@ -303,6 +366,13 @@ static bool craft(Trip *t, Id id, int count) {
     Recipe *p = &recipes[recipe];
     int yield = id == p->out.id ? p->out.n : p->by.n;
     int batches = (need + yield - 1) / yield;
+    CHECK(!t->bench || batches <= BATCH, "batch selector limit for %s", name_of(id));
+    if (t->bench && can_plan(g, recipe, batches * p->out.n)) {
+        CHECK(manual_job(t, NULL, NULL, NULL, recipe, batches * p->out.n) && inventory(g, id) >= count,
+              "chain for %s", name_of(id));
+        t->active[id] = false;
+        return true;
+    }
     CHECK(supply(t, p->in, COUNT(p->in), batches), "making %s", name_of(id));
     uint32_t start = g->w.tick;
     if (p->machine)
@@ -337,6 +407,12 @@ static bool supply(Trip *t, const Stack *cost, int n, int times) {
             t->held[id] += cost[i].n * times;
             if (!craft(t, id, t->held[id])) return false;
         }
+    // A chain can use parts listed earlier in a bill. Restock those before payment.
+    if (t->bench)
+        for (int i = 0; i < n; ++i) {
+            Id id = cost[i].id;
+            if (id && !craft(t, id, t->held[id])) return false;
+        }
     for (int i = 0; i < n; ++i) t->held[cost[i].id] -= cost[i].n * times;
     CHECK(afford(g, cost, n, times), "missing inputs");
     return true;
@@ -363,14 +439,7 @@ static bool dispatch_tick(Trip *t) {
         CHECK(!job->step && valid_job(g, job), "invalid dispatch");
         ++t->shipments;
         t->auto_steps += job->count;
-        for (int j = 0; j < job->count; j++) {
-            Recipe *r = &recipes[job->steps[j].recipe];
-            int batches = job->steps[j].batches;
-            t->auto_batches += batches;
-            for (int k = 0; k < COUNT(r->in); k++) t->expected[r->in[k].id] -= batches * r->in[k].n;
-            t->expected[r->out.id] += batches * r->out.n;
-            t->expected[r->by.id] += batches * r->by.n;
-        }
+        t->auto_batches += account_job(t, job);
     }
     for (int j = 0; j < g->s.job_count; j++) {
         int station = g->s.jobs[j].station;
@@ -484,6 +553,15 @@ static bool coordinate(Trip *t, int kind, int id) {
 static bool prepare(Trip *t, int kind, int id, const Stack *cost, int n) {
     Game *g = t->g;
     Progress *p = &g->s.p;
+    if (at_bench(t) && !afford(g, cost, n, 1)) {
+        SupplyBill bill;
+        BenchOrder set;
+        CHECK(select_manifest(g, kind, id) && manifest_bill(g, kind, id, &bill), "review milestone");
+        if (whole_set(t, &bill, &set)) {
+            CHECK(manual_job(t, &bill, &set, NULL, 0, 0) && afford(g, cost, n, 1), "milestone set");
+            return true;
+        }
+    }
     if (!t->automatic || !supply_unlocked(g)) return supply(t, cost, n, 1);
     if (afford(g, cost, n, 1)) return true;
     CHECK(select_manifest(g, kind, id), "selecting order");
@@ -521,6 +599,21 @@ static bool prepare(Trip *t, int kind, int id, const Stack *cost, int n) {
 static bool construct(Trip *t, int kind, int x, int y) {
     Game *g = t->g;
     const Machine *m = &machines[kind];
+    if (at_bench(t) && !afford(g, m->cost, COUNT(m->cost), 1) && near(g, x + 8, y + 8)) {
+        Building *site = place(g, kind, x, y, 0, true);
+        if (site) {
+            CHECK(site->ghost && g->plans == 1, "expected one plan");
+            SupplyBill bill;
+            BenchOrder set;
+            supply_bill(g, &bill);
+            if (whole_set(t, &bill, &set)) {
+                CHECK(manual_job(t, &bill, &set, site, 0, 0), "building set for %s", m->name);
+                wait_ticks(t, 3);
+                return true;
+            }
+            CHECK(remove_building(g, site), "withdraw unpaid plan");
+        }
+    }
     CHECK(supply(t, m->cost, COUNT(m->cost), 1), "supplying %s", m->name);
     CHECK(near(g, x + 8, y + 8), "out of reach at %d,%d", x, y);
     const char *reason = can_build(g, kind, x, y);
@@ -623,8 +716,14 @@ static bool study(Trip *t, int tier) {
         CHECK(research(g, tech) && paid(t), "starting %s", p->name);
         int ticks = research_cost(g, tech);
         t->study += ticks;
-        wait_ticks(t, ticks);
+        uint32_t start = g->w.tick;
+        // The serial bench orders shift the opening. Harvest the eastern
+        // tree during this study while the original 380 wood is still in reach.
+        if (t->bench && tech == T_JETS && (!walk(t, 102) || !collect(t, M_WOOD, 380, 209, -38))) return false;
+        while (g->w.tick - start < (uint32_t)ticks) wait_ticks(t, 1);
         CHECK(unlocked(g, tech) && equip(t, tech), "finishing %s", p->name);
+        if (t->mining && (tech == T_DRONES || tech == T_QUANTUM))
+            printf("After %s: %d manual orders at tick %u.\n", p->name, t->jobs, g->w.tick);
     }
     if (tier == 2 && !craft(t, P_BATTERY, 32)) return false;
     if (tier == 5 && (!craft(t, P_DRONE, 16) || !craft(t, P_BATTERY, 48))) return false;
@@ -713,9 +812,10 @@ static bool play(Trip *t) {
     for (int i = 1; i < TECH_COUNT; i++) CHECK(!g->s.p.tech[i], "already unlocked %s", techs[i].name);
     for (int i = 1; i < ITEM_COUNT; i++)
         CHECK(inventory(g, i) == (i == M_WOOD ? 32 : 0), "unexpected starting %s", name_of(i));
-    printf("Seed 2177, live planet, 30 Hz, %s\n", t->solar_only  ? "solar only"
-                                                  : t->automatic ? "solar with backup and milestone orders"
-                                                                 : "solar with backup");
+    printf("Seed 2177, live planet, 30 Hz, %s\n", t->bench        ? "bench sets and automatic mining"
+                                                  : t->solar_only ? "solar only"
+                                                  : t->automatic  ? "solar with backup and milestone orders"
+                                                                  : "solar with backup");
     puts("Age                    Ticks     Min   Cuts   Manual   Drone cells");
     for (int tier = 0; tier < TIERS; tier++) {
         int cuts = t->cuts, jobs = t->jobs, ore = t->wing_cells;
@@ -841,7 +941,7 @@ static bool run_mine(Trip *t, int i) {
     int load = project->watts + watts_used(depot);
     int duration = project->seconds * 30;
     // Existing fuel keeps its original energy when the Heat exchanger comes online.
-    // A partial last tick of fuel can briefly reduce construction speed.
+    // New fuel covers the rest of a tick when the previous unit runs out.
     int unit = machines[B_GENERATOR].watts * 150 * (installed(g, C_HEAT) ? 2 : 1);
     int energy = source->fuel + unit * stock_count(source, M_OIL);
     CHECK(energy < CARGO_FUEL * unit, "oil usage");
@@ -852,7 +952,7 @@ static bool run_mine(Trip *t, int i) {
         Network net = g->networks[depot->network];
         energy -= net.generated;
         powered += depot->fraction;
-        CHECK(net.demand == load && net.generated > 0 && net.generated <= load &&
+        CHECK(net.demand == load && net.generated == load &&
                   p->crown_left == max_i(0, duration * 100 - powered),
               "construction power %dW/%dW expected %dW, tick %d, %d%%, left %d", net.generated, net.demand,
               load, construction, depot->fraction, p->crown_left);
@@ -877,15 +977,25 @@ static bool complete_crown(Trip *t) {
     for (int i = 0; i < BELT_COUNT; i++) {
         CHECK(prepare_mine(t, i) && run_mine(t, i), "%s", asteroids[i].name);
     }
+    if (t->bench) {
+        int accepted = 0;
+        for (int kind = MAN_NONE; kind <= MAN_CROWN; ++kind) {
+            CHECK(t->sets[kind], "missing set kind %d", kind);
+            accepted += t->sets[kind];
+        }
+        CHECK(t->chains && t->stacks > accepted && t->reviews >= accepted && accepted + t->chains <= t->jobs,
+              "bench coverage");
+    }
     if (t->mining)
         CHECK(t->coordinated > 0 && t->managed_packs > 0 && t->managed_lots > 0 && !t->topups,
               "automatic mining");
     if (t->automatic) {
-        CHECK(t->requests[MAN_CROWN] == BELT_COUNT && t->requests[MAN_MODULE] == satellites(g) &&
+        CHECK(t->requests[MAN_CROWN] + t->sets[MAN_CROWN] == BELT_COUNT &&
+                  t->requests[MAN_MODULE] + t->sets[MAN_MODULE] == satellites(g) &&
                   (t->mining || t->topups > 0),
               "belt requests");
         for (int kind = MAN_STUDY; kind <= MAN_CROWN; ++kind)
-            CHECK(t->requests[kind] > 0, "missing request kind %d", kind);
+            CHECK(t->requests[kind] + t->sets[kind] > 0, "missing request kind %d", kind);
         CHECK(t->fees && t->shipments > 0 && p->shipments == (uint64_t)t->shipments && p->guide_marks &&
                   t->auto_steps > t->shipments && !p->manifest_auto && !p->manifest_kind && !g->s.job_count,
               "dispatch accounting");
@@ -907,11 +1017,12 @@ static bool complete_crown(Trip *t) {
 
 int test_journey(void) {
     const char *run = getenv("TIMTECH_JOURNEY");
-    int mining = run && !strcmp(run, "full") ? 2 : run && !strcmp(run, "exact") ? 1 : 0;
+    bool bench = run && !strcmp(run, "bench");
+    int mining = bench || (run && !strcmp(run, "full")) ? 2 : run && !strcmp(run, "exact") ? 1 : 0;
     bool automatic = mining || (run && !strcmp(run, "auto"));
     bool belt = automatic || (run && !strcmp(run, "crown"));
     if (!belt && (!run || strcmp(run, "1"))) {
-        puts("Live planet skipped. Set TIMTECH_JOURNEY to 1, crown, auto, exact or full. See "
+        puts("Live planet skipped. Set TIMTECH_JOURNEY to 1, crown, auto, exact, full or bench. See "
              "docs/journey.md.");
         return 0;
     }
@@ -920,8 +1031,11 @@ int test_journey(void) {
     game_init(g, 2177, PLANET, false);
     g->silent = true;
     const char *solo = getenv("TIMTECH_SOLAR_ONLY");
-    Trip trip = {
-        .g = g, .mining = mining, .automatic = automatic, .solar_only = !belt && solo && !strcmp(solo, "1")};
+    Trip trip = {.g = g,
+                 .bench = bench,
+                 .mining = mining,
+                 .automatic = automatic,
+                 .solar_only = !belt && solo && !strcmp(solo, "1")};
     bool ok = play(&trip) && (!belt || complete_crown(&trip));
     if (ok && belt) {
         int requests = 0;
@@ -934,13 +1048,19 @@ int test_journey(void) {
                "sections, %d manual ore top-ups.\n",
                trip.jobs, trip.assignments, trip.requests[MAN_STUDY], trip.requests[MAN_HUB],
                trip.requests[MAN_MODULE], trip.requests[MAN_CROWN], trip.topups);
-        printf("%d shipments for %d packs, %d steps in %d batches.\n", trip.shipments, trip.fees,
-               trip.auto_steps, trip.auto_batches);
+        printf("%d shipments for %d pack%s, %d steps in %d batches.\n", trip.shipments, trip.fees,
+               trip.fees == 1 ? "" : "s", trip.auto_steps, trip.auto_batches);
     }
     if (ok && mining)
         printf("%d requests with automatic mining. %d lots for %d cells, %d packs, %d mining controls.\n",
                trip.coordinated, trip.managed_lots, trip.managed_cells, trip.managed_packs,
                trip.coordinated * mining);
+    if (ok && bench) {
+        printf("%d set reviews. Bench orders for %d plans, %d studies, %d Hub, %d module and %d Crown bills, "
+               "covering %d stacks. %d separate multi-step chains.\n",
+               trip.reviews, trip.sets[MAN_NONE], trip.sets[MAN_STUDY], trip.sets[MAN_HUB],
+               trip.sets[MAN_MODULE], trip.sets[MAN_CROWN], trip.stacks, trip.chains);
+    }
     game_free(g);
     free(g);
     return !ok;

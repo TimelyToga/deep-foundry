@@ -3,6 +3,7 @@
 #include "draw.h"
 #include "sound.h"
 #include "labs.h"
+#include "mining_plan.h"
 #include "circuit.h"
 #include <SDL.h>
 
@@ -72,6 +73,11 @@ typedef struct App {
     char hint[228],title[112],search[96],seed_edit[16];
     int tooltip_x,tooltip_y;
     int tab,scroll,detail,sub,selected,focus,filter,modal,age,recipe,qty;
+    Job bench_review;
+    MiningPlan group_review;
+    int bench_cost_scroll,bench_product_scroll;
+    int trip_goal;
+    Id trip_item;
     bool editing;
     Pos wx,wy,mouse_x,mouse_y,last_x,last_y,drag_x,drag_y;
     bool dragging,erasing;
@@ -106,6 +112,7 @@ void activate_shortcut(App *a,int slot);
 void choose_circuit(App *a,Id id);
 void circuit_panel(App *a,Rect area);
 void supply_panel(App *a,Rect area);
+void plan_trip(App *a,Id item,int more,Point site);
 void circuit_hud(App *a);
 void circuit_tweak(App *a,Id id,bool mode);
 void circuit_caption(Cell v,char *buf,int size);
@@ -130,6 +137,7 @@ void menu(App *a);
 void panels(App *a);
 void controls(App *a);
 void world_tools(App *a);
+bool descending(App *a);
 void preview_tool(App *a);
 void editor_destroy(App *a);
 void edit_undo(App *a,bool redo);
@@ -142,6 +150,8 @@ void orbit_panel(App *a,Rect area);
 void crown_panel(App *a,Rect area);
 void port_panel(App *a,Rect area);
 void port_view(App *a,int type);
+void open_mining_plan(App *a);
+void mining_plan_panel(App *a,Rect r);
 void crown_view(App *a,int section);
 void draw_prospect(App *a,Rect r,int site);
 bool lab_catalog(App *a,const char *path);

@@ -13,6 +13,7 @@ int test_annex(void);
 int test_workshop(void);
 int test_bridge(void);
 int test_procure(void);
+int test_bench_order(void);
 int test_sourcing(void);
 int test_belt_world(void);
 int test_crown(void);
@@ -36,7 +37,7 @@ int main(int argc,char **argv){
     if(argc>1&&!strcmp(argv[1],"Journey"))return test_journey();
     struct {const char *name;int(*run)(void);} suites[]={
         {"Terrain",test_terrain},{"Belt",test_belt_world},{"Crown",test_crown},{"Starport",test_starport},{"Armada",test_armada},{"Routes",test_routes},{"Matter",test_sim},{"Experiments",test_labs},
-        {"Circuits",test_circuit},{"Annex",test_annex},{"Workshop",test_workshop},{"Bridge",test_bridge},{"Supplies",test_procure},{"Sourcing",test_sourcing},
+        {"Circuits",test_circuit},{"Annex",test_annex},{"Workshop",test_workshop},{"Bridge",test_bridge},{"Supplies",test_procure},{"Sourcing",test_sourcing},{"Bench",test_bench_order},
         {"Manufacturing",test_jobs},{"Logistics",test_factory},{"Dispatch",test_dispatch},
         {"Expedition",test_expedition},{"Cache",test_cache},{"Reserves",test_reserves},
         {"Signals",test_relays},{"Worksites",test_worksites},{"Fieldwork",test_fieldwork},{"Drones",test_drones},{"Industrial",test_industrial},

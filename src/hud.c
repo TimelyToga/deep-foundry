@@ -145,7 +145,8 @@ static void guide(App *a){
     if(!a->prefs.tips)r.h=58;
     pane(a,r);
     int x=r.x+14,y=r.y+9;
-    textf(c,x,y,BOLD,15,GOLD,"HUB  %02d    /    %s",rank_of(g)+1,ages[rank_of(g)]);
+    if(a->trip_item)textf(c,x,y,BOLD,15,CYAN,"SUPPLY TRIP    /    %s",ages[rank_of(g)]);
+    else textf(c,x,y,BOLD,15,GOLD,"HUB  %02d    /    %s",rank_of(g)+1,ages[rank_of(g)]);
     right_text(c,r.x+w-14,y,MONO,14,MUTED,"G");
     fit(c,x,y+18,w-24,BOLD,21,WHITE,line1);
     if(a->prefs.tips){
@@ -153,6 +154,8 @@ static void guide(App *a){
         wrap(c,x,y+44,w-28,REG,16,MUTED,line2);clip(c,old);
         mark_target(a,target);
     }
+    if(a->trip_item&&a->trip_goal>0)bar(c,(Rect){r.x+1,r.y+r.h-4,w-2,3},
+        inventory(g,a->trip_item)/(float)a->trip_goal,CYAN);
     if(over(a,r))border(c,r.x,r.y,r.w,r.h,GOLD);
     if(click(a,r))open_panel(a,GUIDE);
 }
@@ -185,15 +188,20 @@ static void tools(App *a){
                 char desc[112];circuit_caption(circuit_cell(s.id,s.mode,s.turn),desc,sizeof(desc));
                 tip(a,name,"%s. Open Circuits with Z to change settings.",desc);
             }
+            else if(s.tool==DRILL&&!a->g->s.p.sandbox)
+                tip(a,"Drill","Shift + wheel changes width. Aim at your feet for a straight shaft. Hold Descend while drilling to keep the shaft aligned.");
             else if(lock)tip(a,name,"Research %s to unlock.",techs[machines[s.id].tech].name);
             else tip(a,name,"%s",s.tool==BUILD?machines[s.id].help:s.tool==PAINT?behavior(s.id):"Select this tool.");
         }
         if(click(a,r))activate_shortcut(a,i);
     }
-    if(a->tool==BUILD||a->tool==PAINT||a->tool==SELECT||a->tool==PASTE){
+    if(a->tool==BUILD||a->tool==PAINT||a->tool==SELECT||a->tool==PASTE||
+       (a->tool==DRILL&&!a->g->s.p.sandbox&&(a->g->s.p.tier||a->radius!=3))){
         char label_[160];
         const char *t=a->tool==BUILD?machines[a->kind].name:a->tool==PAINT?name_of(a->material):tool_name(a->tool);
         if(a->tool==PAINT)snprintf(label_,sizeof(label_),"%s     /     %d px",t,2*a->radius+1);
+        else if(a->tool==DRILL)snprintf(label_,sizeof(label_),"Drill   %d px    /    Shift + wheel    /    %s",2*a->radius+1,
+            a->radius<3?"Precision":"Aim at feet for shaft");
         else snprintf(label_,sizeof(label_),"%s     /     %s",t,a->tool==SELECT?"Drag to copy":"R  rotate");
         int ww=width(BOLD,16,label_)+30,xx=(c->w-ww)/2;
         shade(c,xx,y-31,ww,27,UI_BG,221);center(c,(Rect){xx,y-31,ww,27},BOLD,16,GOLD,label_);
@@ -380,7 +388,7 @@ static void help(App *a,Rect r){
         {"[    ]","F","X","Tab","P   /   .","-    +","F5   /   F9","F2   /   F3","F11"}
     };
     static const char *meaning[][9]={
-        {"Walk or pan","Thrust or rise","Descend","Use tool or open station","Spray or erase","Pan camera","Zoom","Recall to Hub","Find ores and mark sites"},
+        {"Walk or pan","Thrust or rise","Descend or align shaft","Use tool or open station","Spray or erase","Pan camera","Zoom","Recall to Hub","Find ores and mark sites"},
         {"Choose machine","Rotate","Copy under pointer","Lock belt direction","Dismantle tool","Copy or stamp an area","Undo or redo","Blueprint archive","Show directions and recipes"},
         {"Change brush size","Inspect material","Materials","Cycle overlays","Pause or step","Game speed","Save or load","Hide UI or show performance","Fullscreen"}
     };

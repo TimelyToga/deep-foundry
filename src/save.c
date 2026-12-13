@@ -21,7 +21,7 @@
  * objects as fixed-size records. The layout signature rejects saves made by
  * an incompatible build before any record is used. */
 enum {
-  SAVE_VERSION = 3,
+  SAVE_VERSION = 4,
   SAVE_MAX_CHUNKS = 100000,
   SAVE_MAX_BYTES = 512 * 1024 * 1024
 };
@@ -336,9 +336,10 @@ bool load_game(Game *g, const char *path) {
   record(&s, &h, sizeof(h), false);
   bool initial = h.version == 1 && h.progress_size == offsetof(Progress,mark_radius);
   bool second = h.version == 2 && h.progress_size == offsetof(Progress,belt_ore);
+  bool third = h.version == 3 && h.progress_size == offsetof(Progress,wing_power);
   bool current = h.version == SAVE_VERSION && h.progress_size == sizeof(Progress);
   if (!s.ok || memcmp(got_magic, magic, sizeof(magic)) ||
-      (!initial && !second && !current) || h.endian != 0x01020304 ||
+      (!initial && !second && !third && !current) || h.endian != 0x01020304 ||
       h.cell_size != sizeof(Cell) || h.bool_size != sizeof(bool) ||
       h.material_count != MAT_COUNT || h.item_count != ITEM_COUNT ||
       h.tech_count != TECH_COUNT ||

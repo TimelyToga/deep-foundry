@@ -230,9 +230,101 @@ static bool campaign(Game *g){
     return true;
 }
 
+static bool forecast(Game *g){
+    Sourcing s,again;
+    for(int age=0;age<TIERS;age++){
+        start(g,age);
+        memset(&g->s.p.tech[age*8],0,8);
+        g->s.p.tech[T_FREE]=true;
+        age_sourcing(g,&s);
+        CHECK(s.count>0&&!s.partial);
+        for(int i=0;i<s.count;i++){
+            SourceRow r=s.rows[i];
+            CHECK(r.kind==SRC_MINE&&r.missing>0&&r.id<MAT_COUNT&&diggable(r.id,age));
+        }
+    }
+    g->s.p.won=true;
+    age_sourcing(g,&s);
+    CHECK(!s.count&&!s.partial);
+
+    start(g,1);
+    Progress *p=&g->s.p;
+    memset(&p->tech[T_STEAM],0,8);
+    Game *copy=malloc(sizeof *copy);CHECK(copy);
+    memcpy(copy,g,sizeof *g);
+    age_sourcing(g,&s);
+    age_sourcing(g,&again);
+    bool unchanged=!memcmp(g,copy,sizeof *g)&&!memcmp(&s,&again,sizeof s);
+    free(copy);
+    CHECK(unchanged&&missing(&s,M_FE_ORE)==52);
+    // Enough aluminium for plates must not introduce a later-age recipe.
+    p->amount[M_AL]=40;
+    age_sourcing(g,&again);
+    CHECK(!memcmp(&s,&again,sizeof s));
+    p->amount[M_AL]=0;
+    // A missing lab is budgeted once, even after leaving Surface craft.
+    g->placed[B_LAB]=1;
+    age_sourcing(g,&again);
+    CHECK(missing(&again,M_WOOD)==missing(&s,M_WOOD)-4);
+    g->placed[B_CRATE]=1;
+    age_sourcing(g,&again);
+    CHECK(missing(&again,M_WOOD)==missing(&s,M_WOOD)-16);
+    p->amount[M_FE_ORE]=7;
+    age_sourcing(g,&again);
+    CHECK(missing(&again,M_FE_ORE)==45);
+    p->research=T_IRON;
+    age_sourcing(g,&again);
+    CHECK(missing(&again,M_FE_ORE)==41);
+    p->research=0;p->tech[T_IRON]=true;
+    age_sourcing(g,&s);
+    CHECK(!memcmp(&s,&again,sizeof s));
+
+    // Paid smelting releases four bars. The ore it holds is already gone.
+    p->tech[T_LOGISTICS]=true;
+    g->s.used=g->placed[B_SMELTER]=1;
+    g->s.buildings[0]=(Building){.kind=B_SMELTER,.fraction=100};
+    p->amount[M_CHAR]=1;
+    int recipe=recipe_for(g,M_FE,false);
+    CHECK(recipe>=0&&!queue_job(g,recipe,4)&&inventory(g,M_FE_ORE)==3);
+    age_sourcing(g,&s);
+    CHECK(missing(&s,M_FE_ORE)==41);
+    CHECK(!order_set(g,recipe,4));
+    age_sourcing(g,&again);
+    CHECK(missing(&again,M_FE_ORE)==45);
+    p->orders[0].paused=1;
+    age_sourcing(g,&again);
+    CHECK(missing(&again,M_FE_ORE)==41);
+    // A live bill must still flag unfinished research and missing stations.
+    SupplyBill b={0};b.need[M_STEEL]=20;
+    sourcing(g,&b,&s);
+    CHECK(s.count==1&&s.rows[0].kind==SRC_TECH&&s.rows[0].tech==T_STEEL);
+
+    start(g,2);
+    age_sourcing(g,&s);
+    p->amount[P_BATTERY]=p->reserve_packs=16;
+    age_sourcing(g,&again);
+    CHECK(!memcmp(&s,&again,sizeof s));
+    p->reserve_packs=0;
+    age_sourcing(g,&again);
+    CHECK(missing(&again,M_PB_ORE)<missing(&s,M_PB_ORE));
+
+    start(g,4);
+    age_sourcing(g,&s);
+    CHECK(missing(&s,M_TI_ORE)>10);
+    p->wings[1]=(Wing){.raw=M_TI_ORE,.drones=2,.cargo=1,.goal=10};
+    p->wing_lot[1]=10;
+    age_sourcing(g,&again);
+    CHECK(missing(&again,M_TI_ORE)==missing(&s,M_TI_ORE)-10);
+    CHECK(find(&again,M_TI_ORE)->incoming==10);
+    p->sandbox=true;
+    age_sourcing(g,&s);
+    CHECK(!s.count);
+    return true;
+}
+
 int test_sourcing(void){
     Game *g=calloc(1,sizeof *g);
-    bool ok=g&&batch(g)&&reserves(g)&&mining(g)&&routes(g)&&live(g)&&campaign(g);
+    bool ok=g&&batch(g)&&reserves(g)&&mining(g)&&routes(g)&&live(g)&&campaign(g)&&forecast(g);
     if(g)game_free(g);
     free(g);
     return !ok;

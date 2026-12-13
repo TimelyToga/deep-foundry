@@ -88,6 +88,12 @@ static Id overflow(Game *g,const SupplyBill *bill,const Job *job){
     return 0;
 }
 
+Id job_overflow(Game *g,const Job *preview){
+    SupplyBill bill={0};
+    queued(g,&bill,g->s.job_count);
+    return overflow(g,&bill,preview);
+}
+
 static int request(Game *g,const SupplyBill *bill,int ri,int missing){
     const Recipe *r=&recipes[ri];
     Id id=r->out.id;
@@ -325,7 +331,7 @@ static const char *order_material(Game *g,const SupplyBill *bill){
         int pin=belt?belt_mark(g,p->manifest_id,true):guide_mine(g,site,s.id,true);
         if(pin!=i)continue;
         int dock=wing_depot(g,i);
-        if(dock<0||!g->s.buildings[dock].fraction)why="Power a depot in range of the mine";
+        if(dock<0||!depot_powered(g,&g->s.buildings[dock]))why="Power a depot in range of the mine";
         else{
             int size=min_i(crew,min_i(n,min_i(wing_limit(g),32)));
             why=wing_order(g,i,s.id,size,n,true);

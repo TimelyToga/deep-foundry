@@ -27,6 +27,7 @@ static void select_ship(App *a,Rect r){
     int x=r.x,y=r.y,w=r.w;
     if(button(a,(Rect){x,y,94,35},"<   Orbit",CYAN,false)){a->tab=a->sub=0;return;}
     if(button(a,(Rect){x+102,y,136,35},"Asteroid belt",CYAN,false)){crown_view(a,-1);return;}
+    if(button(a,(Rect){x+246,y,120,35},"Mine fleet",GOLD,false)){open_mining_plan(a);return;}
     char buf[92];
     snprintf(buf,sizeof buf,"%d LAUNCHED",ship_serial(g));right_text(c,x+w,y+10,MONO,15,MUTED,buf);
     if(key(a,SDL_SCANCODE_LEFT))a->tab=mod(a->tab-1,SHIP_TYPES);
@@ -146,7 +147,8 @@ static void assembly(App *a,Rect r){
     }else if(action(a,run,completion(g,t)>0?"Resume shipyard":"Start loading",ink,true))ship_start(g,t);
 }
 void port_panel(App *a,Rect r){
+    if(a->modal){mining_plan_panel(a,r);return;}
     int w=r.w*49/100;
     select_ship(a,(Rect){r.x,r.y,w,r.h});
-    if(a->panel==ORBIT&&a->sub==2)assembly(a,(Rect){r.x+w+26,r.y,r.w-w-26,r.h});
+    if(a->panel==ORBIT&&a->sub==2&&!a->modal)assembly(a,(Rect){r.x+w+26,r.y,r.w-w-26,r.h});
 }

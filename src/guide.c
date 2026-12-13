@@ -1,6 +1,7 @@
 #include "app.h"
 #include "drones.h"
 #include "procure.h"
+#include "sourcing.h"
 
 // The HUD and the field guide use the same instruction. Recompute it from
 // stock on hand, so trade, refunds, automation and different build orders
@@ -55,14 +56,7 @@ static Stack missing(Game *g, const Stack *cost, int count, int batches) {
 }
 
 static int pending(Game *g, Id id) {
-    int64_t result = 0;
-    for (int i = 0; i < g->s.job_count; i++) {
-        const Job *j = &g->s.jobs[i];
-        const Recipe *r = &recipes[j->recipe];
-        if (r->out.id == id) result += j->remaining * r->out.n;
-        if (r->by.id == id) result += j->remaining * r->by.n;
-    }
-    return (int)clamp(result, 0, INT_MAX);
+    return order_pending(g,id);
 }
 
 // Prefer a standard recipe with a station already on the ground. Check
@@ -306,8 +300,14 @@ static void wait_job(App *a,Step *s) {
     snprintf(s->hint,sizeof s->hint,"The order is queued. Check production for details.");
     for (int i=0;i<g->s.job_count;i++) {
         Job *j=&g->s.jobs[i];
-        const Recipe *out=&recipes[j->recipe];
-        if (out->out.id!=s->item && out->by.id!=s->item) continue;
+        bool pending=false;
+        for(int k=j->step;k<j->count;k++){
+            const Recipe *out=&recipes[j->steps[k].recipe];
+            int n=j->steps[k].batches;
+            if ((out->out.id==s->item && out->out.n*n>j->steps[k].keep_out) ||
+                (out->by.id==s->item && out->by.n*n>j->steps[k].keep_by)){pending=true;break;}
+        }
+        if(!pending)continue;
         const Recipe *r=&recipes[j->steps[j->step].recipe];
         Building *b=j->station>=0?&g->s.buildings[j->station]:
                     r->machine?first_machine(g,r->machine):NULL;
@@ -346,11 +346,38 @@ static void construction_hint(App *a,Step *s,int k) {
         "Add power for heavier machines. Keep 32 cells clear above the array." :
         "Place at the surface with 32 clear cells above it. Works by day.";
     else if (k==B_CRUSHER) hint="Load 16 Malachite on Automatic for the First shift project.";
-    else if (k==B_ASSEMBLER) hint="Build near your boiler. Dispatch uses steam to restock parts.";
+    else if (k==B_ASSEMBLER) hint="Set this beside the boiler. Open Dispatch and maintain 32 steam to supply future orders.";
     else if (k==B_BELT) hint="Place to the right of the bore. Point the arrow right.";
     else if (k==B_CRATE) hint="Place just right of the belt. Use Take all to collect the ore.";
     else if (machines[k].watts) hint="Place within 6 tiles of the array or a connected grid pole.";
     snprintf(s->hint,sizeof s->hint,"%s",hint);
+}
+
+void plan_trip(App *a, Id item, int more, Point site) {
+    Game *g=a->g;
+    if(!item||item>=MAT_COUNT||more<=0||!diggable(item,rank_of(g)))return;
+    int extra=min_i(free_space(g,item),more);
+    if(extra<=0){notice(g,GOLD,"Make room for %s first.",name_of(item));return;}
+    g->s.target_item=0;
+    a->trip_goal=inventory(g,item)+extra;
+    a->trip_item=item;
+    select_tool(a,DRILL,0);
+    focus_camera(a,site.x,site.y);
+    notice(g,CYAN,"Gather %d more %s   /   Guide to stop tracking",extra,name_of(item));
+}
+
+static int extra_for_trip(Game *g, const Step *s) {
+    if(!g->s.p.tier||g->s.p.won||g->s.p.sandbox||g->s.target_item||
+       s->kind!=GATHER||g->w.terrain!=PLANET||unlocked(g,T_DRONES))return 0;
+    Sourcing forecast;
+    age_sourcing(g,&forecast);
+    for(int i=0;i<forecast.count;i++){
+        SourceRow *row=&forecast.rows[i];
+        if(row->id!=s->item)continue;
+        int more=min_i(row->missing,free_space(g,s->item));
+        return more>s->amount?more:0;
+    }
+    return 0;
 }
 
 static Step instruction(App *a) {
@@ -358,6 +385,20 @@ static Step instruction(App *a) {
     Progress *p = &g->s.p;
     Step s = {.site = {LIMIT, LIMIT},.chain=-1};
     int target = g->s.target_item;
+    if(a->trip_item&&!target) {
+        Point pt;
+        if(source(a->trip_item,&pt)){
+            s.item=a->trip_item;
+            s.amount=max_i(0,a->trip_goal-inventory(g,s.item));
+            gather(a,&s,pt);
+            snprintf(s.context,sizeof s.context,"Supply trip   /   %s",ages[rank_of(g)]);
+            snprintf(s.title,sizeof s.title,"%s   /   %d of %d",name_of(s.item),inventory(g,s.item),a->trip_goal);
+            if(!free_space(g,s.item))snprintf(s.hint,sizeof s.hint,"Pack full. Build a crate or stop this trip in the Guide.");
+            else snprintf(s.hint,sizeof s.hint,"Gather %d more near X %lld, Y %lld. Press %s to end the trip early.",s.amount,
+                         (long long)s.site.x,(long long)s.site.y,binding(a,"Guide"));
+            return s;
+        }
+    }
     if (target) {
         s.item = (Id)target;
         Point pt;
@@ -384,8 +425,11 @@ static Step instruction(App *a) {
     const Stage *stage = &stages[p->tier];
     int tech = p->research ? p->research : next_tech(g, p->tier);
     int station = 0;
-    // A first working mine. This advice never gates a ready delivery.
-    if (p->tier==1 && !tech && !afford(g,stage->cost,4,1)) {
+    // Put Dispatch to work as soon as the steam assembler is available.
+    // Never delay a ready Hub payment or interrupt a running study.
+    if(p->tier==1&&!p->research&&unlocked(g,T_LOGISTICS)&&!g->placed[B_ASSEMBLER]&&
+       (tech||!afford(g,stage->cost,4,1)))station=B_ASSEMBLER;
+    if (p->tier==1 && !station && !tech && !afford(g,stage->cost,4,1)) {
         if (!unlocked(g,T_BORE)) tech=T_BORE;
         else if (!g->placed[B_DRILL]) station=B_DRILL;
         else if (!g->placed[B_BELT]) station=B_BELT;
@@ -781,7 +825,14 @@ static void next_action(App *a,Rect r,int age) {
         break;
     }
     if (a->panel!=GUIDE) return;
-    if (tracked) {
+    int trip=current&&!a->trip_item?extra_for_trip(g,&s):0;
+    if (current&&a->trip_item) {
+        if(button(a,second,"End trip",MUTED,false))a->trip_item=0;
+    } else if(trip) {
+        snprintf(name,sizeof name,"Trip for %d",trip);
+        if(over(a,second))tip(a,"One trip","Track an extra %d units for remaining studies, machines and cargo in this age. This estimate fits the space in your pack.",trip);
+        if(button(a,second,name,CYAN,false))plan_trip(a,s.item,trip,s.site);
+    } else if (tracked) {
         if (button(a,second,"Stop tracking",MUTED,false)) g->s.target_item=0;
     } else if (!current) {
         if (button(a,second,"Current age",CYAN,false)) a->age=rank_of(g);
@@ -821,12 +872,7 @@ static void next_action(App *a,Rect r,int age) {
 }
 
 void guide_panel(App *a,Rect area) {
-    static const int stations[TIERS][4]={
-        {B_KILN,B_SMELTER,B_PRESS,B_LAB}, {B_BOILER,B_DRILL,B_BELT,B_CRATE},
-        {B_TURBINE,B_SOLAR,B_POLE,B_BATTERY}, {B_ELECTROLYZER,B_CENTRIFUGE,B_CHEM,B_REFINERY},
-        {B_ARC,B_CHIP,B_MAGNET,B_DEPOT}, {B_CRYO,B_REACTOR,B_FUSION,B_WARP},
-        {B_TAP,B_ACCEL,B_PLASMA_ROOM,B_SYNTH}, {B_TAP,B_WIREMILL,B_ACCEL,B_SYNTH}
-    };
+    // Share the workshop lineup with the trip forecast.
     Rect r=chapters(a,area);
     Canvas *c=&a->screen;
     int age=a->age;
@@ -844,7 +890,13 @@ void guide_panel(App *a,Rect area) {
     next_action(a,(Rect){r.x,r.y+hero+10,w,task},age);
     if (a->panel!=GUIDE) return;
     y=r.y+hero+task+22;
-    text(c,r.x,y,BOLD,16,MUTED,"WORKSHOP");
+    if(age==rank_of(a->g)&&!a->g->s.p.sandbox&&!a->g->s.p.won&&age>0){
+        Rect trips={r.x,y-4,117,25};
+        if(over(a,trips))tip(a,"Plan trips","Estimate the materials for the rest of this age. Choose a deposit to track.");
+        if(button(a,trips,"Plan trips",CYAN,false)){
+            open_panel(a,SUPPLIES);a->focus=2;return;
+        }
+    }else text(c,r.x,y,BOLD,16,MUTED,"WORKSHOP");
     int edge=r.x+w;
     if(age==rank_of(a->g)&&!a->g->s.p.sandbox){
         const int tech[]={T_JETS,T_HARVEST};
@@ -862,7 +914,7 @@ void guide_panel(App *a,Rect area) {
     y+=25;
     int h=r.y+r.h-y;
     for (int i=0;i<4;i++) {
-        int k=stations[age][i],u=r.x+i*(w+6)/4;
+        int k=guide_stations[age][i],u=r.x+i*(w+6)/4;
         Rect slot={u,y,r.x+(i+1)*(w+6)/4-u-6,h};
         bool hot=over(a,slot),built=a->g->placed[k]>0;
         panel_box(c,slot,hot?UI_HOVER:UI_SHEET,built?CYAN:UI_EDGE);

@@ -513,7 +513,7 @@ bool upgrade_machine(Game *g,Building *b){
     if(b->level>=requested(g,index))set_requested(g,index,0);
     g->power_dirty=true;chime(g,SND_BUILD);return true;
 }
-int cut_with_drill(Game *g,Pos x,Pos y,int radius,bool boost){
+static int drill_stroke(Game *g,Pos x,Pos y,int radius,bool boost,bool shaft){
     int n=0;World *w=&g->w;
     Progress *p=&g->s.p;
     // Soft material clears at full brush width. The powered tip cuts
@@ -523,7 +523,8 @@ int cut_with_drill(Game *g,Pos x,Pos y,int radius,bool boost){
     radius=bound(radius,0,48);
     for(int ring=0;ring<=radius;ring++)
     for(int j=-ring;j<=ring;j++)for(int i=-ring;i<=ring;i++){
-        if((abs(i)!=ring&&abs(j)!=ring)||i*i+j*j>radius*radius)continue;
+        if(abs(i)!=ring&&abs(j)!=ring)continue;
+        if(shaft ? (j< -1||j>2) : (i*i+j*j>radius*radius))continue;
         Id id=matter(w,x+i,y+j);
         if(!id||id==M_FRAME||(!p->sandbox&&!diggable(id,rank_of(g))))continue;
         bool assisted=false;
@@ -550,6 +551,16 @@ int cut_with_drill(Game *g,Pos x,Pos y,int radius,bool boost){
     }
     if(n)g->s.bot.tool=3;
     return n;
+}
+int cut_with_drill(Game *g,Pos x,Pos y,int radius,bool boost){
+    return drill_stroke(g,x,y,radius,boost,false);
+}
+int cut_shaft(Game *g,int radius,bool boost){
+    if(radius<3)return 0;
+    // A 7-wide circular head is only wide enough at its equator. Under
+    // the robot, cut four rows of seven instead of a 29-pixel disc.
+    Pos x=(Pos)floor(g->s.bot.x),y=(Pos)floor(g->s.bot.y);
+    return drill_stroke(g,x,y+radius/2,radius,boost,radius==3);
 }
 int dig(Game *g,Pos x,Pos y,int radius){return cut_with_drill(g,x,y,radius,false);}
 bool spray(Game *g,Pos x,Pos y,int radius,Id id){

@@ -90,6 +90,8 @@ typedef struct {
     int guide_marks;
     int reserve_packs;
     Starport port;
+    // V4. Hundredths of a powered tick, below two full service periods.
+    int wing_power[MAX_MARKS];
 } Progress;
 typedef struct {
     double x,y,vx,vy; // Feet center
@@ -116,7 +118,7 @@ typedef struct {
     int target_item, target_tech;
     uint64_t achievements;
 } State;
-typedef struct { int generated, demand, battery, capacity, percent, port; } Network;
+typedef struct { int generated, demand, battery, capacity, percent, port, rated; bool energized; } Network;
 typedef struct {
     double x,y;
     float vx,vy,life,total;
@@ -149,7 +151,8 @@ typedef struct {
     const char *mining_hold;
     int crown_depot;
     int port_watts,port_capacity;
-    int wing_status[MAX_MARKS],wing_dock[MAX_MARKS],wing_power[MAX_MARKS];
+    int wing_status[MAX_MARKS],wing_dock[MAX_MARKS];
+    unsigned wing_demand;
 } Game;
 extern const int dx[4],dy[4];
 enum {D_IDLE,D_HOLD,D_STOCKED,D_RUNNING,D_BUSY,D_STATION,D_MISSING,D_FUEL,D_ASSEMBLER,D_FULL,D_OFF};
@@ -213,6 +216,7 @@ bool launch_module(Game *g,int module);
 int launch_cost(Game *g,int module,Stack out[4]);
 int dig(Game *g,Pos x,Pos y,int radius);
 int cut_with_drill(Game *g,Pos x,Pos y,int radius,bool boost);
+int cut_shaft(Game *g,int radius,bool boost);
 bool spray(Game *g,Pos x,Pos y,int radius,Id id);
 bool spray_configured(Game *g,Pos x,Pos y,int radius,Id id,int mode,int turn);
 void warp(Game *g,Pos x,Pos y);
@@ -241,6 +245,7 @@ bool save_game(Game *g,const char *path);
 bool load_game(Game *g,const char *path);
 void tick_production(Game *g);
 const char *plan_job(Game *g,int recipe,int n);
+const char *preview_chain(Game *g,int recipe,int n,Job *out);
 bool can_plan(Game *g,int recipe,int n);
 bool station_accepts(Game *g,Building *b,Id id);
 void mining_field(Game *g,Pos x,Pos y);

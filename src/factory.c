@@ -407,13 +407,15 @@ static int geothermal(Game *g, Building *b, int need) {
 static int generate_power(Game *g, Building *b, int need) {
     int k = b->kind;
     int rate = min_i(need, machines[k].watts * speed(b));
-    if (!b->fuel)
+    // Refuel when this tick needs more than the unit still burning.
+    // Even the shortest fuel lasts a full tick at maximum upgrade speed.
+    if (b->fuel < rate)
         for (int i = 0; i < STOCK; i++) {
             Id id = b->slots[i].id;
             int ticks = burn_time(k, id);
             if (!ticks || (b->filter && b->filter != id)) continue;
             if (stock_take(b, id, 1))
-                b->fuel = ticks * machines[k].watts * (installed(g,C_HEAT) && k!=B_GEO ? 2 : 1);
+                b->fuel += ticks * machines[k].watts * (installed(g,C_HEAT) && k!=B_GEO ? 2 : 1);
             break;
         }
     int n = min_i(rate, b->fuel);
@@ -453,6 +455,7 @@ static void power(Game *g) {
         if (b->kind == B_SOLAR) {
             int n = sunlight(g, b, i, light);
             net->generated += n;
+            net->rated = sat_add(net->rated,n);
             b->status = n ? WORKING : NO_INPUT;
         } else if (b->kind == B_BATTERY) {
             net->capacity = sat_add(net->capacity, bank_size(b));
@@ -469,6 +472,9 @@ static void power(Game *g) {
         Building *b = &g->s.buildings[i];
         if (!b->network || !generator(b->kind) || b->kind == B_SOLAR || !active(g, b)) continue;
         Network *net = &g->networks[b->network];
+        // Estimate sustained capacity at the current sunlight, assuming
+        // enough generator fuel, before extra mining crews are assigned.
+        net->rated = sat_add(net->rated,machines[b->kind].watts*speed(b));
         int64_t want = net->demand - net->generated + f->balance[b->network];
         int n = want > 0 ? generate_power(g, b, (int)want) : 0;
         net->generated += n;
@@ -491,6 +497,8 @@ static void power(Game *g) {
     for (int j = 1; j <= g->network_count; j++) {
         Network *net = &g->networks[j];
         int64_t available = net->demand + f->balance[j];
+        // A live grid may deliver a rounded 0% pulse between work ticks.
+        net->energized = available > 0;
         if (available >= net->demand) net->percent = 100;
         else if (available > 0) {
             // One supply holds the grid's unused hundredths of a watt-tick.

@@ -9,6 +9,103 @@ static const char *supply_states[]={"Checking","Gather or handcraft","Stocked","
     "Station required","Check inputs and reserves","Need a spare cell pack","Need a steam assembler",
     "Make room in Pack","Check station power"};
 
+static void open_bench(App *a){
+    a->modal=1;
+    a->bench_review.count=0;
+    a->bench_cost_scroll=a->bench_product_scroll=0;
+}
+
+static void bench_items(App *a,Rect area,const SupplyBill *bill,const BenchOrder *q,bool costs){
+    Canvas *c=&a->screen;
+    Game *g=a->g;
+    int64_t amount[ITEM_COUNT]={0};
+    const Job *job=&q->job;
+    if(costs){
+        for(int i=1;i<ITEM_COUNT;i++)amount[i]=job->held[i];
+    }else{
+        for(int i=0;i<job->count;i++){
+            const Recipe *r=&recipes[job->steps[i].recipe];
+            int n=job->steps[i].batches;
+            amount[r->out.id]+=(int64_t)n*r->out.n-job->steps[i].keep_out;
+            amount[r->by.id]+=(int64_t)n*r->by.n-job->steps[i].keep_by;
+        }
+    }
+    Id ids[ITEM_COUNT];int count=0;
+    for(int pass=0;pass<2;pass++)for(Id i=1;i<ITEM_COUNT;i++){
+        if(!amount[i]||((int)!bill->need[i])!=pass)continue;
+        ids[count++]=i;
+    }
+    int x=area.x,y=area.y,w=area.w;
+    int *scroll=costs?&a->bench_cost_scroll:&a->bench_product_scroll;
+    text(c,x+9,y,BOLD,16,costs?GOLD:CYAN,costs?"PAY FROM PACK":"RETURN TO PACK");
+    right_text(c,x+w-22,y,BOLD,15,MUTED,costs?"HELD     /     COST":"YIELD");
+    area.h-=30;area.y+=30;
+    int h=bound(area.h/8,40,52),rows=area.h/h;
+    scroll_bar(a,area,count,rows,scroll);
+    if(!count)center(c,area,REG,18,DIM,costs?"No payment":"No batch ready");
+    for(int i=*scroll;i<min_i(count,*scroll+rows);i++){
+        Id part=ids[i];
+        bool full=!costs&&part==q->blocked;
+        Rect row={x,area.y+(i-*scroll)*h,w-11,h-4};
+        Color tint=full?RED:costs?GOLD:bill->need[part]?CYAN:MUTED;
+        panel_box(c,row,over(a,row)?UI_HOVER:UI_DARK,full?RED:UI_EDGE);
+        int mid=row.y+row.h/2;
+        icon(c,part,x+8,mid-14,28);
+        fit(c,x+46,mid-10,w-208,BOLD,18,WHITE,name_of(part));
+        char value[56];
+        if(costs)snprintf(value,sizeof value,"%d  /  %lld",inventory(g,part),(long long)amount[part]);
+        else snprintf(value,sizeof value,"%s%lld",full?"Full   ":!bill->need[part]?"Extra   ":"",(long long)amount[part]);
+        right_text(c,x+w-22,mid-10,MONO,16,tint,value);
+        if(over(a,row))tip(a,name_of(part),"%s",costs?"Paid now. Cancelling returns the unused ingredients.":
+            full?"Make room in this bin before you confirm the order.":bill->need[part]?
+            "This material is on the list. Whole batches can yield extra units.":"Additional product from a whole batch. This needs room in your pack too.");
+    }
+}
+
+static void bench_panel(App *a,Rect area,const SupplyBill *bill){
+    Game *g=a->g;Canvas *c=&a->screen;
+    BenchOrder q;
+    const char *why=bench_preview(g,bill,&q);
+    int x=area.x,y=area.y,w=area.w,bottom=y+area.h;
+    machine_art(c,B_LAB,x+4,y+4,52,0,0,a->time,false,0);
+    text(c,x+70,y,BOLD,26,WHITE,"Research bench   /   Craft set");
+    char line[160];
+    snprintf(line,sizeof line,"One queue slot    /    %d of %d missing products    /    %d steps    /    %d batches",
+             q.stacks,q.short_stacks,q.job.count,q.batches);
+    fit(c,x+70,y+35,w-250,REG,17,MUTED,line);
+    if(button(a,(Rect){x+w-151,y+8,151,40},"Back to list",BLUE,false)){
+        a->modal=0;return;
+    }
+    box(c,x,y+72,w,1,UI_EDGE);
+    int sw=(w-16)/2;
+    bench_items(a,(Rect){x,y+86,sw,area.h-186},bill,&q,true);
+    bench_items(a,(Rect){x+sw+16,y+86,sw,area.h-186},bill,&q,false);
+    panel_box(c,(Rect){x,bottom-86,w,86},UI_SHEET,UI_EDGE);
+    if(!why){
+        int64_t sec=(q.ticks+29)/30;
+        snprintf(line,sizeof line,"Base time   %lld min %02lld s    /    Runs once",(long long)(sec/60),(long long)(sec%60));
+    }
+    fit(c,x+16,bottom-72,w-373,BOLD,20,why?GOLD:CYAN,why?why:line);
+    const char *note=q.blocked?"Make room in your pack or build a crate.":!q.job.count?
+        "The bench uses available stock and working stations.":q.stacks<q.short_stacks?
+        "Only the products listed above will be made. Check Inputs for the rest.":
+        "Up to 999 per product. Station upgrades, power and other work affect the time.";
+    fit(c,x+16,bottom-42,w-373,REG,17,MUTED,note);
+    Rect source={x+w-344,bottom-64,145,41},buy={x+w-189,bottom-64,173,41};
+    if(button(a,source,q.blocked?"View item":"View inputs",BLUE,false)){
+        if(q.blocked)pick_item(a,q.blocked);
+        else{a->modal=0;a->focus=1;a->scroll=a->detail=0;}
+        return;
+    }
+    if(action(a,buy,"Queue set",GOLD,!why&&a->bench_review.count)){
+        const char *error=bench_queue(g,bill,&a->bench_review);
+        if(error)notice(g,GOLD,"%s",error);
+        else a->modal=0;
+    }
+    if(over(a,buy))tip(a,"Craft set","One prepaid job. Power, machine time and handwork apply to each recipe. Cancel in the queue to recover unused ingredients.");
+    a->bench_review=q.job;
+}
+
 static void automatic(App *a,Rect r,const SupplyBill *bill,int shortages){
     Game *g=a->g;Progress *p=&g->s.p;Canvas *c=&a->screen;
     bool on=p->auto_supply,ready=supply_unlocked(g);
@@ -44,7 +141,10 @@ static void automatic(App *a,Rect r,const SupplyBill *bill,int shortages){
     fit(c,x,y,w-336,BOLD,20,col,title);
     fit(c,x,y+29,w-336,REG,17,MUTED,info);
     Rect link={x+w-319,y+4,142,40},switcher={x+w-169,y+4,169,40};
-    if(button(a,link,go==CONSTRUCT?"Assembler":go==PACK?"Cell pack":"View queue",BLUE,false)){
+    bool bench=!on&&shortages&&g->placed[B_LAB];
+    if(bench&&over(a,link))tip(a,"Craft set","Review a single order for missing parts. The bench uses your available materials and station time.");
+    if(button(a,link,bench?"Craft set":go==CONSTRUCT?"Assembler":go==PACK?"Cell pack":"View queue",bench?GOLD:BLUE,false)){
+        if(bench){open_bench(a);return;}
         if(go==CONSTRUCT)pick_building(a,B_ASSEMBLER);
         else if(go==PACK)pick_item(a,P_BATTERY);
         else{open_panel(a,FABRICATE);a->tab=4;}
@@ -265,8 +365,9 @@ static void order_bar(App *a,Rect r,int kind,int id,int missing,bool ready){
         col=GREEN;
         label="In stock";
     }else if(!unlocked){
-        snprintf(headline,sizeof headline,"Select a part to find its recipe or source");
-        snprintf(info,sizeof info,"Research Remote construction to order parts from your stations.");
+        snprintf(headline,sizeof headline,"%s",missing&&g->placed[B_LAB]?"Make a set from available materials":"Select a part to find its recipe or source");
+        snprintf(info,sizeof info,"%s",g->placed[B_LAB]?"Craft set shows the cost before you pay. Remote construction unlocks automatic orders.":
+            "Build a research bench to prepare multiple parts in one job.");
         label="View research";
     }else if(on){
         int ri=g->manifest_recipe;
@@ -291,7 +392,10 @@ static void order_bar(App *a,Rect r,int kind,int id,int missing,bool ready){
     Rect queue={x+w-319,y+4,142,40},order={x+w-169,y+4,169,40};
     bool assembler=on&&!replace&&missing&&g->manifest_status==D_ASSEMBLER;
     bool fuel=on&&!replace&&missing&&g->manifest_status==D_FUEL;
-    if(button(a,queue,assembler?"Assembler":fuel?"Cell pack":"View queue",BLUE,false)){
+    bool bench=!on&&!replace&&missing&&g->placed[B_LAB];
+    if(bench&&over(a,queue))tip(a,"Craft set","Schedule one paid batch. The bench keeps your completed delivery items separate.");
+    if(button(a,queue,bench?"Craft set":assembler?"Assembler":fuel?"Cell pack":"View queue",bench?GOLD:BLUE,false)){
+        if(bench){open_bench(a);return;}
         if(assembler)pick_building(a,B_ASSEMBLER);
         else if(fuel)pick_item(a,P_BATTERY);
         else{open_panel(a,FABRICATE);a->tab=4;}
@@ -535,11 +639,77 @@ static void inputs(App *a,Rect area,int kind,int id,const SupplyBill *bill){
     else automatic(a,strip,bill,missing);
 }
 
+static void age_inputs(App *a,Rect area){
+    Game *g=a->g;Canvas *c=&a->screen;
+    int x=area.x,y=area.y,w=area.w,h=area.h-92,left=w*56/100;
+    Sourcing s;age_sourcing(g,&s);
+    for(int j=1;j<s.count;j++){
+        SourceRow row=s.rows[j];
+        int i=j;
+        while(i>0&&s.rows[i-1].missing<row.missing){s.rows[i]=s.rows[i-1];--i;}
+        s.rows[i]=row;
+    }
+    char buf[144];
+    snprintf(buf,sizeof buf,"%s    /    %d materials",ages[rank_of(g)],s.count);
+    fit(c,x,y+47,left,BOLD,21,WHITE,buf);
+    fit(c,x,y+75,left-6,REG,16,s.partial?GOLD:MUTED,s.partial?
+        "Partial forecast. Some recipes need more research.":"Remaining studies, Hub delivery and new workshop stations.");
+    input_table(a,(Rect){x,y+109,left,h-109},&s);
+    const SourceRow *row=s.count?&s.rows[0]:NULL;
+    for(int i=0;i<s.count;i++)if(s.rows[i].id==a->detail)row=&s.rows[i];
+    a->detail=row?row->id:0;
+    Rect side={x+left+15,y,w-left-15,h-163};
+    input_source(a,side,row,0,0);
+    if(a->panel!=SUPPLIES)return;
+    Rect stock={side.x,y+h-150,side.w,150};
+    panel_box(c,stock,UI_SHEET,UI_EDGE);
+    int tx=stock.x+15,ty=stock.y+13,tw=stock.w-30;
+    int more=row?min_i(row->missing,free_space(g,row->id)):0;
+    if(row){
+        int held=inventory(g,row->id),capacity=storage_capacity(g,row->id);
+        snprintf(buf,sizeof buf,"Pack    /    %d of %d",held,capacity);
+        fit(c,tx,ty,tw,BOLD,19,WHITE,buf);
+        bar(c,(Rect){tx,ty+33,tw,6},held/(float)max_i(1,capacity),BLUE);
+        if(more)snprintf(buf,sizeof buf,"Collect %d more to carry %d.",more,held+more);
+        else snprintf(buf,sizeof buf,"%s",row->missing?"No space for a new load.":"Already covered by deliveries.");
+        fit(c,tx,ty+51,tw,REG,17,MUTED,buf);
+        if(more<row->missing)snprintf(buf,sizeof buf,"%d will still be needed. Use a crate for more room.",row->missing-more);
+        else snprintf(buf,sizeof buf,"The forecast uses recipes from the whole age.");
+        fit(c,tx,ty+77,tw,REG,17,MUTED,buf);
+        fit(c,tx,ty+103,tw,REG,17,CYAN,"Stock and recipe changes can shift these amounts.");
+    }else center(c,stock,BOLD,18,CYAN,"No more gathering in this estimate.");
+    Rect strip={x,y+h+14,w,78};
+    panel_box(c,strip,UI_SHEET,UI_EDGE);
+    if(a->trip_item)snprintf(buf,sizeof buf,"%s    /    %d of %d",name_of(a->trip_item),inventory(g,a->trip_item),a->trip_goal);
+    else snprintf(buf,sizeof buf,"Plan one supply trip");
+    fit(c,x+16,strip.y+11,w-368,BOLD,20,WHITE,buf);
+    fit(c,x+16,strip.y+40,w-368,REG,17,MUTED,"Track a pack target until you finish, end the trip or leave this world.");
+    Rect back={x+w-340,strip.y+15,143,40},go={x+w-188,strip.y+15,172,40};
+    if(button(a,back,a->trip_item?"End trip":"View Guide",BLUE,false)){
+        if(a->trip_item)a->trip_item=0;
+        else open_panel(a,GUIDE);
+        return;
+    }
+    if(row&&row->missing&&!more){
+        if(action(a,go,"View crate",GOLD,true))pick_building(a,B_CRATE);
+    }else{
+        if(more)snprintf(buf,sizeof buf,"Track %d more",more);
+        else snprintf(buf,sizeof buf,"No shortage");
+        if(action(a,go,buf,GOLD,more>0))plan_trip(a,row->id,more,row->site);
+    }
+}
+
 void supply_panel(App *a,Rect area){
     Game *g=a->g;Progress *p=&g->s.p;
     if(p->sandbox){construction(a,area);return;}
     int kind=a->sub?a->sub:p->manifest_kind,id=a->sub?a->selected:p->manifest_id;
     bool showing=kind&&!a->tab;
+    if(a->modal){
+        SupplyBill current;
+        if(!showing)supply_bill(g,&current);
+        else if(!manifest_bill(g,kind,id,&current)){a->modal=0;return;}
+        bench_panel(a,area,&current);return;
+    }
     const char *plans=p->auto_supply?"Plans  On":"Plans";
     const char *list=kind?(p->manifest_auto&&!a->sub?"Order active":"Milestone"):p->won?"Orbit":"Hub delivery";
     int x=area.x,y=area.y;
@@ -557,11 +727,18 @@ void supply_panel(App *a,Rect area){
         return;
     }
     Rect link={x+210,y,84,35};
-    if(button(a,link,"Inputs",GOLD,a->focus)){
-        a->focus=!a->focus;a->detail=a->scroll=a->filter=0;
+    if(button(a,link,"Inputs",GOLD,a->focus==1)){
+        a->focus=a->focus==1?0:1;a->detail=a->scroll=a->filter=0;
         return;
     }
     if(over(a,link))tip(a,"Raw inputs","Estimate missing ore, research and stations. Send mining crews for the selected materials.");
+    if(a->focus&&!p->won&&g->w.terrain==PLANET){
+        if(button(a,(Rect){x+302,y,113,35},"This age",CYAN,a->focus==2)){
+            a->focus=a->focus==2?1:2;a->detail=a->scroll=a->filter=0;
+            return;
+        }
+        if(a->focus==2){age_inputs(a,area);return;}
+    }
     SupplyBill bill;
     if(!showing){
         if(a->focus){supply_bill(g,&bill);inputs(a,area,0,0,&bill);}

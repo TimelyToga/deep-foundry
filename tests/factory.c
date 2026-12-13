@@ -468,6 +468,25 @@ static bool power_test(Game *g) {
         step(g, 10);
         CHECK(!stock_count(source, fuel[i]) && source->fuel && draw->fraction == 100);
     }
+    // A nearly spent unit must not cut power for one frame while there is
+    // fuel in the next slot. The unused portion of both units is conserved.
+    fresh(g);
+    Building *plant = put_site(g, B_GENERATOR, 0, 0, 0);
+    Building *shop = put_site(g, B_WIREMILL, 1, 0, 0);
+    CHECK(plant && shop && stock_add(plant, M_OIL, 2) == 2);
+    int watts = watts_used(shop);
+    CHECK(watts > 1 && watts <= machines[B_GENERATOR].watts);
+    plant->fuel = 1;
+    step(g, 1);
+    CHECK(shop->fraction == 100 && g->networks[plant->network].generated == watts);
+    CHECK(plant->fuel == 1 + 150 * machines[B_GENERATOR].watts - watts && stock_count(plant, M_OIL) == 1);
+    // A filter can prevent refuelling. Still use the last available watt-tick.
+    plant->filter = M_METHANE;
+    plant->fuel = 1;
+    step(g, 1);
+    CHECK(!plant->fuel && g->networks[plant->network].generated == 1 && stock_count(plant, M_OIL) == 1);
+    step(g, 1);
+    CHECK(!shop->fraction && !g->networks[plant->network].energized);
     return true;
 }
 static bool low_power(Game *g) {

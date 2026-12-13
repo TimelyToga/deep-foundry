@@ -25,7 +25,7 @@ static Building *build(Game *g, Point q, int offset, int kind, int level) {
     return b;
 }
 
-static bool install(Game *g, int n) {
+static bool unlock(Game *g) {
     game_init(g, 2177, PLANET, false);
     g->silent = true;
     Progress *p = &g->s.p;
@@ -37,6 +37,12 @@ static bool install(Game *g, int n) {
     // Save validation requires the ore history for the eight installed sections.
     for (int i = 0; i < BELT_COUNT; i++) p->belt_ore[i] = crown[i].ore;
     CHECK(crown_valid(g) && wing_limit(g) == CREW && wing_pack(g) == 6144);
+    return true;
+}
+
+static bool install(Game *g, int n) {
+    CHECK(unlock(g));
+    Progress *p = &g->s.p;
     for (int i = 0; i < n; i++) {
         int site = i % BELT_COUNT;
         p->belt_sector = i / BELT_COUNT;
@@ -164,6 +170,7 @@ static bool run(Game *g, int n) {
     int stop = scale ? W_EMPTY : W_STOCK;
     int earliest = MAX_MARKS + (scale ? 720 : 60), pause = 0;
     Wing saved[MAX_MARKS];
+    int credit[MAX_MARKS];
     Progress *p = &g->s.p;
     double sample[TICKS];
     int trips = 0, full = 0, last = 0, elapsed = 0, stopped = 0;
@@ -178,6 +185,7 @@ static bool run(Game *g, int n) {
             memory(g);
             for (int i = 0; i < n; i++) g->s.buildings[2 * i + 1].disabled = true;
             memcpy(saved, p->wings, sizeof saved);
+            memcpy(credit, p->wing_power, sizeof credit);
             double start = now();
             CHECK(checkpoint(g));
             printf("Save and reload: %.1f wall ms, %d ore in flight\n", now() - start, cargo);
@@ -195,6 +203,7 @@ static bool run(Game *g, int n) {
         if (outage) {
             CHECK(before == p->drone_ore && delivered == p->delivered);
             CHECK(!memcmp(saved, p->wings, sizeof saved));
+            CHECK(!memcmp(credit, p->wing_power, sizeof credit));
         }
         if (before != p->drone_ore) {
             CHECK(p->drone_ore - before <= CREW);
@@ -217,9 +226,7 @@ static bool run(Game *g, int n) {
             CHECK(g->wing_dock[i] == 2 * i && dock->network > 0);
             if (outage) CHECK(!grid.generated);
             else {
-                CHECK(grid.generated > 0 && grid.generated <= grid.demand);
-                // A reactor can finish a unit of fuel partway through a tick.
-                if (grid.generated < grid.demand) CHECK(!(dock + 1)->fuel);
+                CHECK(grid.generated > 0 && grid.generated == grid.demand);
             }
             if (elapsed <= MAX_MARKS) CHECK(grid.demand == watts_used(dock) + wing_watts(CREW));
             energy += grid.generated;
@@ -247,12 +254,70 @@ static bool run(Game *g, int n) {
     return audit(g, n, energy);
 }
 
+// At 0.5% power the grid alternates between zero and one percent. Each
+// wing acts every 12 ticks, so sampling only on its turn strands half of them.
+static bool brownout(Game *g) {
+    enum { DRONES = 1996, PERIOD = MAX_MARKS * 200 };
+    CHECK(unlock(g));
+    g->focus_rx = g->focus_ry = 48;
+    Progress *p = &g->s.p;
+    Point row = {0, BELT_BOTTOM - 1024};
+    for (int i = 0; i < MAX_MARKS; i++) {
+        Point q = {row.x + CH * i, row.y};
+        CHECK(build(g, q, 0, B_DEPOT, 0));
+        CHECK(build(g, (Point){q.x, q.y + TILE}, 0, B_POLE, 0));
+        // Identical, disjoint deposits one flight step from their own depot.
+        Mark m = {q.x + TILE / 2, q.y - 512, true};
+        g->s.marks[i] = m;
+        p->mark_radius[i] = 32;
+        rect_cells(&g->w, m.x - 32, m.y - 32, 64, 64, M_CU_ORE);
+    }
+    Building *gen = build(g, row, 1, B_GENERATOR, 0);
+    Stack fuel = {M_OIL, 17}; // 300 ticks per unit with the heat exchanger.
+    gain(g, fuel.id, fuel.n);
+    CHECK(gen && afford(g, &fuel, 1, 1) && stock_add(gen, fuel.id, fuel.n) == fuel.n);
+    pay(g, &fuel, 1, 1);
+    gain(g, P_DRONE, MAX_MARKS * DRONES);
+    gain(g, P_BATTERY, MAX_MARKS);
+    for (int i = 0; i < MAX_MARKS; i++) CHECK(!wing_assign(g, i, M_CU_ORE, DRONES, 0));
+    for (int t = 1; t < 2 * PERIOD + MAX_MARKS; t++) {
+        tick_game(g, 0, 0, false);
+        Network grid = g->networks[gen->network];
+        CHECK(g->network_count == 1 && grid.demand == 48000 && grid.generated == 240);
+        CHECK(grid.percent == (t % 2 == 0));
+        if (t == PERIOD / 2 - 1) {
+            // The grid owes half a pulse. All wings have earned 599 of 1,200
+            // units, so losing either remainder delays the first paid launch.
+            for (int i = 0; i < MAX_MARKS; i++) CHECK(p->wing_power[i] == t / 2);
+            CHECK(gen->progress == 24000 && checkpoint(g));
+            CHECK(gen->progress == 24000 && p->elapsed == (uint64_t)t);
+            for (int i = 0; i < MAX_MARKS; i++) CHECK(p->wing_power[i] == t / 2);
+            g->focus_rx = g->focus_ry = 48;
+        }
+        // Each 2,400 ticks pay for exactly one step. Check each wing on its turn.
+        Wing *w = &p->wings[t % MAX_MARKS];
+        CHECK(w->cargo == (t / PERIOD == 1 ? DRONES : 0));
+        CHECK(w->recovered == (t / PERIOD == 2 ? DRONES : 0));
+    }
+    for (int i = 0; i < MAX_MARKS; i++) {
+        Wing *w = &p->wings[i];
+        CHECK(!w->cargo && w->recovered == DRONES && w->charge == wing_pack(g) - DRONES);
+        CHECK(stock_count(&g->s.buildings[2 * i], M_CU_ORE) == DRONES);
+    }
+    CHECK(!g->w.io_error && p->drone_ore == MAX_MARKS * DRONES && !inventory(g, P_BATTERY));
+    return true;
+}
+
 int test_armada(void) {
     Game *g = calloc(1, sizeof *g);
     if (!g) return 1;
     const char *scale = getenv("TIMTECH_SCALE");
     bool ok = run(g, scale && !strcmp(scale, "1") ? MAX_MARKS : 2);
     game_free(g);
+    if (ok) {
+        ok = brownout(g);
+        game_free(g);
+    }
     free(g);
     return !ok;
 }

@@ -11,6 +11,11 @@ int wing_reach(const Game *g); // depot to mark max distance
 int wing_radius(const Game *g,int i); // clamps the saved mark to current tech
 int wing_pack(const Game *g); // cells per pack
 int wing_watts(int drones); // additional load on depot grid
+static inline bool depot_powered(const Game *g,const Building *b){
+    return !b->disabled&&!b->ghost&&b->network>0&&
+        (b->fraction>0||(b->network<=g->network_count&&g->networks[b->network].energized));
+}
+int depot_for_site(Game *g,Point site);
 int wing_depot(Game *g,int i); // nearest powered depot, or nearest enabled if no power
 const char *wing_assign(Game *g,int i,Id raw,int drones,int goal); // NULL success, drones = new total, requires an active, non-point mark. May change target when cargo is empty.
 const char *wing_order(Game *g,int i,Id raw,int drones,int goal,bool once);
