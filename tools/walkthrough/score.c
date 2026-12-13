@@ -10,15 +10,21 @@ int main(int argc,char **argv){
     if(fscanf(events,"%d %d",&at,&event)!=2)at=-1;
     reset_synth();
     char line[1536],id[40];
+    bool late=false;
+    float workshop=.08f;
     for(int n=0;n<clips&&fgets(line,sizeof line,list);n++){
         int len;
         if(sscanf(line,"%d\t%39[^\t]",&len,id)!=2)return 1;
 #define IS(name) (!strcmp(id,name))
+        if(IS("twins"))workshop=.35f;
+        if(IS("bore"))workshop=.95f;
+        if(IS("crown"))late=true;
+        if(IS("reef"))workshop=.08f;
         for(int i=0;i<len;i++,frame++){
             float buffer[SR/60*2];
             float t=i/60.f;
-            float night=IS("home")||IS("isle")||IS("fly")?.95f:n>=32?.7f:.35f;
-            float factory=n>=20&&n<=35?.95f:n>=14&&n<20?.35f:.08f;
+            float night=IS("home")||IS("isle")||IS("fly")?.95f:late?.7f:.35f;
+            float factory=IS("kilnorder")||IS("load")?.40f:workshop;
             float jet=(IS("fly")&&t>=.36f&&t<2.32f)||(IS("home")&&t>=3.08f&&t<4.68f)?.67f:0;
             float mine=(IS("shaft")&&t>.82f&&t<4.33f)||(IS("clay")&&t>3.77f&&t<4.09f)||
                 (IS("sand")&&t>2.05f&&t<2.37f)?.57f:0;

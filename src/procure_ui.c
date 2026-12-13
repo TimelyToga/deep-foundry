@@ -295,7 +295,7 @@ static void detail(App *a,Rect r,const SupplyBill *bill){
         }
         const char *hint=!k?(id<MAT_COUNT?"Craft by hand or gather in the field.":"Craft by hand in Fabrication."):
             !g->placed[k]?"Build this station first.":!bill->online[k]?"Enable and power this station.":
-            !afford(g,q->in,COUNT(q->in),1)?"Check inputs or use Craft chain.":"One batch can use stored ingredients.";
+            !afford(g,q->in,COUNT(q->in),1)?"Check inputs or use Review chain.":"One batch can use stored ingredients.";
         if(id==P_PLATE&&bill->locked_plates){
             snprintf(s,sizeof s,"%d upgrade plates require a later age.",bill->locked_plates);hint=s;
         }
@@ -311,7 +311,7 @@ static void detail(App *a,Rect r,const SupplyBill *bill){
     if(ri>=0){
         snprintf(s,sizeof s,"Recipe  /  %d units",batches*recipes[ri].out.n);
         if(action(a,next,s,GOLD,true)){pick_recipe(a,ri);a->qty=batches;return;}
-        if(over(a,next))tip(a,"Fabrication","Open %d batches in Fabrication. Adjust the quantity before confirming Craft or Craft chain.",batches);
+        if(over(a,next))tip(a,"Fabrication","Open %d batches in Fabrication. Adjust the quantity before confirming Craft or Review chain.",batches);
     }else if(id<MAT_COUNT){
         if(action(a,next,"Survey",GOLD,true))open_panel(a,SURVEY);
     }else if(action(a,next,"View research",GOLD,true)){

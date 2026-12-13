@@ -23,7 +23,7 @@ for raw in (root/'tour.txt').read_text().splitlines():
 (out/'work/tour.tsv').write_text('\n'.join(lines)+'\n')
 (out/'work/cues.txt').write_text('\n'.join(notes)+'\n')
 (out/'work/tour.srt').write_text('\n'.join(captions))
-meta=';FFMETADATA1\ntitle=TimTech · Starfall  |  From 32 wood to a second sun\nartist=TimTech\ncomment=Feature walkthrough recorded in Starfall 1.15.1. Demo scenes are marked.\n'
+meta=';FFMETADATA1\ntitle=TimTech · Starfall  |  From 32 wood to a second sun\nartist=TimTech\ncomment=Feature walkthrough recorded in Starfall 1.16.0. Demo scenes are marked.\n'
 for k,(name,f) in enumerate(chapters):
     end=chapters[k+1][1] if k<len(chapters)-1 else frames
     meta+=f'[CHAPTER]\nTIMEBASE=1/60\nSTART={f}\nEND={end}\ntitle={name}\n'

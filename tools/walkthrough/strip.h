@@ -46,8 +46,25 @@ typedef struct {const char *id;double on,off;int x,y,w,h;} Markup;
 static void point_out(Canvas *c,const Cut *shot_line,double t){
     static const Markup list[]={
         {"land",.08,.89,403,514,634,50},
-        {"study",1,2.17,165,452,288,35},
-        {"kit",1.05,1.88,583,160,348,256},
+        {"study",.84,2.02,165,452,288,35},
+        {"study",2.43,3.38,715,569,562,47},
+        {"find",1.18,4.18,150,114,548,37},
+        {"find",4.35,4.74,1166,191,109,24},
+        {"bricks",.09,.94,794,317,476,118},
+        {"bricks",1.8,3.45,150,230,303,74},
+        {"kiln",.87,2.55,794,576,328,40},
+        {"chain",2.6,3.63,794,576,481,40},
+        {"chain",4.58,7.16,791,190,488,109},
+        {"kilnorder",.07,.76,958,576,317,40},
+        {"kilnorder",3.25,5.43,794,193,480,60},
+        {"kilnorder",9.24,10.43,150,204,98,80},
+        {"local",4.4,5.2,728,251,555,59},
+        {"load",1.06,1.84,1201,213,87,35},
+        {"load",2.39,4.49,728,258,560,54},
+        {"take",.11,2.43,164,469,534,88},
+        {"take",2.55,3.35,166,580,260,36},
+        {"kit",1.48,2.43,583,160,348,256},
+        {"kit",2.79,3.55,715,569,562,47},
         {"fly",1.02,3.29,20,19,219,56},
         {"crate",2.05,2.97,1133,449,143,42},
         {"paint",1.21,2.24,695,111,65,42},
@@ -111,7 +128,7 @@ static void compose(App *a,Cut *cue_line,int i){
     char tag[64];snprintf(tag,sizeof tag,"%02d    /    %s",q->section,q->source);
     for(char *s=tag;*s;s++)*s=(char)toupper((unsigned char)*s);
     text(c,36,H+19,BOLD,16,color,tag);
-    text(c,35,H+42,BOLD,28,WHITE,q->chapter);
+    fit(c,35,H+42,200,BOLD,27,WHITE,q->chapter);
     box(c,241,H+21,1,56,0x34455b);
     subtitle(c,q->line);
     int w=max_i(70,width(BOLD,22,q->key)+36);

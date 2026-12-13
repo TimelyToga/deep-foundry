@@ -1,15 +1,22 @@
 # clip | chapter | source | control or detail | spoken caption | minimum seconds
 classic|First light|Archive|October|Here’s the original sand game, back in October.|3.5
-title|First light|Starfall|1.15.1|I rebuilt it in C. The little robot stayed. The world got a lot bigger.|5.6
+title|First light|Starfall|1.16.0|I rebuilt it in C. The little robot stayed. The world got a lot bigger.|5.6
 land|First landing|Fresh start|A  /  D|Start a new expedition. You land with a drill, a jetpack and 32 pieces of wood.|6.0
 clay|First landing|Fresh start|Left click|Walk left to the tree. Hold the mouse button on the red clay, just below the roots.|6.4
-study|First landing|Fresh start|G|Press G for the field guide. Six clay buys your first study, Warm clay.|5.6
-kiln|First landing|Fresh start|G|Fire eight bricks. Select the kiln. When the kiln preview turns green, click to place it.|6.4
-sand|First landing|Fresh start|D|Dig into the sand beside the pond. We’ll use it to make a headlamp.|6.4
-kit|First landing|Fresh start|G  /  Field kit|Open Field kit. Three wood and four sand buy Tunnel lights. Watch the drill get wider.|6.4
-shaft|First landing|Fresh start|S + click|Hold S and drill under your feet. The shaft stays centered as you fall.|5.6
-fly|First landing|Fresh start|Space|Hold Space to fly out. Keep an eye on the jet gauge. Landing recharges it.|5.6
-crate|First landing|Fresh start|G  /  Field kit|Running out of space? In Field kit, choose View crate. Spend twelve wood to expand storage for every item.|8.0
+study|First landing|Fresh start|G  /  T|Press G for the guide, then T for research. Start Warm clay here. It costs six clay.|7.2
+find|Craft and build|Fresh start|C  /  Search|Open Craft with C. Press slash and type fired brick. Compare the three recipes.|6.4
+bricks|Craft and build|Fresh start|Shift + click|Choose handwork. Shift-click the brick twice. Each click pays for one batch of four.|7.2
+kiln|Craft and build|Fresh start|B|Press B for Build. Choose Place building. Walk right and click when the kiln turns green.|6.4
+sand|Craft and build|Fresh start|D|Dig sand beside the pond. We’ll use some to make glass and save four for a headlamp.|6.4
+chain|Crafting orders|Fresh start|C|The guide suggests glass vials. Open Craft, then Review chain. Check the wood and sand before you pay.|8.0
+kilnorder|Crafting orders|Fresh start|Queue|Queue the chain. Watch the order use our kiln for three steps. Press E to see the four finished vials in your pack.|10.8
+local|Local production|Fresh start|F|For manual production, point at the kiln and press F. Choose the glass recipe.|6.4
+load|Local production|Fresh start|Load  /  Batch|Open Load. Choose Batch and click each ingredient. The kiln uses three sand and one charcoal.|7.2
+take|Local production|Fresh start|Take output|This glass stays in the kiln. Click Take output, or connect a belt to carry it away.|6.4
+kit|Field kit|Fresh start|G  /  Field kit|Open Field kit in the guide. Select Tunnel lights, then start the study with three wood and four sand.|8.4
+shaft|Field kit|Fresh start|S + click|Hold S and drill under your feet. The shaft stays centered as you fall.|5.6
+fly|Field kit|Fresh start|Space|Hold Space to fly out. Keep an eye on the jet gauge. Landing recharges it.|5.6
+crate|Field kit|Fresh start|G  /  Field kit|Running out of space? In Field kit, choose View crate. Spend twelve wood to expand storage for every item.|8.0
 cave|Exploration|Sandbox|Pan|The planet generates as you explore. Here’s a cave almost 2,000 cells down.|5.6
 isle|Exploration|Sandbox|Pan|You can go up, too. Look for floating islands and ruins above the clouds.|5.6
 paint|Particle lab|Sandbox|X|Press X in Sandbox. You can paint with 437 materials, including molten metals, gases and living cells.|7.2

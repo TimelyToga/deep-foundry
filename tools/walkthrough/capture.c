@@ -22,6 +22,10 @@ static void fx(int code){if(cue)fprintf(cue,"%d %d\n",at_frame,code);}
 static void keyhit(App *a,SDL_Scancode k){
     send_key(a,k,true);send_key(a,k,false);fx(SND_CLICK);
 }
+static void type_letter(App *a,char ch){
+    SDL_Event e={.type=SDL_TEXTINPUT};e.text.text[0]=ch;
+    handle_input(a,&e);
+}
 static void mouse(App *a,int x,int y){
     SDL_Event e={.motion={.type=SDL_MOUSEMOTION,.x=x,.y=y}};
     handle_input(a,&e);
@@ -68,9 +72,16 @@ static void check(App *a,int k){
 #define CHECK(name,x) if(!strcmp(id,name)&&!(x)){fprintf(stderr,"Missed %s: %s\n",name,#x);exit(9);}
     CHECK("land",a->page==RUNNING&&inventory(g,M_WOOD)==32&&!p->sandbox)
     CHECK("clay",inventory(g,M_CLAY)>=14)
-    CHECK("study",!p->research&&inventory(g,M_CLAY)>=8)
+    CHECK("study",unlocked(g,T_POTTERY)&&!p->research&&inventory(g,M_CLAY)>=8)
+    CHECK("find",a->panel==FABRICATE&&a->modal==CRAFT_COMPARE&&recipes[a->recipe].out.id==M_BRICK)
+    CHECK("bricks",a->panel==CLOSED&&inventory(g,M_BRICK)==8&&!g->s.job_count)
     CHECK("kiln",g->placed[B_KILN]==1)
-    CHECK("sand",inventory(g,M_SAND)>=4)
+    CHECK("sand",inventory(g,M_SAND)>=10)
+    CHECK("chain",a->panel==FABRICATE&&a->modal==CRAFT_CHAIN&&!g->s.job_count)
+    CHECK("kilnorder",!g->s.job_count&&inventory(g,P_GLASS)==4&&inventory(g,M_CHAR)==3&&inventory(g,M_GLASS)==2)
+    CHECK("local",a->panel==STATION&&g->s.buildings[a->selected].recipe>=0&&recipes[g->s.buildings[a->selected].recipe].out.id==M_GLASS)
+    CHECK("load",a->panel==STATION&&stock_count(g->s.buildings+a->selected,M_GLASS)==4)
+    CHECK("take",a->panel==CLOSED&&inventory(g,M_GLASS)==6)
     CHECK("kit",unlocked(g,T_HARVEST))
     CHECK("shaft",p->furthest>20||g->s.bot.y>20)
     CHECK("fly",g->s.bot.y<1&&g->s.bot.grounded)
@@ -106,6 +117,7 @@ static void read_list(void){
                      &c->frames,c->id,c->chapter,c->source,c->key,c->line);
         if(n!=6||c->frames<=0){fprintf(stderr,"Bad cue: %s\n",line);exit(1);}
         if(!cuts||strcmp(c->chapter,film[cuts-1].chapter))++chapter;
+        for(int k=0;k<cuts;k++)if(!strcmp(c->id,film[k].id)){fprintf(stderr,"Duplicate clip %s\n",c->id);exit(1);}
         c->section=chapter;c->first=total;total+=c->frames;cuts++;
         if(cuts==MAX_CUT)exit(1);
     }

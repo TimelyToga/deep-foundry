@@ -20,16 +20,35 @@ static void shot(App *a,const Cut *c,int i){
         if(WHEN(3.77))fx(SND_BUILD);
         if(WHEN(5))park(a);
     }else if(IS("study")){
-        if(WHEN(.57))keyhit(a,SDL_SCANCODE_G);
-        if(WHEN(2.18))gold_action(a);
-        if(WHEN(2.38))park(a);
-        if(WHEN(5.3))fx(SND_UNLOCK);
+        if(WHEN(.42))keyhit(a,SDL_SCANCODE_G);
+        if(WHEN(2.05))keyhit(a,SDL_SCANCODE_T);
+        if(WHEN(3.42))click_here(a,1018,594);
+        if(WHEN(3.62))park(a);
+        if(WHEN(6.44))fx(SND_UNLOCK);
+    }else if(IS("find")){
+        if(WHEN(.38))keyhit(a,SDL_SCANCODE_C);
+        if(WHEN(1.86))keyhit(a,SDL_SCANCODE_SLASH);
+        const char *name="fired brick";
+        for(int j=0;name[j];j++)if(WHEN(2.42+.125*j))type_letter(a,name[j]);
+        if(WHEN(3.99))keyhit(a,SDL_SCANCODE_RETURN);
+        if(WHEN(4.77))click_here(a,1220,201);
+        if(WHEN(4.97))park(a);
+    }else if(IS("bricks")){
+        if(WHEN(.95))click_here(a,938,364);
+        if(WHEN(1.12))park(a);
+        if(WHEN(2.48)||WHEN(3.32)){
+            in->shift=true;click_here(a,278,264);in->shift=false;
+        }
+        if(WHEN(2.7)||WHEN(3.56))park(a);
+        if(WHEN(4.04))click_here(a,699,177);
+        if(WHEN(4.25))park(a);
+        if(WHEN(5.33))click_here(a,201,178);
+        if(WHEN(5.59))park(a);
+        if(WHEN(6.53))keyhit(a,SDL_SCANCODE_ESCAPE);
     }else if(IS("kiln")){
-        if(WHEN(.28))gold_action(a);
-        if(WHEN(.45))park(a);
-        if(WHEN(.71))keyhit(a,SDL_SCANCODE_EQUALS);
-        if(WHEN(2.48))keyhit(a,SDL_SCANCODE_MINUS);
-        if(WHEN(2.75))gold_action(a);
+        if(WHEN(.25))keyhit(a,SDL_SCANCODE_B);
+        if(WHEN(2.57))click_here(a,947,596);
+        if(WHEN(2.76))park(a);
         if(t>=2.9&&t<=5.32)aim(a,(Pos)floor(bot->x)+18,-8);
         in->down[SDL_SCANCODE_D]=t>=3&&t<5.37;
         if(t>5.32&&t<6.07)aim(a,56,-8);
@@ -42,12 +61,52 @@ static void shot(App *a,const Cut *c,int i){
         stroke(a,t>=2.05&&t<2.36);
         if(WHEN(3.55))park(a);
         if(WHEN(4.3))keyhit(a,SDL_SCANCODE_G);
+    }else if(IS("chain")){
+        if(WHEN(2.04))keyhit(a,SDL_SCANCODE_C);
+        if(WHEN(3.66))click_here(a,1028,596);
+        if(WHEN(3.9))park(a);
+    }else if(IS("kilnorder")){
+        if(WHEN(.78))click_here(a,1105,596);
+        if(WHEN(.95))park(a);
+        if(WHEN(1.3))click_here(a,699,177);
+        if(WHEN(1.52))park(a);
+        if(WHEN(8.04))keyhit(a,SDL_SCANCODE_E);
+        if(WHEN(8.38))keyhit(a,SDL_SCANCODE_SLASH);
+        for(int j=0;j<4;j++)if(WHEN(8.50+.12*j))type_letter(a,"vial"[j]);
+        if(WHEN(9.1))keyhit(a,SDL_SCANCODE_RETURN);
+        if(WHEN(10.57))keyhit(a,SDL_SCANCODE_ESCAPE);
+    }else if(IS("local")){
+        if(t>=.29&&t<2.55)aim(a,56,-8);
+        if(WHEN(2.38))keyhit(a,SDL_SCANCODE_F);
+        if(WHEN(2.55))park(a);
+        if(WHEN(3.19))keyhit(a,SDL_SCANCODE_SLASH);
+        for(int j=0;j<5;j++)if(WHEN(3.5+.125*j))type_letter(a,"glass"[j]);
+        if(WHEN(4.2))keyhit(a,SDL_SCANCODE_RETURN);
+        if(WHEN(5.22))click_here(a,931,286);
+        if(WHEN(5.45))park(a);
+    }else if(IS("load")){
+        if(WHEN(.64))click_here(a,942,134);
+        if(WHEN(.84))park(a);
+        if(WHEN(1.86))click_here(a,1244,230);
+        if(WHEN(2.05))park(a);
+        if(WHEN(3.03))click_here(a,854,284);
+        if(WHEN(3.25))park(a);
+        if(WHEN(4.51))click_here(a,1132,284);
+        if(WHEN(4.75))park(a);
+    }else if(IS("take")){
+        if(WHEN(3.38))click_here(a,290,597);
+        if(WHEN(3.62))park(a);
+        if(WHEN(5.63))keyhit(a,SDL_SCANCODE_ESCAPE);
     }else if(IS("kit")){
-        if(WHEN(.72))click_here(a,708,524);
-        if(WHEN(1.92))click_here(a,813,368);
-        if(WHEN(2.14))park(a);
-        if(WHEN(5.93))fx(SND_UNLOCK);
-        if(WHEN(6.12)){keyhit(a,SDL_SCANCODE_G);park(a);}
+        if(WHEN(.18))keyhit(a,SDL_SCANCODE_G);
+        if(WHEN(1.21))click_here(a,708,524);
+        if(WHEN(1.42))park(a);
+        if(WHEN(2.45))click_here(a,813,368);
+        if(WHEN(2.65))park(a);
+        if(WHEN(3.57))click_here(a,1031,592);
+        if(WHEN(3.79))park(a);
+        if(WHEN(7.6))fx(SND_UNLOCK);
+        if(WHEN(7.96))keyhit(a,SDL_SCANCODE_ESCAPE);
     }else if(IS("shaft")){
         if(!i){if(a->panel!=CLOSED)open_panel(a,CLOSED);select_tool(a,DRILL,M_CLAY);}
         in->down[SDL_SCANCODE_S]=t>=.31&&t<4.65;

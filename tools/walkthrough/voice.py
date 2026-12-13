@@ -17,6 +17,7 @@ pronunciation = {
     "67": "sixty seven", "64": "sixty four", "40": "forty",
     "Shift F": "shift plus F", "Hold S ": "Hold ess ", "Press G": "Press gee",
     "press P.": "press pee.", "Press X": "Press ex", "Press L": "Press ell",
+    "then T for": "then tee for", "with C.": "with see.", "Press B for": "Press bee for", "Press E to": "Press ee to",
     "in C.": "in see.", "Helios": "Helios", "Viridia": "Viridia",
     "Pyra": "Pie rah", "Nix": "Nicks", "Pelagos": "Pell a goss", "cryogel": "cryo gel",
 }
