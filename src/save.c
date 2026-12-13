@@ -5,6 +5,7 @@
 #include "drones.h"
 #include "crown.h"
 #include "port.h"
+#include "convoy.h"
 #include "dawn.h"
 #include "procure.h"
 #include <errno.h>
@@ -22,7 +23,7 @@
  * objects as fixed-size records. The layout signature rejects saves made by
  * an incompatible build before any record is used. */
 enum {
-  SAVE_VERSION = 8,
+  SAVE_VERSION = 9,
   SAVE_MAX_CHUNKS = 100000,
   SAVE_MAX_BYTES = 512 * 1024 * 1024
 };
@@ -113,7 +114,7 @@ static bool validate_game(Game *g) {
       !bool_array_valid(g->s.p.seen, ITEM_COUNT) ||
       !bool_array_valid(g->s.p.tech, TECH_COUNT))
     return false;
-  if(!manifest_valid(g)||!crown_valid(g)||!port_valid(g)||!dawn_valid(g)||p->reserve_packs<0||p->reserve_packs>100000000)return false;
+  if(!manifest_valid(g)||!crown_valid(g)||!port_valid(g)||!convoy_valid(g)||!dawn_valid(g)||p->reserve_packs<0||p->reserve_packs>100000000)return false;
   if(p->supply_cursor<0 || p->supply_cursor>=ITEM_COUNT || p->auto_supply<0 || p->auto_supply>1 ||
      (p->auto_supply && (p->sandbox||!p->tech[T_DRONES]||!p->tech[T_NETWORK])))return false;
   if (!dispatch_valid(g) || !bool_array_valid(p->discard_excess,MAT_COUNT) ||
@@ -149,6 +150,7 @@ static bool validate_game(Game *g) {
         b->signal > 1000000 || b->x <= -LIMIT || b->x >= LIMIT ||
         b->y <= -LIMIT || b->y >= LIMIT || b->x%TILE || b->y%TILE || !valid_stack(b->cargo))
       return false;
+    if (b->kind==B_ELEVATOR && b->progress>LIFT_CHARGE)return false;
     if (b->ghost && (b->target>1 || (b->target==1 && !p->tech[T_ROBOTICS]) ||
         b->level || b->progress>=ITEM_COUNT || !b->kind || p->sandbox))return false;
     for (int j = 0; j < STOCK; j++)
@@ -344,9 +346,10 @@ bool load_game(Game *g, const char *path) {
   bool fifth = h.version == 5 && h.progress_size == offsetof(Progress,ground_moves);
   bool sixth = h.version == 6 && h.progress_size == offsetof(Progress,mine_rules);
   bool seventh = h.version == 7 && h.progress_size == offsetof(Progress,dawn);
+  bool eighth = h.version == 8 && h.progress_size == offsetof(Progress,convoy);
   bool current = h.version == SAVE_VERSION && h.progress_size == sizeof(Progress);
   if (!s.ok || memcmp(got_magic, magic, sizeof(magic)) ||
-      (!initial && !second && !third && !fourth && !fifth && !sixth && !seventh && !current) || h.endian != 0x01020304 ||
+      (!initial && !second && !third && !fourth && !fifth && !sixth && !seventh && !eighth && !current) || h.endian != 0x01020304 ||
       h.cell_size != sizeof(Cell) || h.bool_size != sizeof(bool) ||
       h.material_count != MAT_COUNT || h.item_count != ITEM_COUNT ||
       h.tech_count != TECH_COUNT ||
@@ -384,7 +387,7 @@ bool load_game(Game *g, const char *path) {
   record(&s, tmp->s.jobs, (size_t)jobs * sizeof(Job), false);
   record(&s, tmp->s.marks, sizeof(tmp->s.marks), false);
   int docks[MAX_MARKS];
-  if (current || seventh || sixth || fifth) record(&s, docks, sizeof(docks), false);
+  if (current || eighth || seventh || sixth || fifth) record(&s, docks, sizeof(docks), false);
   record(&s, &tmp->s.target_item, sizeof(tmp->s.target_item), false);
   record(&s, &tmp->s.target_tech, sizeof(tmp->s.target_tech), false);
   record(&s, &tmp->s.achievements, sizeof(tmp->s.achievements), false);
@@ -462,7 +465,7 @@ bool load_game(Game *g, const char *path) {
   tmp->silent=g->silent;
   tmp->focus_rx=340;tmp->focus_ry=213;
   rebuild_sites(tmp);
-  if (current || seventh || sixth || fifth) restore_wing_depots(tmp, docks);
+  if (current || eighth || seventh || sixth || fifth) restore_wing_depots(tmp, docks);
   game_free(g);
   *g = *tmp;
   free(tmp);

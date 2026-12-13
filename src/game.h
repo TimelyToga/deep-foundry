@@ -47,6 +47,9 @@ typedef struct {
     int64_t work[SHIP_TYPES];
     int active,flight,launch_left;
 } Starport;
+typedef struct {
+    int left[SHIP_TYPES],next,running;
+} Convoy;
 // Independent, paid restoration work. A completed system stays lit when
 // the player commissions another voyage. Each verified cut is spent once.
 typedef struct {
@@ -112,6 +115,7 @@ typedef struct {
     _Alignas(uint64_t) MineRule mine_rules[MAX_TARGETS];
     int mine_next;
     _Alignas(uint64_t) Dawn dawn;
+    _Alignas(uint64_t) Convoy convoy;
 } Progress;
 typedef struct {
     double x,y,vx,vy; // Feet center
@@ -138,7 +142,7 @@ typedef struct {
     int target_item, target_tech;
     uint64_t achievements;
 } State;
-typedef struct { int generated, demand, battery, capacity, percent, port, rated; bool energized; } Network;
+typedef struct { int generated, demand, battery, capacity, percent, port, rated, lift, links; bool energized; } Network;
 typedef struct {
     double x,y;
     float vx,vy,life,total;
@@ -173,7 +177,7 @@ typedef struct {
     const char *mining_hold,*stock_hold[MAX_TARGETS];
     uint64_t drone_packs,shipping_packs; // session telemetry, never used to grant credit
     int crown_depot,dawn_depot;
-    int port_watts,port_capacity;
+    int port_watts,port_capacity,lift_watts,charged_lift;
     int wing_status[MAX_MARKS],wing_dock[MAX_MARKS];
     unsigned wing_demand;
 } Game;

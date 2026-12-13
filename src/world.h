@@ -103,6 +103,7 @@ struct Chunk {
     bool dirty;  // Edited cells must be included in every save.
     bool packed; // The cache slot contains the current cells.
     uint32_t length, capacity, checksum;
+    uint8_t sunlight[AREA/(TILE*TILE)]; // Exact solar transmission while evicted
     int64_t offset;
 };
 typedef struct { Pos x,y; int size; Color color; } Burst;

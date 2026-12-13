@@ -646,6 +646,38 @@ static void machine(Canvas *c, int kind, int frame, double t, Color light,
       box(c, 6, 8, 4, 2, light);
     }
     break;
+  case B_ELEVATOR: {
+    // The cable exits between the two halves of the magnetic launch gate.
+    // Its upward chevron stays visible even on the unpowered build icon.
+    bool on = frame >= 0;
+    stencil(c, 1, 0,
+            "      43\n"
+            "  wp  43  pi\n"
+            " pi:  43  is:\n"
+            " go.#.11.#.go\n"
+            " is:#.55.#.is\n"
+            " ps:#5445#.is\n"
+            " is:54##45:si\n"
+            " is54#43#45si\n"
+            "pii.#.43.#.iss\n"
+            "igs:#.32.#.sgi\n"
+            "yoris:22:siorg\n"
+            "ru:ssppppss:ur\n"
+            "ppiiissssiiiss\n"
+            "s:.########.::\n"
+            ":..s.s.s.s...:",
+            on ? cyan : ice, 1);
+    for (int i = 0; i < 2; i++) {
+      int u = i ? 12 : 2;
+      box(c, u, 3, 2, 1, on ? sun : orange);
+      u += i;
+      box(c, u, 5, 1, 3, on ? sea : steel);
+      if (on)
+        px(c, u, 7 - frame / 2 % 3, flash);
+    }
+    box(c, 5, 13, 6, 1, on ? cyan : teal);
+    break;
+  }
   case B_HOPPER:
     stamp(c, 1, 2,
           "wpppiiiiiiiiss\n"

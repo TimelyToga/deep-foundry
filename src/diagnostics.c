@@ -5,7 +5,7 @@
 #include "drones.h"
 #include "crown.h"
 #include "procure.h"
-#include "port.h"
+#include "convoy.h"
 #include "solar.h"
 #include "dawn.h"
 #include <sys/stat.h>
@@ -36,6 +36,10 @@ static void district(App *a,int rows){
         line[19].kind=B_TURBINE;line[19].x=0;line[19].y+=TILE;
         stock_add(&line[19],M_STEAM,50);
         rect_cells(&g->w,-32,line[0].y+6,32,4,M_CU_ORE);
+    }
+    if(rows==MAX_BUILDINGS/20)while(g->s.used<MAX_BUILDINGS){
+        int i=g->s.used++;
+        g->s.buildings[i]=(Building){.x=(i-rows*20)*TILE,.y=-TILE,.kind=B_CRATE,.recipe=-1};
     }
     rebuild_sites(g);
     focus_camera(a,132,96);
@@ -92,10 +96,130 @@ static void colonists(App *a){
     }
     place(g,B_DEPOT,48,-16,0,false);place(g,B_SOLAR,64,-16,0,false);
 }
+static bool lift_scene(App *a,const char *name){
+    new_game(a,2177,false,PLANET,-1);
+    Game *g=a->g;Progress *p=&g->s.p;
+    p->won=true;p->tier=TIERS-1;p->elapsed=2400;
+    memset(p->tech,1,sizeof p->tech);colonists(a);
+    if(strstr(name,"empty")){lift_view(a,-1);return true;}
+    for(int j=0;j<3;j++){
+        Stack s=machines[B_ELEVATOR].cost[j];gain(g,s.id,10*s.n);
+    }
+    Building *home=place(g,B_ELEVATOR,80,-16,0,false);
+    if(!home)return false;
+    for(int j=0;j<LAND_COUNT;j++){
+        Point q=land_site(g->w.seed,j,0);
+        Pos x=q.x-80,y=q.y-16;
+        rect_cells(&g->w,x,y,48,16,M_AIR);
+        Building *solar=place(g,B_SOLAR,x,y,0,false);
+        Building *dock=place(g,B_DEPOT,x+16,y,0,false);
+        Building *b=place(g,B_ELEVATOR,x+32,y,0,false);
+        if(!b||!solar||!dock)return false;
+        b->level=j;solar->level=3;
+        if(!j&&strstr(name,"low")){
+            solar->disabled=true;
+            for(int k=0;k<3;k++){
+                Stack cost=machines[B_POLE].cost[k];if(cost.id)gain(g,cost.id,cost.n);
+            }
+            if(!place(g,B_POLE,x+16,y-16,0,false))return false;
+        }
+    }
+    simulate(a,366);
+    if(strstr(name,"station")){
+        open_panel(a,STATION);a->selected=(int)(home-g->s.buildings);
+    }else if(strstr(name,"bay")){
+        focus_camera(a,64,-39);a->cam.zoom=strstr(name,"wide")?3:5;
+        a->ui_off=true;
+    }else lift_view(a,(int)(home-g->s.buildings));
+    return true;
+}
+static bool convoy_scene(App *a,const char *name){
+    if(!lift_scene(a,strstr(name,"empty")?"liftempty":"lifts"))return false;
+    Game *g=a->g;Progress *p=&g->s.p;
+    p->reserve_packs=8;
+    if(!strstr(name,"empty")){
+        const int sizes[]={1,2,2,1};
+        for(int t=0;t<SHIP_TYPES;t++){
+            if(!convoy_set(g,t,sizes[t]))return false;
+            Stack bill[4];ship_bill(g,t,bill);
+            for(int j=0;j<4;j++){
+                int units=t?bill[j].n/2:bill[j].n;
+                gain(g,bill[j].id,units);
+                if(j<2)p->belt_ore[ships[t].site[j]]+=units;
+            }
+        }
+        bool low=strstr(name,"low")!=NULL;
+        if(low||strstr(name,"run")){
+            if(low)p->reserve_packs=p->amount[P_BATTERY];
+            if(!convoy_start(g))return false;
+            simulate(a,low?1360:120);
+            if(low&&p->port.work[0]!=ship_energy(g,0))return false;
+        }
+    }
+    convoy_view(a,0);return true;
+}
+static bool traffic_scene(App *a,const char *name){
+    bool field=!strncmp(name,"flotilla",8),crowded=strstr(name,"busy")||strstr(name,"low");
+    int n=field?1:crowded?12:4;
+    new_game(a,2177,false,PLANET,-1);
+    Game *g=a->g;Progress *p=&g->s.p;
+    p->won=true;p->tier=TIERS-1;p->elapsed=2400;
+    memset(p->tech,1,sizeof p->tech);colonists(a);
+    p->dawn=(Dawn){.primed=15,.paid=15,.restored=15};
+    gain(g,P_DRONE,49152);gain(g,P_BATTERY,168);p->reserve_packs=8;
+    simulate(a,3);
+    if(strstr(name,"empty")){routes_view(a,-1);return true;}
+    DropOrder order={.site=field?PELAGOS:0,.first=0,.second=field?-1:2,.count=n,.stride=16,.mark=!field,.land=field};
+    DropPlan plan;drop_plan(g,order,&plan);
+    if(plan.blocked){fprintf(stderr,"%s\n",plan.blocked);return false;}
+    for(int i=1;i<ITEM_COUNT;i++)if(plan.cost[i])gain(g,i,plan.cost[i]);
+    if(send_drop(g,&plan))return false;
+    simulate(a,144);
+    Point q=plan.pads[0].origin;
+    if(field){
+        if(name[8]<'0'||name[8]>'4')return false;
+        const int sizes[]={1,8,64,512,4096};
+        int size=sizes[name[8]-'0'];
+        if(!dawn_land(g,PELAGOS))return false;
+        int m=guide_mine(g,q,M_PT_ORE,true);
+        if(m<0||wing_assign(g,m,M_PT_ORE,size,0))return false;
+        Wing *w=&p->wings[m];
+        for(int j=0;j<300&&!w->cargo;j++)simulate(a,1);
+        if(!w->cargo)return false;
+        simulate(a,strstr(name,"launch")?0:strstr(name,"dock")?10:5);
+        focus_camera(a,q.x-37,q.y+7);a->cam.zoom=strstr(name,"wide")?2:4;
+        a->ui_off=true;
+        return true;
+    }
+    for(int i=0;i<n;i++){
+        int k=plan.pads[i].site;
+        int size=crowded?4096:32<<(i*2);
+        int m=plan.pads[i].mark;
+        if(wing_order(g,m,asteroids[k].ore,size,i%2?65536:0,i%2))return false;
+        if(crowded)p->wing_step[m]=1;
+        if(!crowded&&i==n-1)p->wings[m].hold=1;
+    }
+    simulate(a,73);
+    if(strstr(name,"low")){
+        int dock=g->wing_dock[0],network=g->s.buildings[dock].network;
+        for(int j=0;j<g->s.used;j++){
+            Building *b=&g->s.buildings[j];
+            if(b->kind==B_SOLAR&&b->network==network)b->disabled=true;
+        }
+        g->power_dirty=true;simulate(a,16);
+    }
+    routes_view(a,0);return true;
+}
 static bool scene(App *a,const char *name){
     uint32_t seed=a->seed;
     a->time=3.2;a->in.mx=a->screen.w-14;a->in.my=a->screen.h/2;
-    if(!strcmp(name,"title")||!strcmp(name,"choose")||!strcmp(name,"settings")||!strcmp(name,"labs")||!strcmp(name,"annex")||!strcmp(name,"workshop")){
+    if(!strncmp(name,"convoy",6)){
+        if(!convoy_scene(a,name))return false;
+    }else if(!strncmp(name,"lift",4)){
+        if(!lift_scene(a,name))return false;
+    }else if(!strncmp(name,"traffic",7)||!strncmp(name,"flotilla",8)){
+        if(!traffic_scene(a,name))return false;
+    }else if(!strcmp(name,"title")||!strcmp(name,"choose")||!strcmp(name,"settings")||!strcmp(name,"labs")||!strcmp(name,"annex")||!strcmp(name,"workshop")){
         if(a->page!=START)exit_to_title(a);
         if(!strcmp(name,"choose")){
             push_page(a,CHOOSE);a->mode=0;snprintf(a->seed_edit,sizeof a->seed_edit,"%u",seed);
@@ -514,7 +638,7 @@ static int cmp_ms(const void *a,const void *b){
     double x=*(const double *)a,y=*(const double *)b;return (x>y)-(x<y);
 }
 static int benchmark(App *a){
-    const char *labels[]={"Nacre","Deep","Solar mine","20,000 sites","Crystal lab"};
+    const char *labels[]={"Nacre","Deep","Solar mine","20,000 sites","Crystal lab","65,536 sites","49,152 drones"};
     int failed=0;
     enum {SAMPLES=180};
     double ms[SAMPLES],hz=SDL_GetPerformanceFrequency();
@@ -526,20 +650,24 @@ static int benchmark(App *a){
         if(k==2)new_game(a,2177,true,FLAT,9);
         if(k==3)district(a,1000);
         if(k==4)new_game(a,2177,true,EMPTY,0);
+        if(k==5)district(a,MAX_BUILDINGS/20);
+        if(k==6&&!traffic_scene(a,"trafficbusy"))return 1;
         a->g->silent=false;
         for(int i=0;i<24;i++)render(a,1./30.);
-        uint64_t before=a->g->s.p.harvested[M_CU_ORE];
+        uint64_t before=k==6?a->g->s.p.drone_ore:a->g->s.p.harvested[M_CU_ORE];
         double sum=0;
         for(int i=0;i<SAMPLES;i++){
             uint64_t t=SDL_GetPerformanceCounter();render(a,1./30.);
             ms[i]=(SDL_GetPerformanceCounter()-t)*1000./hz;sum+=ms[i];
         }
-        uint64_t ore=a->g->s.p.harvested[M_CU_ORE]-before;
+        uint64_t ore=(k==6?a->g->s.p.drone_ore:a->g->s.p.harvested[M_CU_ORE])-before;
         qsort(ms,SAMPLES,sizeof(double),cmp_ms);
         printf("%-15s  mean %6.2f  median %6.2f  p95 %6.2f  max %6.2f ms  %5d sites  %6" PRIu64 " ore\n",
                labels[k],sum/SAMPLES,ms[SAMPLES/2],ms[SAMPLES*95/100],ms[SAMPLES-1],a->g->s.used,ore);
         fflush(stdout);
         if(k==3&&ore!=1000*SAMPLES/4)failed=1;
+        if(k==5&&ore!=(MAX_BUILDINGS/20)*SAMPLES/4)failed=1;
+        if(k==6&&!ore)failed=1;
     }
     return failed;
 }
@@ -635,6 +763,9 @@ static void tap_at(App *a,int x,int y){
 #include "../tests/mill_plans.h"
 #include "../tests/contract_input.h"
 #include "../tests/dawn_input.h"
+#include "../tests/traffic_input.h"
+#include "../tests/lift_input.h"
+#include "../tests/convoy_input.h"
 static int orbit_input(App *a){
     Game *g=a->g;
     int w=bound(a->screen.w-92,984,1184),h=bound(a->screen.h-80,616,812);
@@ -954,6 +1085,9 @@ static int selftest(App *a){
     VERIFY(!creative_plans_input(a));
     VERIFY(!orbit_input(a));
     VERIFY(!dawn_input(a));
+    VERIFY(!traffic_input(a));
+    VERIFY(!lift_input(a));
+    VERIFY(!convoy_input(a));
     VERIFY(!logistics_input(a));
     VERIFY(!supply_input(a));
     VERIFY(!bench_input(a));
@@ -975,6 +1109,8 @@ int game_diagnostics(App *a,const char *capture,const char *image,const char *ga
             "workshop","lab20","lab21","lab22","lab23","lab24","lab25","lab26","lab27","lab28","lab29","district","pause","orbit","ending","ground","agelot","stockinputs","minestock","jam","refinery","foundry","millplan","fuelplan",
             "portship0","portship1ready","portship2","portship3launch","portship3fleet","outposts","ringdrop","redeploy","rain","covered","cells","workorder","fieldsite",
             "land0","land1","land2","land3","land0hud","land0panel","land1panel","land2panelsprout","land3panelcolony","land0drop","land3fusion",
+            "flotilla0","flotilla1","flotilla2","flotilla3","flotilla4","flotilla4wide","traffic","trafficbusy","trafficlow","trafficempty",
+            "lifts","liftstation","liftbay","liftbaywide","liftlow","liftempty","convoy","convoyrun","convoylow","convoyempty",
             "land2moon","land2ruins","land3panelonline","land0panelreset","land1panelonlinenext","twin","twinnight",
             "relay0","relay2","relay7","signals","relay2online","drones","wings","working","dronefield"};
         for(int j=0;j<COUNT(scenes);j++){

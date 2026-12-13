@@ -3,6 +3,7 @@
 #include "drones.h"
 #include "crown.h"
 #include "port.h"
+#include "lift.h"
 #include "dawn.h"
 #include "solar.h"
 
@@ -325,36 +326,58 @@ static void check_shaft(Game *g, Building *b) {
         }
     }
 }
+// Seven tiles per bucket. A hub can only link to its own bucket and
+// its eight neighbours. Index hubs only, so empty land and passive
+// conveyors do not turn into long lists of unsuccessful site lookups.
+enum { GRID_BUCKETS = 32768, GRID_SPAN = (GRID_REACH + 1) * TILE };
+static int grid_bucket(Pos x, Pos y) {
+    return hash2(x, y, 121) & (GRID_BUCKETS - 1);
+}
 static void connect(Game *g) {
-    Node *a = g->factory->nodes;
+    Factory *f = g->factory;
+    Node *a = f->nodes;
     int n = g->s.used;
+    // The per-network supply map is unused until all the sets are joined.
+    _Static_assert(GRID_BUCKETS <= MAX_BUILDINGS, "Grid scratch map is too small");
+    int *heads = f->supply;
+    memset(heads, 0, GRID_BUCKETS * sizeof(*heads));
     g->network_count = 0;
     for (int i = 0; i < n; i++) {
         a[i].parent = i;
-        a[i].grid = 0;
         Building *b = &g->s.buildings[i];
         b->network = 0;
         if (b->kind == B_DRILL && b->counter) check_shaft(g, b);
+        if (!live(b) || !hub(b->kind)) continue;
+        int h = grid_bucket(div_floor(b->x, GRID_SPAN), div_floor(b->y, GRID_SPAN));
+        a[i].grid = heads[h];
+        heads[h] = i + 1;
     }
     for (int i = 0; i < n; i++) {
         Building *b = &g->s.buildings[i];
-        if (!live(b) || !hub(b->kind)) continue;
-        for (int y = -GRID_REACH; y <= GRID_REACH; y++)
-            for (int x = -GRID_REACH; x <= GRID_REACH; x++) {
-                Building *p = building_at(g, b->x + TILE * x, b->y + TILE * y);
-                if (!electrical(p) || p == b) continue;
-                int j = (int)(p - g->s.buildings);
-                int l = root(a, i), r = root(a, j);
-                if (l != r) a[max_i(l, r)].parent = min_i(l, r);
+        if (!electrical(b)) continue;
+        Pos bx = div_floor(b->x, GRID_SPAN), by = div_floor(b->y, GRID_SPAN);
+        for (int y = -1; y <= 1; y++)
+            for (int x = -1; x <= 1; x++) {
+                int h = grid_bucket(bx + x, by + y);
+                for (int link = heads[h]; link; link = a[link - 1].grid) {
+                    int j = link - 1;
+                    if (j == i) continue;
+                    Building *p = &g->s.buildings[j];
+                    if (llabs(p->x - b->x) > GRID_REACH * TILE || llabs(p->y - b->y) > GRID_REACH * TILE)
+                        continue;
+                    int l = root(a, i), r = root(a, j);
+                    if (l != r) a[max_i(l, r)].parent = min_i(l, r);
+                }
             }
     }
+    for (int i = 0; i < n; i++) a[i].grid = 0;
     for (int i = 0; i < n; i++) {
         Building *b = &g->s.buildings[i];
         if (!electrical(b)) continue;
         int j = root(a, i);
         if (!a[j].grid) a[j].grid = ++g->network_count;
         b->network = a[j].grid;
-        if (generator(b->kind) || b->kind == B_BATTERY) g->factory->supply[b->network] = i;
+        if (generator(b->kind) || b->kind == B_BATTERY) f->supply[b->network] = i;
     }
     g->power_dirty = false;
 }
@@ -377,9 +400,9 @@ static int burn_time(int k, Id id) {
 }
 static int sunlight(Game *g, Building *b, int i, float light) {
     if (light <= 0 || b->y > 64) return 0;
-    // Stagger sky probes to avoid paging in every distant roof at once.
+    // Sample live roofs in rotation. Evicted pages keep their solar mask.
     if (!b->counter || (g->w.tick + (unsigned)i) % 15 == 0)
-        b->counter = 1 + solar_scan(&g->w, b).clear;
+        b->counter = 1 + solar_clear(&g->w, b);
     return solar_output(b, light, b->counter - 1);
 }
 static int geothermal(Game *g, Building *b, int need) {
@@ -453,8 +476,19 @@ static void power(Game *g) {
             net->capacity = sat_add(net->capacity, bank_size(b));
             f->balance[b->network] += min_i(bank_rate(b), max_i(0, bank_size(b) - b->energy));
         } else if (b->kind == B_POLE) b->status = WORKING;
-        if (b->kind == B_DEPOT && g->s.p.port.active) net->port += 256 * speed(b);
+        if (b->kind == B_DEPOT) {
+            net->links++;
+            if (g->s.p.port.active) net->port += 256 * speed(b);
+        }
+        if (b->kind == B_ELEVATOR) net->lift += lift_capacity(b);
         net->demand += w;
+    }
+    g->lift_watts = g->charged_lift = 0;
+    if (g->placed[B_ELEVATOR]) for (int j = 1; j <= g->network_count; j++) {
+        Network *net = &g->networks[j];
+        if (!net->links) continue;
+        g->lift_watts += net->lift;
+        if (g->s.p.port.active) net->port += net->lift;
     }
     if (g->s.p.port.active) port_load(g);
     power_wings(g);
@@ -931,6 +965,18 @@ static void prepare(Game *g) {
         if (index >= 0 && index < g->s.used) f->nodes[index].held = true;
     }
 }
+// Synchronized drills can all reach their first seam on the same tick
+// after loading a save. Spread the reads over their paid wind-up time.
+// Do not create terrain, move a cursor or award ore during prefetch.
+static void warm_shaft(Game *g, Building *b) {
+    if (g->placed[B_DRILL] < 128 || !g->w.stored || b->target < 2) return;
+    unsigned slot = scramble((unsigned)(b - g->s.buildings)) % (unsigned)b->target;
+    if (b->progress != 1 + (int)slot) return;
+    int depth = b->signal == 1 + b->dir + 4 * b->level ? b->counter % drill_depth(g, b) : 0;
+    Point p = face(b, b->dir, TILE / 2, depth);
+    const Chunk *c = world_probe(&g->w, div_floor(p.x,CH), div_floor(p.y,CH));
+    if (c && !c->c) chunk_at(&g->w, c->x, c->y);
+}
 static void advance(Game *g, Building *b) {
     int k = b->kind;
     if (k == B_SENSOR || k == B_SWITCH) {
@@ -947,6 +993,18 @@ static void advance(Game *g, Building *b) {
         return;
     }
     if (hub(k) || k == B_CRATE) return;
+    if (k == B_ELEVATOR) {
+        b->target = LIFT_CHARGE;
+        if (!b->network || !g->networks[b->network].links) {
+            b->status = NO_INPUT;
+            return;
+        }
+        b->progress = min_i(LIFT_CHARGE, b->progress + speed(b) * b->fraction);
+        b->status = b->progress < LIFT_CHARGE ? WORKING : IDLE;
+        if (!g->charged_lift && b->status == IDLE && g->networks[b->network].energized)
+            g->charged_lift = (int)(b - g->s.buildings) + 1;
+        return;
+    }
     if (lane(k) && !b->cargo.id) {
         b->progress = 0;
         if (b->slots[0].id) {
@@ -978,7 +1036,10 @@ static void advance(Game *g, Building *b) {
         node(g, b)->ready = b->progress >= b->target;
         return;
     }
-    if (b->progress < b->target) return;
+    if (b->progress < b->target) {
+        if (k == B_DRILL) warm_shaft(g, b);
+        return;
+    }
     b->progress = 0;
     switch (k) {
     case B_ARM:
@@ -1014,7 +1075,7 @@ static void advance(Game *g, Building *b) {
 void tick_factory(Game *g) {
     if (!g) return;
     if (!g->s.used) {
-        g->network_count = 0;
+        g->network_count = g->lift_watts = 0;
         return;
     }
     if (!g->factory) {
@@ -1042,7 +1103,7 @@ void tick_factory(Game *g) {
         // Off-screen grain simulations are needed only at active interfaces.
         int k = b->kind;
         if (k == B_HOPPER || k == B_PUMP || k == B_OUTLET || k == B_GEO || (k >= B_HEATER && k <= B_SENSOR) ||
-            k >= B_KILN_ROOM) {
+            (k >= B_KILN_ROOM && k <= B_PLASMA_ROOM)) {
             int d = k == B_HOPPER ? 3 : k == B_PUMP ? b->dir ^ 2 : b->dir;
             Point p = face(b, d, 8, 0);
             sim_anchor(&g->w, p.x, p.y);

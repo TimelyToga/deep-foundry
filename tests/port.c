@@ -554,6 +554,28 @@ static bool balance_depots(Game *g,int panels){
     return true;
 }
 
+// A loaded hull can be less than one watt-tick from completion when
+// the last depot runs dry. A healthy source must still finish the job.
+static bool final_watt(Game *g){
+    CHECK(prepare(g));
+    Starport *port=&g->s.p.port;
+    Stack bill[4];ship_bill(g,CARRIER,bill);
+    for(int i=0;i<4;i++){
+        port->cargo[CARRIER][i]=bill[i].n;
+        if(i<2)g->s.p.belt_ore[ships[CARRIER].site[i]]+=bill[i].n;
+    }
+    int64_t full=ship_energy(g,CARRIER);
+    port->work[CARRIER]=full-4;
+    power_up(g,0);
+    CHECK(port_valid(g)&&ship_start(g,CARRIER));
+    play(g,15);
+    CHECK(port->work[CARRIER]==full-4&&!g->port_watts);
+    power_up(g,1);
+    CHECK(reload(g));
+    for(int i=0;i<BELT_COUNT&&port->active;i++)play(g,1);
+    CHECK(!port->active&&port->work[CARRIER]==full&&ship_launch(g,CARRIER));
+    return true;
+}
 int test_starport(void){
     Game *g=calloc(1,sizeof *g);
     if(!g)return 1;
@@ -562,6 +584,7 @@ int test_starport(void){
     bool manual=long_run&&!strcmp(long_run,"1");
     bool ok=(planned||manual)?voyage(g,planned):trial(g,scale&&!strcmp(scale,"1"));
     game_free(g);
+    if(ok){ok=final_watt(g);game_free(g);}
     for(int panels=3;ok&&panels<=4;panels++){
         ok=balance_depots(g,panels);
         game_free(g);

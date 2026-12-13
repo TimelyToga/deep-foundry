@@ -94,6 +94,7 @@ const Machine machines[B_COUNT] = {
  [B_KILN_ROOM]={"Ceramic kiln room","Enclose the space ahead in brick for bulk firing.",T_POTTERY,0,{M(BRICK,8),M(CLAY,8)}},
  [B_BLAST_ROOM]={"Iron bloomery","Enclose the space ahead in firebrick to smelt in bulk.",T_IRON,0,{M(FIREBRICK,12),P(PLATE,4),P(TUBE,4)}},
  [B_PLASMA_ROOM]={"Plasma crucible","Enclose the space ahead in ceramic for plasma batches.",T_FIELD,0,{M(CERAMIC,16),P(SUPERCONDUCTOR,6),P(CUBE,3)}},
+ [B_ELEVATOR]={"Orbital lift","Build on a powered depot grid. Travel between charged lifts and boost the Starport.",T_TELEPORT,64,{P(ANCHOR,2),P(PLASMA,2),P(SUPERCONDUCTOR,6)}},
 };
 #undef M
 #undef P
@@ -155,7 +156,7 @@ const Tech techs[TECH_COUNT]={
  [T_SUPER]=TECH("Zero resistance","Quench niobium in cryogenic liquid to carry current without loss.",T_CRYO,T_ISOTOPES,-1,23,P_KIT4,6,M_NB,8,M_LIQ_N,6),
  [T_QUANTUM]=TECH("Quantum memory","Expand storage with echo glass. Build processors and phase cubes.",T_CONTAIN,T_SUPER,-1,24,P_KIT4,7,P_LATTICE,6,P_SUPERCONDUCTOR,4),
  [T_BEAMS]=TECH("Guided photons","Make lasers for emitters and capture their light in gel.",T_OPTICS,T_CONTAIN,-1,22,P_KIT4,5,P_ARRAY,4,P_PLASMA,3),
- [T_TELEPORT]=TECH("A paired fold","Spend cell packs on long jumps. Link cargo gates with matching filters.",T_QUANTUM,T_BEAMS,-1,26,P_KIT4,8,P_PROCESSOR,4,P_LASER,3),
+ [T_TELEPORT]=TECH("A paired fold","Jump to marks with cell packs, link filtered cargo gates and build powered orbital lifts.",T_QUANTUM,T_BEAMS,-1,26,P_KIT4,8,P_PROCESSOR,4,P_LASER,3),
 
  [T_CORE]=TECH("Mantle tapping","Tap the core beneath abyssal rock. Keep a coolant line nearby.",T_CARBIDE,T_FUSION,-1,24,P_KIT5,6,M_CORESTONE,12,P_FUSION,3),
  [T_STARS]=TECH("The orbital loom","Draw solarium into sailcloth to catch the light of the star.",T_CORE,T_BEAMS,-1,25,P_KIT5,6,M_SOL,8,P_COMPOSITE,6),

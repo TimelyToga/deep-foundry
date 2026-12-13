@@ -7,6 +7,53 @@ static bool glass(Id id){return id==M_GLASS||id==M_HULL_GLASS;}
 static bool rain(Id id){
     return id==M_WATER||id==M_ACID||id==M_BRINE||id==M_DIRTY;
 }
+// Each tile has four vertical rays. The low bits indicate clear passage,
+// and the high bits add the rain allowance if an array sits directly below
+// a glass cover. Save these 16 bytes before evicting a cold terrain page.
+// Live pages always sample the current cells, including edits this tick.
+_Static_assert(SOLAR_STRIPS==4 && SOLAR_DEPTH==2*TILE && TILE==16,
+               "Solar visibility requires two aligned four-strip samples");
+static uint8_t transmission(const Cell *cells,int x,int y){
+    unsigned rays=255;
+    for(int i=0;i<SOLAR_STRIPS;i++){
+        int index=(y+TILE-1)*CH+x+2+4*i;
+        bool sealed=glass(cells[index].id);
+        for(int depth=0;depth<TILE;depth++,index-=CH){
+            Id id=cells[index].id;
+            if(!id||mat[id].state==GAS||has(id,WINDOW))continue;
+            rays&=~(1u<<i);
+            if(sealed&&depth<=SOLAR_FILM&&rain(id))continue;
+            rays&=~(16u<<i);
+            break;
+        }
+    }
+    return (uint8_t)rays;
+}
+void solar_cache(Chunk *c){
+    int slot=0;
+    for(int y=0;y<CH;y+=TILE)
+        for(int x=0;x<CH;x+=TILE)
+            c->sunlight[slot++]=transmission(c->c,x,y);
+}
+static unsigned rays_above(World *w,Pos x,Pos y){
+    Pos cx=div_floor(x,CH),cy=div_floor(y,CH);
+    const Chunk *c=world_probe(w,cx,cy);
+    // Flat maps have only air above y=64. The planet can have a canopy,
+    // an island, an asteroid or another world in a previously unseen tile.
+    if(!c&&w->terrain!=PLANET&&y<64)return 255;
+    if(!c)c=chunk_at(w,cx,cy);
+    if(!c)return 0;
+    int u=mod(x,CH),v=mod(y,CH);
+    if(c->c)return transmission(c->c,u,v);
+    return c->sunlight[(v/TILE)*(CH/TILE)+u/TILE];
+}
+int solar_clear(World *w,const Building *b){
+    if(b->y>64)return 0;
+    if(b->x%TILE||b->y%TILE)return solar_scan(w,b).clear;
+    unsigned lower=rays_above(w,b->x,b->y-TILE)>>4;
+    if(!lower)return 0;
+    return __builtin_popcount(lower&rays_above(w,b->x,b->y-2*TILE));
+}
 float solar_light(const Game *g){
     float light=fmaxf(sky_daylight(g->w.tick),.0625f*g->s.p.orbital[0]);
     return light*(1+installed(g,C_SUN))*dawn_solar(g);

@@ -1179,6 +1179,7 @@ static void back_to_drills(App *a){
     snprintf(a->search,sizeof a->search,"%s",f->drill_search);
 }
 void survey_panel(App *a,Rect area){
+    if(a->sub==9){lift_panel(a,area);return;}
     Game *g=a->g;Fleet *f=monitor(a);if(!f)return;
     bool sonar=unlocked(g,T_SONAR);
     if(!a->detail){
@@ -1227,7 +1228,12 @@ void survey_panel(App *a,Rect area){
     snprintf(buf,sizeof buf,"PIN    %" PRId64 " , %" PRId64,f->target.x,f->target.y);
     y=area.y+area.h-54;
     fit(&a->screen,x+4,y,w-358,BOLD,19,WHITE,buf);
-    right_text(&a->screen,x+w-111,y+2,REG,17,MUTED,"Click to pin  /  Drag to pan  /  Wheel zoom");
+    if(unlocked(g,T_TELEPORT)){
+        fit(&a->screen,x+w-353,y+2,145,REG,16,MUTED,"Pin  /  Pan  /  Zoom");
+        Rect lifts={x+w-203,y-5,98,31};
+        if(button(a,lifts,"Lifts",BLUE,false)){lift_view(a,-1);return;}
+        if(over(a,lifts))tip(a,"Orbital lifts","Travel between two charged lifts. Both need an active depot on their grid.");
+    }else right_text(&a->screen,x+w-111,y+2,REG,17,MUTED,"Click to pin  /  Drag to pan  /  Wheel zoom");
     Rect shafts={x+w-99,y-5,99,31};
     if(button(a,shafts,"Shafts",CYAN,!f->hide_shafts))f->hide_shafts=!f->hide_shafts;
     if(over(a,shafts))tip(a,"Drill coverage","Show maximum reach. Select a deposit to highlight compatible drills. Obstacles can shorten a shaft.");

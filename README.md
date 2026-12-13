@@ -20,7 +20,7 @@ On a Mac with the development libraries installed, run `make app` and open `buil
 
 ## Building at scale
 
-The first age teaches firing, smelting and casting. Steam opens the first production lines. Industrial power, chemistry and electronics lead to field construction, fusion, fold gates and the shipyard. The campaign has eight Hub deliveries, a 64-node technology tree including the starting node, 545 recipes and 52 building types. After the signal, build four sets of sixteen orbital modules, finish eight sections of the Crown and launch four classes of interstellar ships.
+The first age teaches firing, smelting and casting. Steam opens the first production lines. Industrial power, chemistry and electronics lead to field construction, fusion, fold gates and the shipyard. The campaign has eight Hub deliveries, a 64-node technology tree including the starting node, 545 recipes and 53 building types. After the signal, build four sets of sixteen orbital modules, finish eight sections of the Crown and launch four classes of interstellar ships.
 
 - **G** shows the next paid step. **Plan trips** estimates what you still need for the age. When **Trip for 40** appears beside a smaller request, choose it to keep tracking that material through the next few jobs. **C** can queue an entire chain. The queue reserves inputs, uses available machines and returns unused materials on cancellation. The Guide can [suggest a trip while you wait](docs/night-shift.md).
 - **T** opens research. **Tunnel lights** improves storage, reach and drilling. **Courier thrusters** makes deep shafts easier to climb. Both are available before the first delivery.
@@ -30,15 +30,20 @@ The first age teaches firing, smelting and casting. Steam opens the first produc
 - When drilling fills storage, **E** selects the blocking material. Move it into production, add a field crate or choose **Discard excess** for that material. If a solar array stops, inspect its four strips with **F**. A glass cover keeps shallow rain off the array.
 - **J → Signals** tracks eight field stations. Solve a physical puzzle in each station, pay for the repair and open a return route. Every connection extends all bores.
 - **J → Drones** assigns mining crews to named regions. A crew takes cell packs and power. Drones mine real deposits and deliver to a construction depot. The Crown supports [2,048 drones per region](docs/armada.md). Restoring Pyra doubles the total to [49,152 across twelve regions](docs/settlement.md). Set a fuel reserve in Dispatch to leave packs for personal travel. Choose **East** or **West** to [continue mining when a deposit runs out](docs/ground.md). Each move costs a spare pack.
+- **J → Drones → Routes** puts all twelve [mining crews on one screen](docs/traffic.md). Inspect cargo in flight, find shared depots and power shortages, pause crews or change the fuel reserve.
+- **M → Lifts** connects [powered orbital lifts](docs/lifts.md). Both stations spend their charge. The same lifts allow your Starport to use up to eight times its normal power.
 - **N → Flow** shows a [minute of production and pack history](docs/flow.md). Find falling stock, inspect the queue and jump to stalled machines. **N** also shows blocked machines and power networks. Select a region on **M** to manage part of the fleet. Set drill filters and upgrade or pause groups.
 - **O** launches orbital modules after the Hub receives a reply. They improve solar output at night, bore reach, storage, construction range and station speed.
 - **O → Asteroid belt** opens the [Crown and Starport](docs/starport.md). Each ship needs two mines, manufactured parts and sustained grid power. Complete the Crown to open paid routes between sectors. **Starport → Mine fleet** splits the next ship’s ore order among crews and estimates the additional power and packs.
 
+- **Starport → Queue** schedules [up to eight launches of each class](docs/convoys.md). Powered depots load paid stock and build ships. Each automatic launch uses a charged lift and a cell pack above your reserve.
 - **Mine fleet → Outposts** sends up to twelve depots from one screen. Review the sites, parts and power first. A delivery spends a drone and two spare packs per site. You still pay for the machines and upgrades. See the [twelve-outpost run](docs/settlement.md) for a ship supplied by 24,576 drones.
 
 ### Visit the four worlds
 
 Open **O → Worlds**. Each class of ship opens a different route. Grow a reef, freeze a clock, plant a canopy or cast a bronze contact. Restore a colony by shipping real ore and parts and keeping its local grid online. Light all four worlds to bring a second sun to Nacre. [Plan the first colony](docs/worlds.md) or [try the reactions](docs/nursery.md) in a generated Sandbox.
+
+The [full campaign test](docs/stars.md) reached the second sun in 152 simulated minutes from 32 wood. The script knew the terrain and operated game functions directly. Human play time will vary.
 
 ![The landing on Pelagos](docs/starfall/land0.png)
 
@@ -52,11 +57,15 @@ After **Remote construction** and **Quantum memory**, press **L** to [place a fa
 - The [Drone foundry](docs/mill.md) grew from 24 to 24,576 drones in 11 minutes 58 seconds of simulation on seed 2177. The trial started with an equipped 67-site factory and 16 heliostats. It mined 58,825 cells and paid for each shipment. The drone order pauses at the target. Fuel and chips stay on order. The [expanded foundry run](docs/mill.md) uses a restored star system to reach 49,152 drones in 9 minutes 57 seconds.
 - For a factory with raw materials already in storage, see [the 116-machine production run](docs/foundry.md).
 
-[First repair and production recipes](docs/economy.md) · [Machine layouts and logistics](docs/automation.md) · [Campaign balance tests](docs/balance.md) · [20,000-site test](docs/scale.md)
+![The twelve routes with 49,152 drones](docs/starfall/trafficbusy.png)
+
+[First repair and production recipes](docs/economy.md) · [Machine layouts and logistics](docs/automation.md) · [Campaign balance tests](docs/balance.md) · [65,536-site test](docs/scale.md)
 
 ![Sixteen working bores feeding two wire lines](docs/starfall/mine.png)
 
 ![The Starport launching a stellar forge](docs/starfall/portship3launch.png)
+
+![The orbital lift from the Hub to Pelagos](docs/starfall/lifts.png)
 
 ## Controls
 
@@ -100,9 +109,11 @@ make run
 make verify
 make tutorial
 make journey
+TIMTECH_JOURNEY=stars make journey
 make balance
 TIMTECH_SWEEP=1 make balance
 TIMTECH_SCALE=1 build/check Industrial
+TIMTECH_MAXIMUM=1 build/check Industrial
 TIMTECH_SCALE=1 build/check Dawn
 TIMTECH_MEGAMILL=1 build/check Mill
 TIMTECH_MEGA=1 build/check Settlement
@@ -111,6 +122,6 @@ make sanitize
 make screenshots
 ```
 
-`make verify` runs the engine tests, synthetic input checks and hidden SDL loops. `make bench` measures simulation and CPU rendering without display presentation or audio. The 20,000-site stress fixture uses real ore, steam, generation and transport with simplified machine footprints. The solar mine uses all building footprints.
+`make verify` runs the engine tests, synthetic input checks and hidden SDL loops. `make bench` measures simulation and CPU rendering without display presentation or audio. The 20,000 and 65,536 site render tests use real ore, steam, generation and transport with simplified machine footprints. The Industrial test checks every footprint and includes power loss and a save. See [the 65,536-site trial](docs/scale.md).
 
-For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.8 loads saves from 1.0 through 1.7. Existing stock orders keep their settings. Ingredient mining starts off for those orders. Keep a copy before opening an old world if you plan to run the older app again.
+For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.9 loads saves from 1.0 through 1.8. Existing orders keep their settings. The automatic ship queue starts empty. Keep a copy before opening an old world if you plan to run the older app again.

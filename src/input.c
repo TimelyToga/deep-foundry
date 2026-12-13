@@ -117,7 +117,7 @@ static void shortcut(App *a){
         if(save_slot(a,a->slot))chime(a->g,SND_SAVE);
         return;
     }
-    if(key(a,SDL_SCANCODE_F))a->editing=a->panel==PACK||a->panel==PALETTE||a->panel==CONSTRUCT||a->panel==STATION||a->panel==FABRICATE||a->panel==FLEET||(a->panel==DISPATCHER&&(a->tab==0||a->tab==3)&&a->sub);
+    if(key(a,SDL_SCANCODE_F))a->editing=a->panel==PACK||a->panel==PALETTE||a->panel==CONSTRUCT||a->panel==STATION||a->panel==FABRICATE||a->panel==FLEET||(a->panel==SURVEY&&a->sub==9)||(a->panel==DISPATCHER&&(a->tab==0||a->tab==3)&&a->sub);
 }
 // The tools occupy part of the image. Keep the scene centered in the free
 // space without moving the saved camera or changing which chunks simulate.
@@ -151,9 +151,12 @@ void controls(App *a){
     if(key(a,SDL_SCANCODE_ESCAPE)){
         if(a->page!=RUNNING){leave_menu(a);return;}
         if(a->ui_off){a->ui_off=false;return;}
-        if(a->panel==ORBIT&&a->sub==3)close_outposts(a);
+        if(a->panel==ORBIT&&a->sub==5)port_view(a,a->tab);
+        else if(a->panel==ORBIT&&a->sub==3)close_outposts(a);
         else if((a->panel==SUPPLIES||(a->panel==ORBIT&&(a->sub==2||a->sub==4)))&&a->modal)a->modal=0;
         else if(a->panel==SUPPLIES&&a->focus==3)close_stock_inputs(a);
+        else if(a->panel==SURVEY&&a->sub==9)open_panel(a,SURVEY);
+        else if(a->panel==DISPATCHER&&a->tab==5)choose_wing(a,a->detail,0);
         else if(a->panel==DISPATCHER&&a->tab==4)open_panel(a,DISPATCHER);
         else if(a->panel!=CLOSED)open_panel(a,CLOSED);
         else if(a->dragging||a->tool==BUILD||a->tool==SELECT||a->tool==PASTE||a->tool==REMOVE)

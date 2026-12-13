@@ -83,6 +83,7 @@ static void planet(App *a,Rect r,int selected){
     clear_clip(c);
 }
 void orbit_panel(App *a,Rect r){
+    if(a->sub==5&&port_open(a->g)){convoy_panel(a,r);return;}
     if(a->sub==4){dawn_panel(a,r);return;}
     if(a->sub==3){outpost_panel(a,r);return;}
     if(a->sub==2&&port_open(a->g)){port_panel(a,r);return;}

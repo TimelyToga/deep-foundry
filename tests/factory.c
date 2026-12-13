@@ -640,6 +640,96 @@ static bool large(Game *g) {
            extra, REMOTE, dt);
     return true;
 }
+// Check each aligned ray in both halves of a roof before and after
+// eviction. Shade near a boundary and shallow rain on glass must match
+// the full scan shown in the station inspector.
+static bool solar_pages(Game *g) {
+    fresh(g);
+    World *w=&g->w;
+    const Id film[]={M_WATER,M_DIRTY,M_BRINE,M_ACID};
+    const Id blocker[]={M_STONE,M_FRAME,M_SAND,M_ICE,M_WOOD};
+    enum { SITES=256 };
+    Building roofs[SITES];
+    int expected[SITES];
+    for(int i=0;i<SITES;i++){
+        Building b={.kind=B_SOLAR,.x=(i-128)*TILE,.y=-((i/4)%4)*TILE};
+        roofs[i]=b;
+        for(int j=0;j<4;j++){
+            Pos x=b.x+2+j*4;
+            int k=(i*11+j*5)%17;
+            if(k<7){
+                put(w,x,b.y-1,cell((i+j)&1?M_GLASS:M_HULL_GLASS));
+                for(int d=0;d<k;d++)put(w,x,b.y-2-d,cell(film[(i+j+d)%4]));
+            }else if(k<=12){
+                int d=1+(i*5+j*17)%SOLAR_DEPTH;
+                put(w,x,b.y-d,cell(blocker[k%COUNT(blocker)]));
+            }else if(k==13){
+                put(w,x,b.y-17,cell(M_GLASS));
+                put(w,x,b.y-18,cell(M_WATER));
+            }else if(k==14){
+                put(w,x,b.y-16,cell(M_HULL_GLASS));
+                put(w,x,b.y-32,cell(M_STEAM));
+            }else if(k==15)put(w,x,b.y-SOLAR_DEPTH,cell(M_FRAME));
+            else put(w,x,b.y-1,cell(M_WATER));
+        }
+        expected[i]=solar_scan(w,&b).clear;
+        CHECK(solar_clear(w,&b)==expected[i]);
+    }
+    for(int pass=0;pass<3;pass++){
+        tick_clock(w);
+        CHECK(chunk_at(w,1000,1000));
+        world_trim(w,1);
+        CHECK(w->stored>20&&w->resident==1);
+        for(int i=0;i<SITES;i++)CHECK(solar_clear(w,&roofs[i])==expected[i]);
+        CHECK(w->resident==1&&!w->io_error);
+        for(int i=0;i<SITES;i+=7){
+            Building *b=&roofs[i];
+            rect_cells(w,b->x,b->y-1,TILE,1,pass?M_AIR:M_STONE);
+            CHECK(solar_clear(w,b)==solar_scan(w,b).clear);
+            expected[i]=solar_scan(w,b).clear;
+        }
+    }
+    return true;
+}
+
+// An independent all-pairs union checks negative tile coordinates, bridges
+// made by a shared load, and disabled and unfinished electrical sites.
+static bool grid_index(Game *g) {
+    fresh(g);
+    enum { N=244 };
+    int components[N];
+    const int types[]={B_POLE,B_DEPOT,B_GENERATOR,B_CRATE,B_DRILL,B_SOLAR,B_BELT};
+    for(int pass=0;pass<25;pass++){
+        g->s.used=N;
+        for(int i=0;i<N;i++){
+            uint32_t h=hash2(pass,i,789);
+            Building *b=g->s.buildings+i;
+            *b=(Building){.x=((i%20)*5+(int)(h%4)-48)*TILE,.y=((i/20)*5+(int)((h>>4)%4)-28)*TILE,
+                .kind=types[(h>>8)%COUNT(types)],.disabled=(h%11)==0,.ghost=(h%19)==0,.recipe=-1};
+            if(i%5==0)b->x+=((Pos)1<<37);
+            components[i]=b->kind!=B_CRATE&&b->kind!=B_BELT&&b->kind!=B_DRILL&&!b->ghost&&!b->disabled?i+1:0;
+        }
+        for(int i=0;i<N;i++)if(components[i]){
+            Building *a=&g->s.buildings[i];
+            for(int j=0;j<i;j++)if(components[j]&&components[i]!=components[j]){
+                Building *b=&g->s.buildings[j];
+                if(a->kind==B_DEPOT&&b->kind==B_DEPOT)continue;
+                if(llabs(a->x-b->x)>6*TILE||llabs(a->y-b->y)>6*TILE)continue;
+                int replace=components[j];
+                for(int k=0;k<N;k++)if(components[k]==replace)components[k]=components[i];
+            }
+        }
+        rebuild_sites(g);
+        tick_factory(g);
+        for(int i=0;i<N;i++){
+            int network=g->s.buildings[i].network;
+            CHECK(!!network==!!components[i]);
+            for(int j=0;j<i;j++)CHECK((network==g->s.buildings[j].network)==(components[i]==components[j]));
+        }
+    }
+    return true;
+}
+
 static bool solar_roof(Game *g) {
     game_free(g);
     game_init(g, 17, EMPTY, false); g->silent = true;
@@ -690,7 +780,7 @@ int test_factory(void) {
     if (!g) return 1;
     bool ok = starter_cost(g) && storage(g) && jams(g) && transport(g) && large(g) && liquids(g) &&
               mining(g) && mine_shaft(g) && paid_room(g) && room_test(g) && stations(g) && controls(g) &&
-              power_test(g) && low_power(g) && solar_roof(g) && demo(g);
+              power_test(g) && low_power(g) && solar_roof(g) && solar_pages(g) && grid_index(g) && demo(g);
     game_free(g);
     free(g);
     return !ok;

@@ -1,5 +1,5 @@
 #include "app.h"
-#include "port.h"
+#include "convoy.h"
 #include "drydock.h"
 #include "drones.h"
 #include "procure.h"
@@ -58,9 +58,17 @@ static void select_ship(App *a,Rect r){
     border(c,x,frame.y,w,height,UI_EDGE);
     int v=y+r.h-40;
     if(button(a,(Rect){x,v,39,38},"-",WHITE,false)&&g->s.p.belt_sector> -BELT_SECTORS)g->s.p.belt_sector--;
-    if(button(a,(Rect){x+w-39,v,39,38},"+",WHITE,false)&&g->s.p.belt_sector<BELT_SECTORS)g->s.p.belt_sector++;
-    snprintf(buf,sizeof buf,"Mining sector   /   %lld",(long long)g->s.p.belt_sector);
-    Rect sector={x+46,v,w-92,38};
+    if(button(a,(Rect){x+w-155,v,39,38},"+",WHITE,false)&&g->s.p.belt_sector<BELT_SECTORS)g->s.p.belt_sector++;
+    snprintf(buf,sizeof buf,"Sector   /   %lld",(long long)g->s.p.belt_sector);
+    Rect sector={x+46,v,w-208,38};
+    int queued=convoy_total(g);
+    char label[30];
+    if(queued)snprintf(label,sizeof label,"Queue  %d",queued);
+    else snprintf(label,sizeof label,"Queue");
+    if(button(a,(Rect){x+w-108,v,108,38},label,GOLD,g->s.p.convoy.running)){
+        convoy_view(a,t);return;
+    }
+    if(over(a,(Rect){x+w-108,v,108,38}))tip(a,"Launch queue","Automate a batch of ships. Each launch spends one spare cell pack and one powered lift charge.");
     if(button(a,sector,buf,CYAN,false))g->s.p.belt_sector=0;
     if(over(a,sector))tip(a,"Mining sector","Ore from any sector counts. Use + or - to send the next crew to fresh deposits. Click here to return to zero.");
 }
@@ -118,12 +126,13 @@ static void assembly(App *a,Rect r){
             return;
         }
     }
-    int watt=ship_watts(g,t);
+    int watt=ship_rate(g,t);
+    double seconds=ship_energy(g,t)/(3000.*watt);
     y=top+28+row*4;
     snprintf(buf,sizeof buf,"DEPOT POWER   /   %d W MAX",watt);
     fit(c,x,y,w-117,BOLD,15,CYAN,buf);
     if(active)snprintf(buf,sizeof buf,"%d W",g->port_watts);
-    else snprintf(buf,sizeof buf,"%d s at max",ship_seconds(g,t));
+    else snprintf(buf,sizeof buf,"%.1f s at max",seconds);
     right_text(c,x+w,y,MONO,15,MUTED,buf);
     bar(c,(Rect){x,y+24,w,6},completion(g,t),ink);
     if(active&&!g->port_capacity)snprintf(info,sizeof info,"Connect a construction depot to a working grid.");
@@ -133,9 +142,13 @@ static void assembly(App *a,Rect r){
     else if(ready)snprintf(info,sizeof info,"Construction complete. Launch to activate the service.");
     else snprintf(info,sizeof info,"Depots spend cargo from your pack. Loaded parts stay on this ship.");
     fit(c,x,y+38,w,REG,16,MUTED,info);
-    if(over(a,(Rect){x,y,w,32}))tip(a,"Power from all depots","Each depot can supply 256 W, doubled per upgrade. Freight draws 32 watt-ticks per unit. Assembly then takes %d seconds at full power.",ship_seconds(g,t));
+    if(over(a,(Rect){x,y,w,32}))tip(a,"Power from all depots","Each depot supplies up to 256 W. Orbital lifts add %d W in total, up to 8x the base rate. Freight draws 32 watt-ticks per unit. Assembly takes %.1f seconds at full power.",g->lift_watts,seconds);
     Rect run={x,bottom-44,w,44};
-    if(flight)action(a,run,"Under way",ink,false);
+    if(g->s.p.convoy.running){
+        snprintf(buf,sizeof buf,"Queue   /   %s",convoy_status(g));
+        if(button(a,run,buf,GOLD,false))convoy_view(a,t);
+    }
+    else if(flight)action(a,run,"Under way",ink,false);
     else if((p->active&&!active)||p->flight){
         int other=(p->active?p->active:p->flight)-1;
         snprintf(buf,sizeof buf,"View %s",ships[other].name);

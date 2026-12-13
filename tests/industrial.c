@@ -30,8 +30,29 @@ static const struct {
     {3, -1, B_SOLAR}, {5, -1, B_SOLAR}, {7, -1, B_SOLAR}
 };
 
+enum { MAX_LINES = MAX_BUILDINGS / COUNT(line), SPARES = MAX_BUILDINGS % COUNT(line) };
+
 static double milliseconds(clock_t start) {
     return 1000. * (clock() - start) / CLOCKS_PER_SEC;
+}
+
+static double wall_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000. + t.tv_nsec / 1e6;
+}
+
+static Building *build(Game *g, int kind, Pos x, Pos y, int dir) {
+    for (int p = 0; p < COUNT(machines[kind].cost); p++) {
+        Stack s = machines[kind].cost[p];
+        if (s.n) gain(g, s.id, s.n);
+    }
+    Building *b = place(g, kind, x, y, dir, false);
+    if (!b || b->ghost) return NULL;
+    for (int row = 0; row < TILE; row++)
+        for (int col = 0; col < TILE; col++)
+            if (matter(&g->w, b->x + col, b->y + row) != M_FRAME) return NULL;
+    return b;
 }
 
 static bool install(Game *g, int lines) {
@@ -49,15 +70,8 @@ static bool install(Game *g, int lines) {
         rect_cells(&g->w, x - SUPPLY, y + 7, SUPPLY, 2, M_CU_ORE);
         for (int j = 0; j < COUNT(line); j++) {
             int k = line[j].kind, level = line[j].upgrades;
-            for (int p = 0; p < COUNT(machines[k].cost); p++) {
-                Stack s = machines[k].cost[p];
-                if (s.n) gain(g, s.id, s.n);
-            }
-            Building *b = place(g, k, x + line[j].x * TILE, y + line[j].y * TILE, line[j].dir, false);
-            CHECK(b && !b->ghost);
-            for (int row = 0; row < TILE; row++)
-                for (int col = 0; col < TILE; col++)
-                    CHECK(matter(&g->w, b->x + col, b->y + row) == M_FRAME);
+            Building *b = build(g, k, x + line[j].x * TILE, y + line[j].y * TILE, line[j].dir);
+            CHECK(b);
             b->filter = line[j].filter;
             if (level) gain(g, P_PLATE, level * (level + 1));
             for (int l = 0; l < level; ++l) CHECK(upgrade_machine(g, b));
@@ -68,6 +82,11 @@ static bool install(Game *g, int lines) {
                 pay(g, &s, 1, 1);
             }
         }
+    }
+    if (lines == MAX_LINES) {
+        for (int i = 0; i < SPARES; i++) CHECK(build(g, B_CRATE, (66 + i) * TILE, 6 * TILE, 0));
+        CHECK(g->s.used == MAX_BUILDINGS);
+        CHECK(!place(g, B_CRATE, (66 + SPARES) * TILE, 6 * TILE, 0, true));
     }
     for (int id = 1; id < ITEM_COUNT; id++) CHECK(!inventory(g, id));
     tick_clock(&g->w);
@@ -98,12 +117,14 @@ static bool checkpoint(Game *g) {
 // Count cargo in transit as well as stock. Check every recipe's material
 // balance, including the charcoal spent and the washer's waste water.
 static bool audit(Game *g, int lines, int cuts, int previous) {
-    CHECK(g->s.used == lines * COUNT(line));
+    int sites = lines * COUNT(line);
+    CHECK(g->s.used == (lines == MAX_LINES ? MAX_BUILDINGS : sites));
     int stock[ITEM_COUNT] = {0};
     uint64_t delivered = 0;
     for (int i = 0; i < g->s.used; i++) {
         Building *b = &g->s.buildings[i];
-        CHECK(b->kind == line[i % COUNT(line)].kind && !b->ghost);
+        CHECK(b->kind == (i < sites ? line[i % COUNT(line)].kind : B_CRATE) && !b->ghost);
+        if (i >= sites) CHECK(building_at(g, (66 + i - sites) * TILE, 6 * TILE) == b);
         if (b->kind == B_DRILL) CHECK(b->made == (uint64_t)cuts && b->filter == M_CU_ORE);
         if (b->kind == B_DEPOT) {
             CHECK(b->made > (uint64_t)previous);
@@ -133,12 +154,26 @@ static int compare_time(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
+static const char *milestone(int tick) {
+    switch (tick) {
+    case 1: return "first";
+    case 4: return "first cut";
+    case DAY + NIGHT / 2 + 1: return "after load";
+    case DAY + NIGHT + 1: return "power restored";
+    case DAY + NIGHT + 4: return "first cut after load";
+    default: return NULL;
+    }
+}
+
 static bool run(Game *g, int lines) {
+    bool maximum = lines == MAX_LINES;
     clock_t start = clock();
     CHECK(install(g, lines));
     printf("Industrial: %d sites, %d lines, %.1f CPU ms to install and trim to %d chunks\n",
            g->s.used, lines, milliseconds(start), CACHE);
     double elapsed = 0, sample[TICKS];
+    double warm[2 * DAY];
+    int warmed = 0, over = 0, wall_slow = 0;
     int first = 0, count = 0, peak = 0, slow = 0;
     // Sample noon, midnight and the following noon without waiting a full
     // solar day. Use the full game loop, with the player away from the mine.
@@ -146,9 +181,23 @@ static bool run(Game *g, int lines) {
         g->w.tick = phase * 5400;
         int ticks = phase == 1 ? NIGHT : DAY;
         for (int i = 0; i < ticks; i++) {
+            double start_wall = maximum ? wall_ms() : 0;
             start = clock();
             tick_game(g, 0, 0, false);
             double dt = milliseconds(start);
+            if (maximum) {
+                double wall = wall_ms() - start_wall;
+                wall_slow += wall > 1000. / 30;
+                const char *event = milestone(count + 1);
+                if (event)
+                    printf("Tick %d (%s): %.3f CPU ms, %.3f wall ms, %d resident chunks\n",
+                           count + 1, event, dt, wall, g->w.resident);
+                // Allow two full solar scan cycles after each start.
+                if (phase != 1 && i >= 30) {
+                    warm[warmed++] = wall;
+                    over += wall > 1000. / 30;
+                }
+            }
             elapsed += dt;
             sample[count] = dt;
             if (dt > sample[peak]) peak = count;
@@ -172,7 +221,7 @@ static bool run(Game *g, int lines) {
         if (!phase) first = inventory(g, P_WIRE);
     }
     CHECK(inventory(g, P_WIRE) > first);
-    for (int i = 0; i < g->s.used; i += COUNT(line)) {
+    for (int i = 0; i < lines * COUNT(line); i += COUNT(line)) {
         Building *b = &g->s.buildings[i];
         for (int d = 1; d <= SUPPLY; d++) {
             CHECK(matter(&g->w, b->x - d, b->y + 6) == M_SN_ORE);
@@ -181,6 +230,17 @@ static bool run(Game *g, int lines) {
         }
     }
     CHECK(count == TICKS && !g->w.io_error);
+    if (maximum) {
+        qsort(warm, warmed, sizeof *warm, compare_time);
+        printf("Maximum: %d production sites + %d crates, %llu wire made, %llu in transit or stock\n",
+               lines * COUNT(line), SPARES, (unsigned long long)g->s.p.line_made[P_WIRE],
+               (unsigned long long)(g->s.p.line_made[P_WIRE] - g->s.p.delivered));
+        printf("Warm daylight wall ms/tick: %.3f median, %.3f p95, %.3f peak\n",
+               (warm[warmed / 2 - 1] + warm[warmed / 2]) / 2,
+               warm[(95 * warmed + 99) / 100 - 1], warm[warmed - 1]);
+        printf("Wall time over 33.33 ms: %d/%d warm daylight ticks, %d/%d overall\n",
+               over, warmed, wall_slow, count);
+    }
     qsort(sample, count, sizeof *sample, compare_time);
     printf("Industrial: %llu ore, %d wire in pack (%d before outage), %d ticks, "
            "no rendering\n", (unsigned long long)g->s.p.drilled, inventory(g, P_WIRE), first, count);
@@ -194,7 +254,10 @@ int test_industrial(void) {
     Game *g = calloc(1, sizeof *g);
     if (!g) return 1;
     const char *scale = getenv("TIMTECH_SCALE");
-    bool ok = run(g, scale && !strcmp(scale, "1") ? 1000 : 32);
+    const char *maximum = getenv("TIMTECH_MAXIMUM");
+    int lines = scale && !strcmp(scale, "1") ? 1000 : 32;
+    if (maximum && !strcmp(maximum, "1")) lines = MAX_LINES;
+    bool ok = run(g, lines);
     game_free(g);
     free(g);
     return !ok;

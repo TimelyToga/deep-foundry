@@ -5,7 +5,7 @@
 #include "drones.h"
 #include "procure.h"
 #include "crown.h"
-#include "port.h"
+#include "convoy.h"
 #include "dawn.h"
 #include <stdarg.h>
 
@@ -836,10 +836,11 @@ void tick_game(Game *g,int ax,int ay,bool thrust){
     if(w->tick%30==0&&w->pollution>0)w->pollution--;
     if(w->tick%(project_done(g,4)?3:12)==0)advance_ghosts(g);
     if(g->s.used)tick_factory(g);
-    else g->network_count=0;
+    else g->network_count=g->lift_watts=0;
     tick_wings(g);
     if(g->s.p.crown_project)crown_tick(g);
     if(g->s.p.port.active||g->s.p.port.flight)port_tick(g);
+    if(g->s.p.convoy.running)convoy_tick(g);
     tick_production(g);
     tick_dispatch(g);
     if(g->s.p.order_count&&g->s.p.elapsed%6==0)tick_mine_orders(g);

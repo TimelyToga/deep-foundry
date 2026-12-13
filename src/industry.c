@@ -1,5 +1,6 @@
 #include "app.h"
 #include "solar.h"
+#include "lift.h"
 
 // Browser history lives only as long as a panel is open. The snapshot contains
 // selections, never game data. Returning to a recipe rechecks today's stock.
@@ -536,7 +537,7 @@ static void fabricate(App *a,Rect r,int ri){
 }
 
 static bool grid_machine(int k){return k>=B_TURBINE&&k<=B_FUSION;}
-static bool logistics(int k){return k<=B_DRILL||(k>=B_DEPOT&&k<=B_WARP);}
+static bool logistics(int k){return k==B_ELEVATOR||k<=B_DRILL||(k>=B_DEPOT&&k<=B_WARP);}
 static bool affordable(Game *g,int k){return g->s.p.sandbox||afford(g,machines[k].cost,3,1);}
 
 static void building_card(App *a,Rect r,int k){
@@ -966,6 +967,12 @@ static void station_status(App *a,Rect r,Building *b){
     art(a,k,r.x,r.y,67,b->dir,b->level,status==WORKING);
     fit(c,r.x+80,r.y,r.w-80,BOLD,26,WHITE,machines[k].name);
     snprintf(s,sizeof s,"%s    /    %dx    /    %llu made",status_name[status],1<<b->level,(unsigned long long)b->made);
+    if(k==B_ELEVATOR){
+        done=g->s.p.sandbox?LIFT_CHARGE:b->progress;ticks=LIFT_CHARGE;
+        bool on=lift_linked(g,(int)(b-g->s.buildings));
+        tint=on?CYAN:GOLD;
+        snprintf(s,sizeof s,"%s    /    %d%% charged    /    %dx",on?(done==ticks?"Ready":"Charging"):b->disabled?"Paused":"No link",done*100/ticks,1<<b->level);
+    }
     SolarScan sky={0};
     if(k==B_SOLAR){
         sky=solar_scan(&g->w,b);
@@ -981,6 +988,7 @@ static void station_status(App *a,Rect r,Building *b){
         else snprintf(s,sizeof s,"%s   /   %s",mode,name_of(recipes[current].out.id));
     }else if(processor(k))snprintf(s,sizeof s,"Automatic   /   Waiting for ingredients");
     else snprintf(s,sizeof s,"%s",machines[k].help);
+    if(k==B_ELEVATOR)snprintf(s,sizeof s,"Link two lifts on powered depot grids to travel.");
     if(k==B_SOLAR&&b->y<=64){
         for(int i=0;i<SOLAR_STRIPS;i++)if(sky.shade[i]){
             snprintf(s,sizeof s,"%s blocks strip %d, %d cell%s above the panel.",name_of(sky.shade[i]),i+1,sky.height[i],sky.height[i]==1?"":"s");break;
@@ -988,7 +996,7 @@ static void station_status(App *a,Rect r,Building *b){
     }
     fit(c,r.x,r.y+77,r.w,REG,18,WHITE,s);
     bar(c,(Rect){r.x,r.y+103,r.w,5},k==B_SOLAR?sky.clear/4.f:ticks?(float)done/ticks:0,CYAN);
-    if(k>=B_KILN_ROOM){
+    if(k>=B_KILN_ROOM&&k<=B_PLASMA_ROOM){
         int temp=0,ok=room_check(g,b,&temp);
         Id wall=k==B_KILN_ROOM?M_BRICK:k==B_BLAST_ROOM?M_FIREBRICK:M_CERAMIC;
         if(ok==1)snprintf(s,sizeof s,"Room sealed   /   %d C",temp);
@@ -1009,7 +1017,8 @@ static void station_status(App *a,Rect r,Building *b){
         b->disabled=!b->disabled;g->power_dirty=true;
     }
     snprintf(s,sizeof s,"Rotate  /  %s",directions[b->dir]);
-    if(button(a,(Rect){r.x+w+6,y,w,35},k==B_SOLAR?"View roof":s,WHITE,false)){
+    if(button(a,(Rect){r.x+w+6,y,w,35},k==B_ELEVATOR?"Lifts":k==B_SOLAR?"View roof":s,WHITE,false)){
+        if(k==B_ELEVATOR){lift_view(a,(int)(b-g->s.buildings));return;}
         if(k==B_SOLAR){
             focus_camera(a,b->x+8,b->y-12);select_tool(a,DRILL,0);open_panel(a,CLOSED);return;
         }
@@ -1026,7 +1035,19 @@ static void station_status(App *a,Rect r,Building *b){
         }
     }
     Rect content={r.x,r.y+197,r.w,r.h-197};
-    if(k==B_SOLAR)array_status(a,content,b,sky);
+    if(k==B_ELEVATOR){
+        int from=(int)(b-g->s.buildings);
+        text(c,content.x,content.y,BOLD,16,GOLD,"ORBITAL LINK");
+        snprintf(s,sizeof s,"Station %d   /   %d W draw   /   +%d W Starport limit",from+1,watts_used(b),lift_capacity(b));
+        fit(c,content.x,content.y+28,content.w,REG,18,WHITE,s);
+        const char *why=!lift_linked(g,from)?"Connect this lift to a powered construction depot on the same grid.":
+            !lift_in_range(g,from)?"Move within 112 cells of the station to board.":
+            g->s.p.sandbox?"Select any other built lift to ride in Sandbox.":"Each trip uses all the charge at both stations. More power and higher grades shorten the wait.";
+        wrap(c,content.x,content.y+61,content.w,REG,18,MUTED,why);
+        if(button(a,(Rect){content.x,content.y+content.h-38,content.w,38},"Choose destination",CYAN,false))
+            lift_view(a,from);
+    }
+    else if(k==B_SOLAR)array_status(a,content,b,sky);
     else storage(a,content,b);
 }
 
@@ -1142,7 +1163,8 @@ static void overview(App *a,Rect r,Building *b){
                  (long long)u,(long long)v,k==B_SWITCH?"One pulse keeps the switch on for 20 ticks.":"Use Z to route pulses through a gate.");
     }
     const char *details=job>=0?"A queued order is using this station. It draws from your pack and returns products there.":
-        k>=B_KILN_ROOM?"Use the controller as one wall. Enclose 4 to 1024 cells at its front face. Keep every wall within 32 cells.":
+        k==B_ELEVATOR?"Use Survey to ride between charged stations. Extra capacity lets depots draw more power to load and build ships.":
+        k>=B_KILN_ROOM&&k<=B_PLASMA_ROOM?"Use the controller as one wall. Enclose 4 to 1024 cells at its front face. Keep every wall within 32 cells.":
         processor(k)?"Pick a recipe or leave it on automatic. Supply the input slots by hand or from a belt. Collect products from the last four slots.":
         k==B_DRILL?"Each unit of steam mines eight cells. An upgraded bore with electric power can also run without steam.":
         k==B_SENSOR||k==B_SWITCH?signal:
@@ -1156,7 +1178,8 @@ static void overview(App *a,Rect r,Building *b){
     char s[144];
     snprintf(s,sizeof s,"Location    /    %lld, %lld",(long long)b->x,(long long)b->y);
     fit(c,r.x,y,r.w,REG,18,WHITE,s);y+=26;
-    if(k==B_SOLAR)snprintf(s,sizeof s,"Light including orbital mirrors    /    %.0f%%",solar_light(g)*100);
+    if(k==B_ELEVATOR)snprintf(s,sizeof s,"Full charge   /   %.1f seconds at full power",12./(1<<b->level));
+    else if(k==B_SOLAR)snprintf(s,sizeof s,"Light including orbital mirrors    /    %.0f%%",solar_light(g)*100);
     else snprintf(s,sizeof s,"Filter    /    %s",b->filter?name_of(b->filter):"None");
     fit(c,r.x,y,r.w,REG,18,WHITE,s);y+=33;
     text(c,r.x,y,BOLD,16,GOLD,"POWER");y+=25;
@@ -1250,7 +1273,7 @@ void station_panel(App *a,Rect area){
     if(recipes_here)names[n++]="Recipe";
     int load_tab=n;
     if(load_here)names[n++]="Load";
-    int filter_tab=k==B_SOLAR?-1:n;
+    int filter_tab=k==B_SOLAR||k==B_ELEVATOR?-1:n;
     if(filter_tab>=0)names[n++]="Filter";
     int overview_tab=n;
     names[n++]="Details";

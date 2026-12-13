@@ -1,5 +1,7 @@
 #include "app.h"
 #include "drones.h"
+#include "flotilla.h"
+#include "lift_fx.h"
 #include "belt_sky.h"
 #include "land_sky.h"
 #include "dawn.h"
@@ -448,45 +450,7 @@ static void site_art(App *a){
 #endif
     draw_sites(a,c,snap(x0),x0+c->w);
 }
-// Display representative craft from the actual sortie. Cargo colour and
-// progress come from the simulation. No world cells are read by this pass.
-static void drones(App *a){
-    Game *g=a->g;Canvas *c=&a->view;
-    if(!g->s.p.tech[T_DRONES]||g->s.p.sandbox)return;
-    for(int i=0;i<MAX_MARKS;i++){
-        Wing *w=&g->s.p.wings[i];int dock=g->wing_dock[i];
-        if(!w->drones||dock<0||dock>=g->s.used)continue;
-        Building *base=&g->s.buildings[dock];
-        if(base->kind!=B_DEPOT||base->ghost)continue;
-        bool laden=w->cargo>0;
-        if(!laden&&(w->hold||!w->recovered))continue;
-        if(!laden&&g->wing_status[i]!=W_READY)continue;
-        int n=min_i(5,1+w->drones/8);
-        double u=(double)((g->s.p.elapsed+MAX_MARKS-i)%MAX_MARKS)/MAX_MARKS;
-        if(!base->fraction)u=0;
-        double t=laden?(w->travel-u)/max_i(1,w->flight):u;
-        if(a->prefs.reduced)t=laden?.05:0;
-        double ax=base->x+8-a->cam.left,ay=base->y-3-a->cam.top;
-        double dx=w->source.x-base->x-8,dy=w->source.y-base->y+3;
-        int side=(dx<0)^laden?-1:1;
-        for(int j=0;j<n;j++){
-            double f=clamp(t+(j*.033)*(laden?1:-1),0,1);
-            double v=f*f*(3-2*f);
-            double x=ax+dx*v+(j%2?1:-1)*5*j;
-            double y=ay+dy*v-(64+4*j)*f*(1-f)-j*4+sin(g->w.tick*.3+j);
-            if(x< -16||x>c->w+16||y< -16||y>c->h+16)continue;
-            int l=(int)round(x),h=(int)round(y);
-            Color co=laden?tint_of(mined(w->raw)):0x67eefe;
-            glow(c,l,h,7,co,65);
-            for(int k=0;k<6;k++)dot(c,l-side*(4+k),h,0x7bf7ff,240-36*k);
-            box(c,l-4,h-1,9,3,0x132338);box(c,l-2,h-2,5,5,0x172244);
-            box(c,l-3,h-1,7,1,0xe9edf3);box(c,l-2,h,5,1,0x5e7899);
-            box(c,l+(side>0?1:-3),h,3,1,0x60fff0);
-            box(c,l-1,h-2,2,1,0xffad59);
-            if(laden){box(c,l-2,h+2,5,3,0x101c31);box(c,l-1,h+2,3,2,co);}
-        }
-    }
-}
+
 static void particles(App *a){
     Canvas *c=&a->view;Game *g=a->g;
     for(int i=0;i<MAX_FX;i++){
@@ -611,7 +575,8 @@ void paint_world(App *a){
     if(world->terrain==PLANET&&llabs(left)<w+80&&llabs(top)<h+126)
         draw_hub(c,(int)-left,(int)-top,g->s.p.tier,a->time,g->s.p.won);
     site_art(a);
-    drones(a);
+    if(a->g->placed[B_ELEVATOR])lift_fx(a);
+    flotilla_draw(a);
     robot(a,p);
     particles(a);
     magnify(&a->screen,c,a->cam.zoom);

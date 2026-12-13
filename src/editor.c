@@ -466,7 +466,7 @@ static bool read_plan(App *a, int slot, Layout *out) {
     bool loaded = !memcmp(h.magic, "TTSCH02", 8);
     if ((!loaded && memcmp(h.magic, "TTSCH01", 8)) || (loaded && !h.n) || !h.name[0] || h.name[NAME - 1] ||
         !h.w || !h.h || h.w > SPAN || h.h > SPAN || (!h.n && !h.m) || h.n > MAX_BUILDINGS || h.m > CELLS ||
-        h.items != ITEM_COUNT || h.machines != B_COUNT || h.recipes != (unsigned)recipe_count ||
+        h.items != ITEM_COUNT || (h.machines != B_COUNT && h.machines != B_ELEVATOR) || h.recipes != (unsigned)recipe_count ||
         (h.n && (h.w % TILE || h.h % TILE)) || h.m > h.w * h.h || h.n > (h.w / TILE) * (h.h / TILE))
         goto done;
     if (!out) {
@@ -497,7 +497,7 @@ static bool read_plan(App *a, int slot, Layout *out) {
     for (int i = 0; i < l.n; i++) {
         Site q = l.site[i];
         if (q.x < 0 || q.y < 0 || q.x >= l.w || q.y >= l.h || q.x % TILE || q.y % TILE || !q.kind ||
-            q.kind >= B_COUNT || q.dir > 3 || q.level > 3 || q.flags > SITE_OFF || q.recipe < -1 ||
+            q.kind >= h.machines || q.dir > 3 || q.level > 3 || q.flags > SITE_OFF || q.recipe < -1 ||
             q.recipe >= recipe_count || q.filter >= ITEM_COUNT)
             goto done;
     }

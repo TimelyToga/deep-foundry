@@ -1,5 +1,6 @@
 // A single continuous, paid, scripted expedition. See docs/journey.md.
 #include "crown.h"
+#include "dawn.h"
 #include "drones.h"
 #include "procure.h"
 #include "sourcing.h"
@@ -7,8 +8,8 @@
 typedef struct {
     Game *g;
     bool solar_only, automatic, bench;
-    int sets[MAN_CROWN + 1], reviews, stacks, chains;
-    int requests[MAN_CROWN + 1], topups, shipments, fees, auto_batches, auto_steps;
+    int sets[MAN_HABITAT + 1], reviews, stacks, chains;
+    int requests[MAN_HABITAT + 1], topups, shipments, fees, auto_batches, auto_steps;
     int discards, drill_packs;
     int mining, coordinated, managed_cells, managed_lots, managed_packs;
     int cuts, jobs, batches, recalls, night, wing_cells, wing_packs, assignments, ticks, unpowered, study;
@@ -202,7 +203,7 @@ static bool paid(Trip *t) {
 
 static bool dispatch_tick(Trip *t);
 
-static bool extract(Trip *t, int slot, Id id, int crew, int n) {
+static bool extract(Trip *t, int slot, Id id, int crew, int n, int *local_energy) {
     Game *g = t->g;
     Wing *wing = &g->s.p.wings[slot];
     int old = inventory(g, id), packs = inventory(g, P_BATTERY), fleet = inventory(g, P_DRONE),
@@ -214,14 +215,29 @@ static bool extract(Trip *t, int slot, Id id, int crew, int n) {
     CHECK(inventory(g, P_DRONE) == fleet - crew && wings_valid(g), "fleet payment");
     uint32_t start = g->w.tick;
     bool saw_load = false;
+    int local = local_energy ? wing_depot(g, slot) : -1;
     while (g->s.p.delivered - delivered < (uint64_t)(n - old)) {
         int status = g->wing_status[slot];
+        bool flying = wing->drones > 0;
+        if (local_energy) CHECK(local >= 0 && (!flying || g->wing_dock[slot] == local), "local crew");
         CHECK(status != W_EMPTY && status != W_FUEL && g->w.tick - start < 54000, "mining %s: %s (%d/%d)",
               name_of(id), wing_states[status], inventory(g, id), n);
         if (running) {
             if (!dispatch_tick(t)) return false;
         } else
             wait_ticks(t, 1);
+        if (local_energy) {
+            Building *b = &g->s.buildings[local];
+            Network net = g->networks[b->network];
+            int load = watts_used(b) + (flying ? wing_watts(crew) : 0);
+            CHECK(net.demand == load && net.generated == load && net.percent == 100,
+                  "mining demand %d/%d", net.demand, load);
+            if (wing->cargo)
+                CHECK(matter(&g->w, wing->source.x, wing->source.y) == M_AIR, "uncut ore");
+            CHECK(g->s.p.drone_ore - g->s.p.delivered == (uint64_t)(wing->cargo + stock_count(b, id)),
+                  "ore in transit");
+            *local_energy -= load;
+        }
         if (slot > 0) {
             int dock = wing_depot(g, slot);
             CHECK(dock >= 0, "lost depot");
@@ -264,7 +280,7 @@ static bool drones(Trip *t, Id id, int count) {
     int n = max_i(count, inventory(g, id) + 128);
     int slot = guide_mine(g, mark, id, true);
     CHECK(slot >= 0, "no Guide waypoint for %s", name_of(id));
-    return extract(t, slot, id, 16, n);
+    return extract(t, slot, id, 16, n, NULL);
 }
 
 static int route(Game *g, Id id) {
@@ -919,7 +935,7 @@ static bool run_mine(Trip *t, int i) {
     CHECK(depot->network && depot->network == source->network && depot->fraction == 100, "local grid");
     Id ore = asteroids[i].ore;
     uint32_t start = g->w.tick;
-    CHECK(extract(t, slot, ore, CREW, inventory(g, ore) + project->ore) &&
+    CHECK(extract(t, slot, ore, CREW, inventory(g, ore) + project->ore, NULL) &&
               p->belt_ore[i] == (uint64_t)project->ore,
           "local ore");
     int elapsed = g->w.tick - start;
@@ -1015,14 +1031,17 @@ static bool complete_crown(Trip *t) {
     return true;
 }
 
+#include "stars.h"
+
 int test_journey(void) {
     const char *run = getenv("TIMTECH_JOURNEY");
-    bool bench = run && !strcmp(run, "bench");
+    bool stars = run && !strcmp(run, "stars");
+    bool bench = stars || (run && !strcmp(run, "bench"));
     int mining = bench || (run && !strcmp(run, "full")) ? 2 : run && !strcmp(run, "exact") ? 1 : 0;
     bool automatic = mining || (run && !strcmp(run, "auto"));
     bool belt = automatic || (run && !strcmp(run, "crown"));
     if (!belt && (!run || strcmp(run, "1"))) {
-        puts("Live planet skipped. Set TIMTECH_JOURNEY to 1, crown, auto, exact, full or bench. See "
+        puts("Live planet skipped. Set TIMTECH_JOURNEY to 1, crown, auto, exact, full, bench or stars. See "
              "docs/journey.md.");
         return 0;
     }
@@ -1036,10 +1055,10 @@ int test_journey(void) {
                  .mining = mining,
                  .automatic = automatic,
                  .solar_only = !belt && solo && !strcmp(solo, "1")};
-    bool ok = play(&trip) && (!belt || complete_crown(&trip));
+    bool ok = play(&trip) && (!belt || complete_crown(&trip)) && (!stars || second_sun(&trip));
     if (ok && belt) {
         int requests = 0;
-        for (int i = MAN_STUDY; i <= MAN_CROWN; ++i) requests += trip.requests[i];
+        for (int i = MAN_STUDY; i <= MAN_HABITAT; ++i) requests += trip.requests[i];
         printf("%d order and crew confirmations, excluding menu navigation and the midnight check.\n",
                trip.jobs + requests + trip.assignments * (automatic ? 1 : 2));
     }
@@ -1060,6 +1079,12 @@ int test_journey(void) {
                "covering %d stacks. %d separate multi-step chains.\n",
                trip.reviews, trip.sets[MAN_NONE], trip.sets[MAN_STUDY], trip.sets[MAN_HUB],
                trip.sets[MAN_MODULE], trip.sets[MAN_CROWN], trip.stacks, trip.chains);
+    }
+    if (ok && stars) {
+        printf("Additional sets for %d ships, %d colonies, %d habitats. Additional Order once requests "
+               "for %d ships, %d colonies, %d habitats.\n",
+               trip.sets[MAN_SHIP], trip.sets[MAN_DAWN], trip.sets[MAN_HABITAT], trip.requests[MAN_SHIP],
+               trip.requests[MAN_DAWN], trip.requests[MAN_HABITAT]);
     }
     game_free(g);
     free(g);

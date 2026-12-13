@@ -1,4 +1,4 @@
-#include "port.h"
+#include "convoy.h"
 #include "sound.h"
 
 // The ships carry two distinct ore types and two finished components.
@@ -14,7 +14,7 @@ const Ship ships[SHIP_TYPES]={
     [FORGE]={"Stellar forge","Each rank adds a full base production rate to every powered and mechanical station.",
         {6,7},{{P_ANCHOR,8},{P_FUSION,24}},0xd7a4ff}
 };
-enum { FREIGHT_COST=3200, MAX_TRIPS=1000000 };
+enum { FREIGHT_COST=3200, MAX_TRIPS=SHIP_LIMIT };
 static int grade(const Game *g,int t){return min_i(SHIP_RANKS-1,ship_rank(g,t));}
 int ship_serial(const Game *g){
     int n=0;
@@ -22,10 +22,19 @@ int ship_serial(const Game *g){
     return n;
 }
 int ship_watts(const Game *g,int t){return 2048*(grade(g,t)+1);}
+// Lifts raise the instantaneous transfer limit. Every freight unit and
+// assembly still costs the same amount of energy.
+int ship_rate(const Game *g,int t){
+    int base=ship_watts(g,t);
+    return min_i(base*8,base+g->lift_watts);
+}
 int ship_seconds(const Game *g,int t){return 20+6*grade(g,t);}
 int64_t ship_energy(const Game *g,int t){return (int64_t)ship_watts(g,t)*ship_seconds(g,t)*3000;}
 void ship_bill(const Game *g,int t,Stack bill[4]){
-    int rank=grade(g,t);
+    ship_quote(g,t,0,bill);
+}
+void ship_quote(const Game *g,int t,int ahead,Stack bill[4]){
+    int rank=min_i(SHIP_RANKS-1,grade(g,t)+ahead);
     for(int j=0;j<2;j++){
         bill[j]=(Stack){asteroids[ships[t].site[j]].ore,(8192>>j)<<rank};
         bill[j+2]=ships[t].part[j];
@@ -37,13 +46,13 @@ static uint64_t certified(const Game *g,int t,int j){
     uint64_t units=(1u<<paid)-1u+(uint64_t)(n-paid)*(1u<<(SHIP_RANKS-1));
     return crown[ships[t].site[j]].ore+units*(8192>>j)+g->s.p.port.cargo[t][j];
 }
-static int proven(const Game *g,int t,int j){
+int ship_credit(const Game *g,int t,int j){
     uint64_t used=certified(g,t,j),cuts=g->s.p.belt_ore[ships[t].site[j]];
     return cuts>used?(int)fmin(cuts-used,INT_MAX):0;
 }
 int ship_unproven(const Game *g,int t,int j){
     Stack bill[4];ship_bill(g,t,bill);
-    return max_i(0,bill[j].n-g->s.p.port.cargo[t][j]-proven(g,t,j));
+    return max_i(0,bill[j].n-g->s.p.port.cargo[t][j]-ship_credit(g,t,j));
 }
 bool ship_loaded(const Game *g,int t){
     Stack bill[4];ship_bill(g,t,bill);
@@ -80,11 +89,16 @@ bool ship_start(Game *g,int t){
     Starport *yard=&g->s.p.port;
     if(!port_open(g)||t<0||t>=4||yard->active||yard->flight||
        yard->work[t]>=ship_energy(g,t)||yard->commissioned[t]>=MAX_TRIPS)return false;
+    if(g->s.p.convoy.running&&!g->s.p.convoy.left[t])return false;
     yard->active=t+1;
-    chime(g,SND_BUILD);
+    if(!g->s.p.convoy.running)chime(g,SND_BUILD);
     return true;
 }
 void ship_pause(Game *g){
+    g->s.p.convoy.running=0;
+    ship_idle(g);
+}
+void ship_idle(Game *g){
     g->s.p.port.active=0;
     g->port_capacity=g->port_watts=0;
 }
@@ -92,32 +106,62 @@ bool ship_launch(Game *g,int t){
     Starport *yard=&g->s.p.port;
     if(!port_open(g)||t<0||t>=4||yard->active||yard->flight||!ship_loaded(g,t)||
        yard->work[t]!=ship_energy(g,t)||yard->commissioned[t]>=MAX_TRIPS)return false;
+    Convoy *q=&g->s.p.convoy;
+    if(q->running){
+        int lift=convoy_lift(g);
+        if(!q->left[t]||lift<0||!automation_stock(g,P_BATTERY))return false;
+        g->s.buildings[lift].progress=0;
+        g->s.p.amount[P_BATTERY]--;
+        g->shipping_packs++;
+        q->left[t]--;
+        q->next=(t+1)%SHIP_TYPES;
+        if(!convoy_total(g))q->running=0;
+    }
     yard->flight=t+1;yard->launch_left=LAUNCH_TICKS;
+    q->left[t]=min_i(q->left[t],convoy_limit(g,t));
     chime(g,SND_WARP);
     return true;
 }
 static int available(Game *g,int t,int j,const Stack bill[4]){
     int remains=bill[j].n-g->s.p.port.cargo[t][j];
     int n=min_i(remains,automation_stock(g,bill[j].id));
-    if(n&&j<2)n=min_i(n,proven(g,t,j));
+    if(n&&j<2)n=min_i(n,ship_credit(g,t,j));
     return n;
+}
+bool ship_supplied(Game *g,int t){
+    if(ship_loaded(g,t))return true;
+    Stack bill[4];ship_bill(g,t,bill);
+    for(int j=0;j<4;j++)if(available(g,t,j,bill))return true;
+    return false;
 }
 // Each live depot contributes 256/512/1024/2048 W of capacity on its
 // local grid. Divide the request proportionally before fuel and battery
 // dispatch. A disconnected grid contributes no work.
 void port_load(Game *g){
     int t=g->s.p.port.active-1;
-    int capacity=0;
-    for(int k=1;k<=g->network_count;k++)capacity+=g->networks[k].port;
+    int capacity=0,grids=0;
+    for(int k=1;k<=g->network_count;k++){
+        capacity+=g->networks[k].port;
+        grids+=g->networks[k].port>0;
+    }
     g->port_capacity=capacity;
     Stack bill[4];ship_bill(g,t,bill);
     int n=0;
     for(int j=0;j<4;j++)n+=available(g,t,j,bill);
     int64_t required=n?(int64_t)n*FREIGHT_COST-g->s.p.port.freight[t]:
         ship_loaded(g,t)?ship_energy(g,t)-g->s.p.port.work[t]:0;
-    int load=min_i(capacity,min_i(ship_watts(g,t),(int)((required+99)/100)));
+    int load=min_i(capacity,min_i(ship_rate(g,t),(int)((required+99)/100)));
+    // The last grid gets any fractional watt after rounding. Rotate
+    // through actual depot grids, including those idling between pulses.
+    // A spent reactor can no longer claim the final watt indefinitely.
+    if(!grids)return;
+    int skip=(int)(g->s.p.elapsed%grids),first=1;
+    while(skip){
+        if(g->networks[first].port)skip--;
+        first++;
+    }
     int left=capacity;
-    for(int k=1;k<=g->network_count;k++){
+    for(int i=0,k=first;i<g->network_count;i++,k=k==g->network_count?1:k+1){
         Network *net=&g->networks[k];
         int amount=net->port;
         if(!amount)continue;
@@ -164,8 +208,8 @@ void port_tick(Game *g){
         yard->work[t]+=power;
         if(yard->work[t]>=ship_energy(g,t)){
             yard->work[t]=ship_energy(g,t);
-            ship_pause(g);
-            notice(g,ships[t].color,"%s ready to launch   /   Open Orbit",ships[t].name);
+            ship_idle(g);
+            if(!g->s.p.convoy.running)notice(g,ships[t].color,"%s ready to launch   /   Open Orbit",ships[t].name);
             chime(g,SND_UNLOCK);
         }
     }

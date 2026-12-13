@@ -396,6 +396,7 @@ static void target_detail(App *a,Rect r,bool fuel_queued){
 }
 
 void dispatch_panel(App *a,Rect area){
+    if(a->tab==5){routes_panel(a,area);return;}
     if(a->tab==4){factory_orders_panel(a,area);return;}
     Canvas *c=&a->screen;Game *g=a->g;
     const char *names[]={"Stock orders","Projects","Signals","Drones"};
@@ -434,6 +435,12 @@ void dispatch_panel(App *a,Rect area){
             int n=0;for(int i=0;i<MAX_MARKS;i++)n+=g->s.p.wings[i].drones;
             snprintf(sum,sizeof sum,"%d drones deployed",n);
         }else snprintf(sum,sizeof sum,"%llu shipments",(unsigned long long)g->s.p.shipments);
+    }
+    if(a->tab==3&&planet){
+        if(button(a,(Rect){start,area.y,min_i(126,end-start),38},"Routes",CYAN,false)){
+            routes_view(a,a->detail);return;
+        }
+        start+=136;
     }
     if(!a->tab&&planet){
         if(button(a,(Rect){start,area.y,min_i(178,end-start),38},"Factory orders",BLUE,false)){

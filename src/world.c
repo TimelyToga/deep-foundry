@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "world.h"
+#include "solar.h"
 #include <unistd.h>
 #include <zlib.h>
 
@@ -174,6 +175,7 @@ static void trim(World *w,int budget,uint32_t min_age){
         int blocks,cells;active_totals(c,&blocks,&cells);
         w->active_blocks=max_i(0,w->active_blocks-blocks);
         w->active_cells=max_i(0,w->active_cells-cells);
+        if(c->packed&&c->y<1)solar_cache(c);
         resident_remove(w,c);free_cells(c);
         if(!c->packed){table_remove(w,c);free(c);}
     }
