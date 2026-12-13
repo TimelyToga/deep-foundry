@@ -2,6 +2,7 @@
 #include "procure.h"
 #include "crown.h"
 #include "port.h"
+#include "dawn.h"
 #include "sourcing.h"
 #include "drones.h"
 #include "landmark.h"
@@ -376,6 +377,7 @@ static void destination(App *a,int kind,int id){
     case MAN_MODULE:open_panel(a,ORBIT);a->tab=id;break;
     case MAN_CROWN:crown_view(a,id);break;
     case MAN_SHIP:port_view(a,id);break;
+    case MAN_DAWN:case MAN_HABITAT:dawn_view(a,id);a->focus=kind==MAN_DAWN;break;
     }
 }
 
@@ -469,7 +471,8 @@ static void milestone(App *a,Rect area,int kind,int id,const SupplyBill *bill){
         stored+=inventory(g,part)>=bill->need[part];
     }
     bool ready=stored==bill->count;
-    static const char *links[]={"","View study","View Hub","View orbit","View Crown","View ship"};
+    static const char *links[]={"","View study","View Hub","View orbit","View Crown","View ship","View colony","View habitat"};
+    _Static_assert(COUNT(links)==MAN_HABITAT+1,"link for each cargo destination");
     if(button(a,(Rect){x+left-133,y,133,35},links[kind],ready?GREEN:BLUE,false)){
         destination(a,kind,id);return;
     }
@@ -488,6 +491,8 @@ static void milestone(App *a,Rect area,int kind,int id,const SupplyBill *bill){
     case MAN_HUB:snprintf(title,sizeof title,"Hub   /   %s",stages[id].name);break;
     case MAN_MODULE:snprintf(title,sizeof title,"%s   /   Module %d",module_name[id],g->s.p.orbital[id]+1);break;
     case MAN_SHIP:snprintf(title,sizeof title,"Starport   /   %s",ships[id].name);break;
+    case MAN_DAWN:snprintf(title,sizeof title,"%s   /   Restoration",lands[id].name);break;
+    case MAN_HABITAT:snprintf(title,sizeof title,"%s   /   %s",lands[id].name,nurseries[id].name);break;
     default:snprintf(title,sizeof title,"Crown   /   %s",crown[id].name);break;
     }
     fit(c,x,y+50,left,BOLD,23,WHITE,title);
@@ -502,7 +507,9 @@ static void milestone(App *a,Rect area,int kind,int id,const SupplyBill *bill){
     }
     fit(c,x,base+40,left-10,REG,16,MUTED,kind==MAN_CROWN?
         "Only bores and drones at this asteroid count toward mine cuts.":kind==MAN_SHIP?
-        "The dock takes parts as they arrive. Order ore from the ship screen.":
+        "The dock takes parts as they arrive. Order ore from the ship screen.":kind==MAN_DAWN?
+        "Use Worlds to mine the ore and deliver the parts.":kind==MAN_HABITAT?
+        "Return to the habitat to add each material in sequence.":
         "You can still use these parts for other projects.");
     order_bar(a,(Rect){x,y+h+14,w,78},kind,id,missing,ready);
     if(a->panel!=SUPPLIES)return;

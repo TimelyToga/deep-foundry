@@ -7,6 +7,7 @@
 #include "procure.h"
 #include "port.h"
 #include "solar.h"
+#include "dawn.h"
 #include <sys/stat.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -66,6 +67,30 @@ static void drone_scene(App *a,const char *name){
     else simulate(a,2);
     if(!strcmp(name,"dronefield")){a->cam.zoom=4;a->cam.x=12;a->cam.y=6;return;}
     choose_wing(a,0,M_CU_ORE);
+}
+static void colonists(App *a){
+    Game *g=a->g;Progress *p=&g->s.p;
+    p->crown_mask=255;
+    for(int i=0;i<4;i++)p->orbital[i]=16;
+    for(int k=0;k<SHIP_TYPES;k++){
+        p->port.commissioned[k]=1;
+        for(int i=0;i<2;i++){
+            int b=ships[k].site[i];p->belt_ore[b]=crown[b].ore+(8192>>i);
+        }
+        for(int i=0;i<3;i++){
+            Stack s=nurseries[k].feed[i];if(s.id)gain(g,s.id,s.n*3);
+        }
+        Stack bill[4];dawn_bill(g,k,bill);
+        for(int i=1;i<4;i++)gain(g,bill[i].id,bill[i].n);
+    }
+    gain(g,P_DRONE,4096);gain(g,P_BATTERY,32);gain(g,P_PLATE,140);
+    const int facilities[]={B_DEPOT,B_SOLAR,B_SUPPLY,B_FUSION};
+    for(int k=0;k<COUNT(facilities);k++){
+        for(int i=0;i<3;i++){
+            Stack s=machines[facilities[k]].cost[i];if(s.id)gain(g,s.id,s.n*12);
+        }
+    }
+    place(g,B_DEPOT,48,-16,0,false);place(g,B_SOLAR,64,-16,0,false);
 }
 static bool scene(App *a,const char *name){
     uint32_t seed=a->seed;
@@ -215,6 +240,52 @@ static bool scene(App *a,const char *name){
             place(g,kind,48+16*i,-16,0,false);
         }
         g->w.tick=5200;simulate(a,4);
+    }else if(!strncmp(name,"twin",4)){
+        new_game(a,seed,false,PLANET,-1);
+        a->g->s.p.dawn.restored=15;a->g->s.p.elapsed=2400;
+        a->cam.x=26;a->cam.y=-36;a->cam.zoom=3;
+        a->ui_off=!strstr(name,"hud");
+        a->g->w.tick=strstr(name,"night")?5200:0;
+        simulate(a,18);
+    }else if(!strncmp(name,"land",4)&&name[4]>='0'&&name[4]<='3'){
+        int k=name[4]-'0';
+        new_game(a,seed,false,PLANET,-1);
+        Progress *p=&a->g->s.p;p->tier=TIERS-1;p->won=true;p->elapsed=2400;
+        memset(p->tech,1,sizeof p->tech);
+        colonists(a);
+        Point q=land_site(seed,k,0);
+        a->g->s.bot.x=q.x;a->g->s.bot.y=q.y;
+        a->cam.x=q.x+16;a->cam.y=q.y-30;
+        a->cam.zoom=3;a->ui_off=true;
+        if(strstr(name,"wide")){a->cam.zoom=1;a->cam.y=q.y+33;}
+        if(strstr(name,"east")){a->cam.x=q.x+415;a->cam.y=q.y-34;a->cam.zoom=2;}
+        if(strstr(name,"west")){a->cam.x=q.x-460;a->cam.y=q.y-34;a->cam.zoom=2;}
+        if(strstr(name,"deep")){a->cam.zoom=2;a->cam.y=q.y+360;}
+        if(strstr(name,"moon")){a->cam.zoom=3;a->cam.y=q.y+665;}
+        if(strstr(name,"ruins")){a->cam.zoom=3;a->cam.x=q.x+((hash2(k,k,seed+3321)&1)?1045:-1045);a->cam.y=q.y-128;}
+        simulate(a,24);
+        if(strstr(name,"sprout")||strstr(name,"colony")){
+            for(int i=0;i<3&&nurseries[k].feed[i].n;i++){
+                if(dawn_feed(a->g,k,i))return false;
+                simulate(a,60);
+            }
+            simulate(a,120);
+        }
+        if(strstr(name,"online")){
+            p->dawn.primed=p->dawn.paid=p->dawn.restored=15;
+        }
+        if(strstr(name,"hud"))a->ui_off=false;
+        if(strstr(name,"panel")){
+            a->ui_off=false;dawn_view(a,k);
+            if(strstr(name,"sprout"))a->focus=0;
+            if(strstr(name,"colony"))a->focus=1;
+            if(strstr(name,"reset"))a->modal=1;
+            if(strstr(name,"next"))a->modal=2;
+            if(strstr(name,"history")){p->dawn.system=1;a->selected=0;}
+        }else if(strstr(name,"drop")||strstr(name,"fusion")){
+            a->ui_off=false;open_land_outpost(a,k);
+            a->drop.fusion=strstr(name,"fusion")!=NULL;
+        }
     }else if(!strncmp(name,"belt",4)||!strncmp(name,"port",4)||!strcmp(name,"constellation")){
         bool crown=!strcmp(name,"constellation"),close=!strncmp(name,"port",4);
         if(!crown&&(name[4]<'0'||name[4]>='0'+BELT_COUNT||name[5]))return false;
@@ -563,6 +634,7 @@ static void tap_at(App *a,int x,int y){
 #include "../tests/flow_view.h"
 #include "../tests/mill_plans.h"
 #include "../tests/contract_input.h"
+#include "../tests/dawn_input.h"
 static int orbit_input(App *a){
     Game *g=a->g;
     int w=bound(a->screen.w-92,984,1184),h=bound(a->screen.h-80,616,812);
@@ -881,6 +953,7 @@ static int selftest(App *a){
     VERIFY(!contract_input(a));
     VERIFY(!creative_plans_input(a));
     VERIFY(!orbit_input(a));
+    VERIFY(!dawn_input(a));
     VERIFY(!logistics_input(a));
     VERIFY(!supply_input(a));
     VERIFY(!bench_input(a));
@@ -901,6 +974,8 @@ int game_diagnostics(App *a,const char *capture,const char *image,const char *ga
             "lab10","lab11","lab12","lab13","lab14","lab15","lab16","lab17","lab18","lab19",
             "workshop","lab20","lab21","lab22","lab23","lab24","lab25","lab26","lab27","lab28","lab29","district","pause","orbit","ending","ground","agelot","stockinputs","minestock","jam","refinery","foundry","millplan","fuelplan",
             "portship0","portship1ready","portship2","portship3launch","portship3fleet","outposts","ringdrop","redeploy","rain","covered","cells","workorder","fieldsite",
+            "land0","land1","land2","land3","land0hud","land0panel","land1panel","land2panelsprout","land3panelcolony","land0drop","land3fusion",
+            "land2moon","land2ruins","land3panelonline","land0panelreset","land1panelonlinenext","twin","twinnight",
             "relay0","relay2","relay7","signals","relay2online","drones","wings","working","dronefield"};
         for(int j=0;j<COUNT(scenes);j++){
             char path[4096];snprintf(path,sizeof(path),"%s/%s.png",gallery,scenes[j]);

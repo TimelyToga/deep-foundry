@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "outpost.h"
+#include "dawn.h"
 #include "mining_plan.h"
 #include "procure.h"
 #include <sys/stat.h>
@@ -163,7 +164,7 @@ static bool refuel(Game *g, int pin, int site) {
     return true;
 }
 
-static bool run(Game *g, bool fusion) {
+static bool prepare(Game *g) {
     game_init(g, 2177, PLANET, false);
     g->silent = true;
     Progress *p = &g->s.p;
@@ -176,6 +177,103 @@ static bool run(Game *g, bool fusion) {
     for (int i = 0; i < BELT_COUNT; i++) p->belt_ore[i] = crown[i].ore;
     CHECK(crown_valid(g) && build(g, B_DEPOT, 0) && build(g, B_SOLAR, TILE));
     tick_factory(g);
+    return true;
+}
+
+static bool colony(Game *g, int k, bool fusion) {
+    CHECK(prepare(g));
+    Progress *p = &g->s.p;
+    int system = fusion ? 2 : k % 2;
+    p->dawn.system = system;
+    for (int i = 0; i < SHIP_TYPES; i++) {
+        p->port.commissioned[i] = system + 1;
+        for (int j = 0; j < 2; j++) p->belt_ore[ships[i].site[j]] += ((2 << system) - 1) * (8192 >> j);
+    }
+    CHECK(port_valid(g) && dawn_valid(g));
+    p->reserve_packs = 2;
+    gain(g, P_BATTERY, 4);
+    gain(g, P_DRONE, 1);
+    DropOrder order = {.land = true, .site = k, .first = system, .second = -1, .count = 1, .stride = 1, .fusion = fusion};
+    DropPlan plan, belt;
+    drop_plan(g, order, &plan);
+    CHECK(!plan.blocked && plan.pads[0].mark == -1 && plan.machines == (fusion ? 4 : 8));
+    CHECK(plan.cost[P_PLATE] == (fusion ? 18 : 96) && plan.cost[P_DRONE] == (fusion ? 2 : 1));
+    CHECK(plan.supply == (fusion ? 8987 : system ? 10080 : 6720));
+    DropOrder other = order;
+    other.land = false;
+    drop_plan(g, other, &belt);
+    CHECK(!belt.blocked && belt.supply == plan.supply && !memcmp(belt.cost, plan.cost, sizeof plan.cost));
+
+    // Reject a stale quote even when another system has the same ship unlocked.
+    p->dawn.system++;
+    p->port.commissioned[k]++;
+    CHECK(dawn_open(g, k) && rejected(g, &plan));
+    p->dawn.system--;
+    p->port.commissioned[k] -= 2;
+    CHECK(!dawn_open(g, k) && rejected(g, &plan));
+    p->port.commissioned[k]++;
+    p->sandbox = true;
+    CHECK(rejected(g, &plan));
+    p->sandbox = false;
+    g->s.buildings[0].disabled = true;
+    CHECK(rejected(g, &plan));
+    g->s.buildings[0].disabled = false;
+    p->reserve_packs++;
+    CHECK(rejected(g, &plan));
+    p->reserve_packs--;
+    Point q = land_site(g->w.seed, k, system);
+    put(&g->w, q.x - 5 * TILE, q.y - TILE, cell(M_STONE));
+    CHECK(rejected(g, &plan));
+    put(&g->w, q.x - 5 * TILE, q.y - TILE, cell(M_AIR));
+
+    CHECK(!send_drop(g, &plan) && g->plans == plan.machines);
+    CHECK(p->transport_cooldown == 60 && !inventory(g, P_DRONE) && inventory(g, P_BATTERY) == 2);
+    for (int i = 0; i < MAX_MARKS; i++) CHECK(!g->s.marks[i].active);
+    for (int t = 0; t < 12; t++) tick_game(g, 0, 0, false);
+    CHECK(g->plans == plan.machines && dawn_depot(g, k) < 0);
+    SupplyBill bill;
+    supply_bill(g, &bill);
+    CHECK(!memcmp(bill.need, plan.cost, sizeof plan.cost));
+    for (int i = 1; i < ITEM_COUNT; i++) if (plan.cost[i]) gain(g, i, plan.cost[i]);
+    for (int t = 0; t < 90; t++) tick_game(g, 0, 0, false);
+    CHECK(!g->plans && !g->upgrades && g->network_count == 2 && !p->transport_cooldown);
+    for (int i = 1; i < ITEM_COUNT; i++) if (plan.cost[i]) CHECK(!inventory(g, i));
+    drop_plan(g, order, &belt);
+    CHECK(belt.blocked && belt.pads[0].blocked);
+    int dock = dawn_depot(g, k);
+    CHECK(dock >= 0);
+    int grid = g->s.buildings[dock].network;
+    CHECK(grid && g->networks[grid].rated == plan.supply && g->networks[grid].demand == plan.demand);
+    for (int i = 0; i < plan.machines; i++) {
+        Building *b = building_at(g, q.x - (4 + i) * TILE, q.y - TILE);
+        int kind = !i ? B_DEPOT : fusion && i == 1 ? B_FUSION : fusion && i == 2 ? B_SUPPLY : B_SOLAR;
+        CHECK(b && b->kind == kind && b->network == grid && b->fraction == 100);
+        CHECK(b->level == (kind == B_DEPOT || !fusion ? 3 : kind == B_FUSION ? 2 : 0));
+    }
+    // Put a real restoration load on the local grid. The ring needs fuel.
+    Stack cargo[4];
+    dawn_bill(g, k, cargo);
+    p->dawn.primed |= 1 << k;
+    p->dawn.cuts[k] = cargo[0].n;
+    for (int j = 0; j < 4; j++) gain(g, cargo[j].id, cargo[j].n);
+    CHECK(dawn_start(g, k));
+    tick_game(g, 0, 0, false);
+    CHECK(g->networks[grid].demand == dawn_watts(g, k) + plan.demand);
+    if (fusion) {
+        Building *ring = first_machine(g, B_FUSION);
+        CHECK(ring && g->networks[grid].percent < 100 && !ring->fuel);
+        gain(g, M_DEUTERIUM, 1);
+        // The starter array powers the terminal at reduced speed under load.
+        for (int i = 0; i < 120 && !ring->fuel; i++) tick_game(g, 0, 0, false);
+        CHECK(!inventory(g, M_DEUTERIUM) && ring->fuel > 0);
+    }
+    CHECK(g->networks[grid].percent == 100 && !g->w.io_error);
+    return true;
+}
+
+static bool run(Game *g, bool fusion) {
+    CHECK(prepare(g));
+    Progress *p = &g->s.p;
 
     DropOrder order = fusion ? (DropOrder){3, 7, -1, 1, 1, true, false}
                              : (DropOrder){7, ships[CARRIER].site[0], ships[CARRIER].site[1], 8, -3, false, true};
@@ -253,6 +351,10 @@ int test_outpost(void) {
     game_free(g);
     if (ok) {
         ok = run(g, true);
+        game_free(g);
+    }
+    for (int k = 0; ok && k < LAND_COUNT; k++) for (int f = 0; ok && f < 2; f++) {
+        ok = colony(g, k, f);
         game_free(g);
     }
     free(g);

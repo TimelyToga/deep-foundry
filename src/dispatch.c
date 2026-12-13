@@ -3,6 +3,7 @@
 #include "procure.h"
 #include "drones.h"
 #include "port.h"
+#include "dawn.h"
 
 // Contracts are optional. Each must run in the world, then be commissioned
 // with physical parts. Queued work does not count as automatic line output.
@@ -121,8 +122,8 @@ void order_clear(Game *g,int index){
 bool dispatch_valid(Game *g){
     Progress *p=&g->s.p;
     if(p->order_count<0||p->order_count>order_limit(g)||p->dispatch_next<0||
-       p->dispatch_next>=max_i(1,p->order_count)||p->shipments_left<0||p->shipments_left>1024||
-       p->fold_charge<0||p->fold_charge>3+ship_rank(g,SAILSHIP)||(g->s.achievements>>PROJECTS))return false;
+       p->dispatch_next>=max_i(1,p->order_count)||p->shipments_left<0||p->shipments_left>1024*(1+dawn_reward(g,PELAGOS))||
+       p->fold_charge<0||p->fold_charge>=(4+ship_rank(g,SAILSHIP))*(1+dawn_reward(g,VIRIDIA))||(g->s.achievements>>PROJECTS))return false;
     if(p->mine_next<0||p->mine_next>=max_i(1,p->order_count))return false;
     for(int i=0;i<MAX_TARGETS;i++){
         MineRule m=p->mine_rules[i];
@@ -144,7 +145,7 @@ bool dispatch_valid(Game *g){
 int shipment_size(Game *g){
     if(!unlocked(g,T_NETWORK))return 1;
     int base=unlocked(g,T_QUANTUM)?512:unlocked(g,T_DRONES)?128:32;
-    return base*(project_done(g,3)?2:1);
+    return base*(project_done(g,3)?2:1)*(1+dawn_reward(g,PELAGOS));
 }
 static int issue_order(Game *g,Order o,int held){
     if(o.recipe<0||o.recipe>=recipe_count||o.target<1||o.target>100000000)return D_MISSING;

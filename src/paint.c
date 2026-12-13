@@ -1,6 +1,8 @@
 #include "app.h"
 #include "drones.h"
 #include "belt_sky.h"
+#include "land_sky.h"
+#include "dawn.h"
 #if defined(__APPLE__) && !defined(TIMTECH_SERIAL_PAINT)
 #include <dispatch/dispatch.h>
 #endif
@@ -566,8 +568,15 @@ static void draw_sky(void *context){
     World *world=&g->w;
     Pos left=a->cam.left,top=a->cam.top,cy=top+c.h/2;
     float night=.14f+.84f*(1-sky_daylight(world->tick));
+    if(world->terrain==PLANET&&cy>=LAND_TOP&&cy<LAND_BOTTOM){
+        Pos zone=div_floor(left+c.w/2+LAND_STEP/2,LAND_STEP);
+        int k=mod(zone,LAND_COUNT);
+        Point site=land_site(world->seed,k,div_floor(zone,LAND_COUNT));
+        land_sky(&c,left,top,world->seed,k,site,a->prefs.reduced?0:a->time,dawn_restored(g,k,div_floor(zone,LAND_COUNT)));
+        return;
+    }
     if(world->terrain!=PLANET||cy> -4900)
-        sky(&c,left,top-(world->terrain==FLAT?64:0),world->seed,a->time,night,biome(world->seed,(Pos)a->cam.x));
+        sky(&c,left,top-(world->terrain==FLAT?64:0),world->seed,a->time,night,biome(world->seed,(Pos)a->cam.x),dawn_stars(g)>0);
     if(world->terrain==PLANET&&cy<= -3800)
         belt_sky(&c,left,top,world->seed,a->prefs.reduced?0:a->time,g->s.p.crown_mask);
     orbit_sky(a);

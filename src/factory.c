@@ -3,6 +3,7 @@
 #include "drones.h"
 #include "crown.h"
 #include "port.h"
+#include "dawn.h"
 #include "solar.h"
 
 const int dx[4] = {1, 0, -1, 0}, dy[4] = {0, 1, 0, -1};
@@ -458,6 +459,7 @@ static void power(Game *g) {
     if (g->s.p.port.active) port_load(g);
     power_wings(g);
     if(g->s.p.crown_project)crown_power(g);
+    if(g->s.p.dawn.active)dawn_power(g);
     // Dispatch fuel only against real loads and available charging room.
     for (int i = 0; i < g->s.used; i++) {
         Building *b = &g->s.buildings[i];

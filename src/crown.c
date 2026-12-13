@@ -1,4 +1,5 @@
 #include "crown.h"
+#include "dawn.h"
 #include "sound.h"
 
 // The orbital ring is built in eight sections. Mining is measured at the
@@ -26,7 +27,7 @@ const Crown crown[BELT_COUNT]={
         "Construction crews fit four times as many machines per pass. Cell packs clear four times as many sites.",
         5,2560,480,46,{{P_PROCESSOR,32},{P_DRONE,64},{P_SPOOL,24}}},
     [C_SWARM]={"Crown control","Aetherium fills the heart of a derelict station.",
-        "Connect all eight sections. Each mine can field four times as many drones, up to 2,048 with all resonators.",
+        "Each mine can field four times as many drones. With all resonators that gives 2,048 before restoring Pyra.",
         6,4096,640,60,{{P_SINGULARITY,6},{P_SIGNAL,48},{P_BEACON,2}}}
 };
 _Static_assert(C_SWARM+1==BELT_COUNT,"One orbital section per body");
@@ -64,6 +65,7 @@ bool crown_valid(Game *g){
     return true;
 }
 void crown_extract(Game *g,Pos x,Pos y,Cell raw){
+    if(y>=LAND_TOP&&y<LAND_BOTTOM){dawn_extract(g,x,y,raw);return;}
     if(y<BELT_TOP||y>=BELT_BOTTOM||g->w.terrain!=PLANET||g->s.p.sandbox)return;
     int i=belt_at(g->w.seed,x,y,NULL);
     if(i<0||raw.id!=asteroids[i].ore||raw.age==REDEPOSITED_ORE)return;

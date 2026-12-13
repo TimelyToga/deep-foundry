@@ -64,3 +64,18 @@ TIMTECH_SCALE=1 build/mill-study/release/check Mill
 ```
 
 The short test grows to 384 drones. The full run targets 24,576. Both check power, protected packs, crew charge and cargo in transit every tick. The test records every recipe in each paid job, including intermediate products and byproducts. At the end it regenerates edited terrain from the seed, compares cell losses with the harvest counters and balances every item against final storage.
+
+## After restoring the four Dawn worlds
+
+Select **49,152** in **Factory orders → Drone foundry** after restoring Pyra. This is enough for twelve crews of 4,096 with all upgrades. The test starts with 16 of each orbital module, all eight Crown sections, one ship of each type and all four worlds restored in the first system. It includes the historical ore credit for the Crown and ships. The same 67 sites, 24 drones, five packs and 32 Heartwood start the run.
+
+**All 49,152 drones were in storage after 17,913 ticks** (9 minutes 57 seconds at 30 Hz). The fleet passed 1,000 at tick 3,549 and reached 24,576 at tick 10,588, counting deployed drones. The factory made 49,128 new drones from 114,896 cells delivered by its crews.
+
+The factory made 3,484 packs and finished with 80. The lowest stock was two, exactly the reserve. Power cores used 3,276 packs, drilling used 23, moving crews used 107, travel used one and shipping 1,638 jobs used two.
+
+The main delay was getting ingredients. Of 5,971 checks of the drone order, Dispatch reported missing inputs 4,300 times and busy stations or a full queue 231 times. Peak demand was 9,702 W against 31,680 W available. The preset used up to 256 drones per crew and deployed at most 1,523 at once. In separate runs with limits of 2,048 and 4,096 per crew, the largest crew used only 750. Both finished in 17,389 ticks, about 17 seconds faster than the preset.
+
+```sh
+make -s OUT=build/megamill-study check
+TIMTECH_MEGAMILL=1 build/megamill-study/check Mill
+```

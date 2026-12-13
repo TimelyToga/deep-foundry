@@ -140,6 +140,11 @@ static bool migrate(Game *g, const char *path) {
     CHECK(load_game(g, "tests/fixtures/starfall-v6.timtech"));
     CHECK(g->w.tick == 17 && g->s.p.wing_power[0] == 500 && g->wing_dock[0] == 0);
     CHECK(g->s.p.wings[0].cargo == 8 && !g->s.p.mine_next && !g->s.p.mine_rules[0].crew);
+    CHECK(offsetof(Progress, dawn) == 42944);
+    CHECK(load_game(g, "tests/fixtures/starfall-v7.timtech"));
+    CHECK(g->w.tick == 18 && g->s.p.wing_power[0] == 600 && g->wing_dock[0] == 0);
+    CHECK(g->s.p.wings[0].cargo == 8 && g->s.p.wings[0].charge == 88);
+    CHECK(!g->s.p.dawn.active && !g->s.p.dawn.system && !g->s.p.dawn.paid && !g->s.p.dawn.restored);
     CHECK(save_game(g, path) && load_game(g, path));
     for (int i = 0; i < 140 && inventory(g, M_CU_ORE) < 13; i++) tick_game(g, 0, 0, false);
     CHECK(inventory(g, M_CU_ORE) == 13 && inventory(g, P_DRONE) == 8 && g->s.p.drone_ore == 13);
@@ -180,8 +185,11 @@ static bool landing(Game *g) {
     b->x = 38;
     b->y = 640;
     CHECK(!travel(g, 38, 0) && b->y == 640 && !g->s.p.transport_cooldown);
-    rect_cells(&g->w, 32, -3, 10, 1, M_AIR);
+    rect_cells(&g->w, 32, -7, 10, 7, M_WATER);
+    CHECK(!travel(g, 38, 0) && b->y == 640 && !g->s.p.transport_cooldown);
+    rect_cells(&g->w, 32, -7, 10, 4, M_AIR);
     CHECK(travel(g, 38, 0) && b->x == 38 && b->y == 0);
+    CHECK(matter(&g->w, 38, -3) == M_WATER);
     return true;
 }
 

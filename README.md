@@ -29,12 +29,18 @@ The first age teaches firing, smelting and casting. Steam opens the first produc
 - **J** sets stock targets and tracks eight optional factory projects. Restocking needs a steam assembler, working stations, materials and shipping fuel. Click the target to type a quantity, then select **Inputs** to estimate the raw materials. After Quantum memory, choose **Start mining** to let spare drones fetch ingredients from the planet.
 - When drilling fills storage, **E** selects the blocking material. Move it into production, add a field crate or choose **Discard excess** for that material. If a solar array stops, inspect its four strips with **F**. A glass cover keeps shallow rain off the array.
 - **J → Signals** tracks eight field stations. Solve a physical puzzle in each station, pay for the repair and open a return route. Every connection extends all bores.
-- **J → Drones** assigns mining crews to named regions. A crew takes cell packs and power. Drones mine real deposits and deliver to a construction depot. The largest fleet supports [2,048 drones in each of twelve regions](docs/armada.md). Set a fuel reserve in Dispatch to leave packs for personal travel. Choose **East** or **West** to [continue mining when a deposit runs out](docs/ground.md). Each move costs a spare pack.
+- **J → Drones** assigns mining crews to named regions. A crew takes cell packs and power. Drones mine real deposits and deliver to a construction depot. The Crown supports [2,048 drones per region](docs/armada.md). Restoring Pyra doubles the total to [49,152 across twelve regions](docs/settlement.md). Set a fuel reserve in Dispatch to leave packs for personal travel. Choose **East** or **West** to [continue mining when a deposit runs out](docs/ground.md). Each move costs a spare pack.
 - **N → Flow** shows a [minute of production and pack history](docs/flow.md). Find falling stock, inspect the queue and jump to stalled machines. **N** also shows blocked machines and power networks. Select a region on **M** to manage part of the fleet. Set drill filters and upgrade or pause groups.
 - **O** launches orbital modules after the Hub receives a reply. They improve solar output at night, bore reach, storage, construction range and station speed.
 - **O → Asteroid belt** opens the [Crown and Starport](docs/starport.md). Each ship needs two mines, manufactured parts and sustained grid power. Complete the Crown to open paid routes between sectors. **Starport → Mine fleet** splits the next ship’s ore order among crews and estimates the additional power and packs.
 
 - **Mine fleet → Outposts** sends up to twelve depots from one screen. Review the sites, parts and power first. A delivery spends a drone and two spare packs per site. You still pay for the machines and upgrades. See the [twelve-outpost run](docs/settlement.md) for a ship supplied by 24,576 drones.
+
+### Visit the four worlds
+
+Open **O → Worlds**. Each class of ship opens a different route. Grow a reef, freeze a clock, plant a canopy or cast a bronze contact. Restore a colony by shipping real ore and parts and keeping its local grid online. Light all four worlds to bring a second sun to Nacre. [Plan the first colony](docs/worlds.md) or [try the reactions](docs/nursery.md) in a generated Sandbox.
+
+![The landing on Pelagos](docs/starfall/land0.png)
 
 ### Let the factory build its own fleet
 
@@ -43,7 +49,7 @@ After **Remote construction** and **Quantum memory**, press **L** to [place a fa
 ![Reviewing the three orders for a drone foundry](docs/starfall/foundry.png)
 
 - The [Cell refinery](docs/refinery.md) mines its own ingredients. Keep at least two spare packs above your personal reserve to start it.
-- The [Drone foundry](docs/mill.md) grew from 24 to 24,576 drones in 11 minutes 58 seconds of simulation on seed 2177. The trial started with an equipped 67-site factory and 16 heliostats. It mined 58,825 cells and paid for each shipment. The drone order pauses at the target. Fuel and chips stay on order.
+- The [Drone foundry](docs/mill.md) grew from 24 to 24,576 drones in 11 minutes 58 seconds of simulation on seed 2177. The trial started with an equipped 67-site factory and 16 heliostats. It mined 58,825 cells and paid for each shipment. The drone order pauses at the target. Fuel and chips stay on order. The [expanded foundry run](docs/mill.md) uses a restored star system to reach 49,152 drones in 9 minutes 57 seconds.
 - For a factory with raw materials already in storage, see [the 116-machine production run](docs/foundry.md).
 
 [First repair and production recipes](docs/economy.md) · [Machine layouts and logistics](docs/automation.md) · [Campaign balance tests](docs/balance.md) · [20,000-site test](docs/scale.md)
@@ -97,6 +103,9 @@ make journey
 make balance
 TIMTECH_SWEEP=1 make balance
 TIMTECH_SCALE=1 build/check Industrial
+TIMTECH_SCALE=1 build/check Dawn
+TIMTECH_MEGAMILL=1 build/check Mill
+TIMTECH_MEGA=1 build/check Settlement
 make bench
 make sanitize
 make screenshots
@@ -104,4 +113,4 @@ make screenshots
 
 `make verify` runs the engine tests, synthetic input checks and hidden SDL loops. `make bench` measures simulation and CPU rendering without display presentation or audio. The 20,000-site stress fixture uses real ore, steam, generation and transport with simplified machine footprints. The solar mine uses all building footprints.
 
-For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.7 loads saves from 1.0 through 1.6. Existing stock orders keep their settings. Ingredient mining starts off for those orders. Keep a copy before opening an old world if you plan to run the older app again.
+For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.8 loads saves from 1.0 through 1.7. Existing stock orders keep their settings. Ingredient mining starts off for those orders. Keep a copy before opening an old world if you plan to run the older app again.

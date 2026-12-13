@@ -1,6 +1,7 @@
 #include "drones.h"
 #include "crown.h"
 #include "port.h"
+#include "dawn.h"
 #include "sound.h"
 
 enum { FLIGHT_WORK=100*MAX_MARKS };
@@ -24,7 +25,7 @@ int wing_limit(const Game *g){
     const Progress *p=&g->s.p;
     int n=!p->tech[T_DRONES]?0:p->tech[T_FOLD]?256+p->orbital[1]*16:
         p->tech[T_GRAVITY]?96:p->tech[T_TELEPORT]?32:8;
-    return n*(installed(g,C_SWARM)?4:1);
+    return n*(installed(g,C_SWARM)?4:1)*(1+dawn_reward(g,PYRA));
 }
 int wing_reach(const Game *g){
     const Progress *p=&g->s.p;
@@ -53,6 +54,7 @@ static int wing_speed(const Game *g){
     const Progress *p=&g->s.p;
     int speed=p->tech[T_FOLD]?4096:p->tech[T_GRAVITY]?1536:p->tech[T_TELEPORT]?640:280;
     if(installed(g,C_CORRIDOR))speed*=4;
+    if(dawn_reward(g,NIX))speed*=2;
     return speed;
 }
 // A zero load requests the nearest depot. Only forecast a crew's next
@@ -339,7 +341,7 @@ static int sortie(Game *g,int i,int max_load){
     Progress *p=&g->s.p;Wing *w=&p->wings[i];
     int r=wing_radius(g,i),area=4*r*r;
     Mark mark=g->s.marks[i];
-    int scan=2048+min_i(w->drones,128)*64;
+    int scan=(2048+min_i(w->drones,128)*64)*(1+dawn_reward(g,NIX));
     // Mobile survey crews sweep the whole block once, then leave. Later
     // drives resolve more cells per powered pass. Limit cold-page work per
     // service tick even for the most advanced fleet.

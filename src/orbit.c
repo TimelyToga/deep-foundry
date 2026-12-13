@@ -83,6 +83,7 @@ static void planet(App *a,Rect r,int selected){
     clear_clip(c);
 }
 void orbit_panel(App *a,Rect r){
+    if(a->sub==4){dawn_panel(a,r);return;}
     if(a->sub==3){outpost_panel(a,r);return;}
     if(a->sub==2&&port_open(a->g)){port_panel(a,r);return;}
     if(a->sub){crown_panel(a,r);return;}
@@ -97,6 +98,11 @@ void orbit_panel(App *a,Rect r){
         if(button(a,(Rect){r.x+left-165,r.y+h-46,156,35},"Starport   >",CYAN,true)){
             port_view(a,-1);return;
         }
+    }
+    if(g->w.terrain==PLANET){
+        Rect worlds={r.x+10,r.y+h-46,139,35};
+        if(button(a,worlds,"Worlds   >",GOLD,false)){dawn_view(a,-1);return;}
+        if(over(a,worlds))tip(a,"Distant worlds","Each class of interstellar ship reaches a new world. Restore four of them to light a second sun.");
     }
     Rect belt={r.x+left-165,r.y+7,156,32};
     if(button(a,belt,"Asteroid belt   >",GOLD,false)){

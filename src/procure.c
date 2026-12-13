@@ -1,6 +1,7 @@
 #include "procure.h"
 #include "crown.h"
 #include "port.h"
+#include "dawn.h"
 #include "sourcing.h"
 #include "drones.h"
 
@@ -219,7 +220,7 @@ void tick_supply(Game *g){
 // The price always comes from the same source as the final payment.
 // A preview is saved, but only an explicit one-time order can spend stock.
 static bool valid_target(int kind,int id,int level){
-    if(kind!=MAN_MODULE&&kind!=MAN_SHIP&&level)return false;
+    if(kind!=MAN_MODULE&&kind!=MAN_SHIP&&kind!=MAN_DAWN&&kind!=MAN_HABITAT&&level)return false;
     switch(kind){
     case MAN_NONE:return !id;
     case MAN_STUDY:return id>T_FREE&&id<TECH_COUNT;
@@ -227,6 +228,7 @@ static bool valid_target(int kind,int id,int level){
     case MAN_MODULE:return id>=0&&id<4&&level>=0&&level<16;
     case MAN_CROWN:return id>=0&&id<BELT_COUNT;
     case MAN_SHIP:return id>=0&&id<SHIP_TYPES&&level>=0&&level<=1000000;
+    case MAN_DAWN:case MAN_HABITAT:return (unsigned)id<LAND_COUNT&&(unsigned)level<DAWN_LIMIT;
     default:return false;
     }
 }
@@ -248,6 +250,8 @@ static bool outstanding(Game *g,int kind,int id){
     case MAN_HUB:return !p->won&&p->tier<=id;
     case MAN_MODULE:return p->won&&p->launch!=id+1&&p->orbital[id]<16;
     case MAN_CROWN:return belt_unlocked(g)&&!installed(g,id)&&p->crown_project!=id+1;
+    case MAN_DAWN:return dawn_open(g,id)&&!(p->dawn.paid&(1<<id));
+    case MAN_HABITAT:return dawn_open(g,id)&&!(p->dawn.primed&(1<<id));
     case MAN_SHIP:{
         if(!port_open(g))return false;
         Stack bill[4];ship_bill(g,id,bill);
@@ -260,7 +264,8 @@ static bool outstanding(Game *g,int kind,int id){
 bool select_manifest(Game *g,int kind,int id){
     Progress *p=&g->s.p;
     if(kind!=MAN_NONE&&!outstanding(g,kind,id))return false;
-    int level=kind==MAN_MODULE?p->orbital[id]:kind==MAN_SHIP?p->port.commissioned[id]:0;
+    int level=kind==MAN_MODULE?p->orbital[id]:kind==MAN_SHIP?p->port.commissioned[id]:
+        (kind==MAN_DAWN||kind==MAN_HABITAT)?p->dawn.system:0;
     if(kind==p->manifest_kind&&id==p->manifest_id&&level==p->manifest_level)return true;
     p->manifest_kind=kind;
     p->manifest_id=kind?id:0;
@@ -289,6 +294,8 @@ bool manifest_bill(Game *g,int kind,int id,SupplyBill *bill){
     case MAN_HUB:memcpy(cargo,stages[id].cost,sizeof stages[id].cost);break;
     case MAN_MODULE:if(!launch_cost(g,id,cargo))return false;break;
     case MAN_CROWN:crown_bill(id,cargo);break;
+    case MAN_DAWN:dawn_bill(g,id,cargo);cargo[0].n=0;break; // Certify the local ore separately.
+    case MAN_HABITAT:memcpy(cargo,nurseries[id].feed,sizeof nurseries[id].feed);break;
     case MAN_SHIP:
         ship_bill(g,id,cargo);
         // The mining crews handle the ore. Request only the two components
@@ -399,7 +406,8 @@ void tick_manifest(Game *g){
     int kind=p->manifest_kind,id=p->manifest_id;
     if(!kind)return;
     if(!outstanding(g,kind,id)||(kind==MAN_MODULE&&p->orbital[id]!=p->manifest_level)||
-       (kind==MAN_SHIP&&p->port.commissioned[id]!=p->manifest_level)){
+       (kind==MAN_SHIP&&p->port.commissioned[id]!=p->manifest_level)||
+       ((kind==MAN_DAWN||kind==MAN_HABITAT)&&p->dawn.system!=p->manifest_level)){
         select_manifest(g,MAN_NONE,0);
         return;
     }

@@ -1,17 +1,22 @@
 #include "outpost.h"
+#include "dawn.h"
 #include "drones.h"
+#include "solar.h"
 #include "sound.h"
 
-// All pads use the cleared landing shelf on the belt. Keep both tiles
-// under the robot empty so the pilot can still jump in for repairs.
-typedef struct { int kind, offset, level; Id filter; } Module;
+// Keep the robot's arrival point clear. Dawn worlds also need room
+// for the experiment east of the pad. Both layouts use the same parts.
+typedef struct { int kind, belt, land, level; Id filter; } Module;
 static const Module solar[] = {
-    {B_DEPOT,-2,3}, {B_SOLAR,-5,3}, {B_SOLAR,-4,3}, {B_SOLAR,-3,3},
-    {B_SOLAR,1,3}, {B_SOLAR,2,3}, {B_SOLAR,3,3}, {B_SOLAR,4,3}
+    {B_DEPOT,-2,-4,3}, {B_SOLAR,-5,-11,3}, {B_SOLAR,-4,-10,3}, {B_SOLAR,-3,-9,3},
+    {B_SOLAR,1,-8,3}, {B_SOLAR,2,-7,3}, {B_SOLAR,3,-6,3}, {B_SOLAR,4,-5,3}
 };
 static const Module stellar[] = {
-    {B_DEPOT,-2,3}, {B_SOLAR,-3,0}, {B_SUPPLY,1,0,M_DEUTERIUM}, {B_FUSION,2,2}
+    {B_DEPOT,-2,-4,3}, {B_SOLAR,-3,-7,0}, {B_SUPPLY,1,-6,0,M_DEUTERIUM}, {B_FUSION,2,-5,2}
 };
+static Point module_site(Point origin,Module m,bool land){
+    return (Point){origin.x+TILE*(land?m.land:m.belt),origin.y-TILE};
+}
 static void pin_name(char name[24],DropPad pad){
     snprintf(name,24,"%s %lld",asteroids[pad.site].name,(long long)pad.sector);
 }
@@ -81,6 +86,12 @@ static const char *clearance(Game *g,DropOrder o){
         return "Complete the Penumbra section of the Crown.";
     if(rank_of(g)<7||!p->tech[T_GRAVITY]||!p->tech[T_DRONES]||!p->tech[T_NETWORK]||!p->tech[T_FOLD])
         return "Research fold gates, gravity and remote construction.";
+    if(o.land){
+        if(!dawn_open(g,o.site))return "Commission the matching ship first.";
+        if(o.count!=1||o.second!=-1||o.mark||o.reuse||o.first!=p->dawn.system)
+            return "Choose one world in the current system.";
+        return NULL;
+    }
     if(o.count<1||o.count>MAX_MARKS||o.site<0||o.site>=BELT_COUNT||
        o.second< -1||o.second>=BELT_COUNT||o.second==o.site||
        o.stride< -32||o.stride>32||!o.stride||
@@ -97,15 +108,15 @@ void drop_plan(Game *g,DropOrder o,DropPlan *out){
     out->packs=2*o.count;
     out->drones=o.count;
     out->cooldown=60*o.count;
+    float night=g->s.p.orbital[0]*(1+installed(g,C_SUN))*dawn_solar(g)/16;
     for(int i=0;i<count;i++){
         Module m=layout[i];
         const Machine *type=&machines[m.kind];
         if(!unlocked(g,type->tech)){out->blocked="Research the machines for this layout.";return;}
-        if(m.kind==B_SOLAR){
-            // Minimum light comes from heliostats. Blocked panels still
-            // require local attention, so this is an unobstructed estimate.
-            out->supply+=type->watts*(1<<m.level)*g->s.p.orbital[0]*(1+installed(g,C_SUN))/16;
-        }else if(m.kind==B_FUSION)out->supply+=type->watts*(1<<m.level);
+        Building b={.kind=m.kind,.level=m.level};
+        out->demand+=watts_used(&b);
+        if(m.kind==B_SOLAR)out->supply+=solar_output(&b,night,SOLAR_STRIPS);
+        else if(m.kind==B_FUSION)out->supply+=type->watts*(1<<m.level);
         for(int j=0;j<COUNT(type->cost);j++){
             Stack s=type->cost[j];
             if(s.id)out->cost[s.id]+=s.n*o.count;
@@ -121,12 +132,13 @@ void drop_plan(Game *g,DropOrder o,DropPlan *out){
         if(pad->sector< -BELT_SECTORS||pad->sector>BELT_SECTORS){
             pad->blocked="A landing is outside survey range.";
         }else{
-            Point q=belt_site(g->w.seed,pad->site,pad->sector);
+            pad->origin=o.land?land_site(g->w.seed,pad->site,pad->sector):belt_site(g->w.seed,pad->site,pad->sector);
             for(int j=0;!pad->blocked&&j<count;j++){
                 Module m=layout[j];
+                Point q=module_site(pad->origin,m,o.land);
                 bool cut=false;
-                const char *why=check_plan_site(g,m.kind,q.x+TILE*m.offset,q.y-TILE,false,&cut);
-                if(why)pad->blocked="Landing site occupied. Choose a clear sector.";
+                const char *why=check_plan_site(g,m.kind,q.x,q.y,false,&cut);
+                if(why)pad->blocked=o.land?"Clear the building site west of the landing pad.":"Landing site occupied. Choose a clear sector.";
             }
         }
     }
@@ -153,6 +165,7 @@ const char *send_drop(Game *g,const DropPlan *review){
     for(int i=0;i<o.count;i++){
         const DropPad *a=&q.pads[i],*b=&review->pads[i];
         if(a->mark!=b->mark||a->site!=b->site||a->sector!=b->sector||
+           a->origin.x!=b->origin.x||a->origin.y!=b->origin.y||
            a->previous.active!=b->previous.active||a->previous.x!=b->previous.x||a->previous.y!=b->previous.y)return stale;
     }
 
@@ -162,10 +175,10 @@ const char *send_drop(Game *g,const DropPlan *review){
     int n=0;
     for(int i=0;i<o.count;i++){
         DropPad pad=q.pads[i];
-        Point p=belt_site(g->w.seed,pad.site,pad.sector);
         for(int j=0;j<count;j++){
             Module m=layout[j];
-            Building *b=queue_plan_site(g,m.kind,p.x+TILE*m.offset,p.y-TILE,0,m.level,false);
+            Point p=module_site(pad.origin,m,o.land);
+            Building *b=queue_plan_site(g,m.kind,p.x,p.y,0,m.level,false);
             if(!b){
                 while(n)remove_building(g,queued[--n]);
                 return "Could not reserve all landing sites.";

@@ -1,6 +1,7 @@
 #include "world.h"
 #include "relay.h"
 #include "belt_world.h"
+#include "lands.h"
 
 const int depths[TIERS] = {0, 180, 420, 760, 1160, 1660, 2240, 2880};
 const char *strata[TIERS] = {"VERDANT REACH", "SILT CANYONS", "FROSTGLASS",  "THE FEN",
@@ -1040,7 +1041,8 @@ void generate(World *w, Chunk *c) {
         for (int i = 0; i < COUNT(landmarks); i++) lode(&p, landmarks[i], scramble(p.seed + i), true);
     }
     if (touches(&p, 149, 0, 30, 27)) pond(&p);
-    if (p.y >= BELT_TOP && p.y < BELT_BOTTOM) belt_generate(w,c);
+    if (p.y >= LAND_TOP && p.y < LAND_BOTTOM) land_generate(w,c);
+    else if (p.y >= BELT_TOP && p.y < BELT_BOTTOM) belt_generate(w,c);
     else if (p.y <= -64) orbit(&p);
     signals(&p);
     for (int y = 0; y < CH; y++) {
@@ -1050,7 +1052,7 @@ void generate(World *w, Chunk *c) {
             Cell *v = &p.cells[y * CH + x];
             Id m = v->id;
             if (buried && bedrock(m) && (!mat[m].hot || t < mat[m].melt)) v->t = t;
-            if (m == M_HOT_ROCK || m == M_COLD_ROCK || m == M_GEYSER || m == M_STORM)
+            if (m == M_HOT_ROCK || m == M_COLD_ROCK || m == M_GEYSER || m == M_STORM || m == M_EMBER)
                 c->pending |= block_bit(x, y);
         }
     }

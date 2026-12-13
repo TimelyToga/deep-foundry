@@ -2,6 +2,7 @@
 #include "contracts.h"
 #include "foundry_art.h"
 #include "drones.h"
+#include "dawn.h"
 #include "procure.h"
 
 void stock_contracts(App *a,int plan){
@@ -14,13 +15,14 @@ void stock_contracts(App *a,int plan){
 }
 
 static void choose_count(App *a,Rect r){
-    static const int targets[2][4]={{8,32,64,128},{384,1536,6144,24576}};
+    static const int targets[2][5]={{8,32,64,128},{384,1536,6144,24576,49152}};
     Canvas *c=&a->screen;
     text(c,r.x,r.y,BOLD,15,CYAN,a->sub?"FLEET TARGET":"CELL PACKS TO KEEP");
-    int step=(r.w+6)/4;
-    for(int i=0;i<4;i++){
+    int count=a->sub&&dawn_reward(a->g,PYRA)?5:4;
+    int step=(r.w+6)/count;
+    for(int i=0;i<count;i++){
         int amount=targets[a->sub][i];
-        Rect at={r.x+i*step,r.y+23,i==3?r.w-3*step:step-6,36};
+        Rect at={r.x+i*step,r.y+23,i==count-1?r.w-i*step:step-6,36};
         char s[16];snprintf(s,sizeof s,"%d",amount);
         if(button(a,at,s,CYAN,a->qty==amount))a->qty=amount;
     }

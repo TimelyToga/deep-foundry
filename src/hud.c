@@ -3,6 +3,7 @@
 #include "solar.h"
 #include "crown.h"
 #include "port.h"
+#include "dawn.h"
 #include <inttypes.h>
 
 const char *tool_name(int t){
@@ -81,7 +82,8 @@ static void health(App *a){
     if(unlocked(g,T_SHIELDS))bar(c,(Rect){x+47,y+13,105,2},b->shield/100,BLUE);
     char line1[96];
     int site=belt_at(g->w.seed,(Pos)b->x,(Pos)b->y,NULL);
-    const char *location=site>=0?asteroids[site].name:b->y< -3800?"High orbit":
+    int land=land_at(g->w.seed,(Pos)b->x,(Pos)b->y,NULL);
+    const char *location=land>=0?lands[land].name:site>=0?asteroids[site].name:b->y< -3800?"High orbit":
         b->y>125?strata[layer((Pos)b->y)]:biomes[biome(g->w.seed,(Pos)b->x)];
     snprintf(line1,sizeof(line1),"%s   /   X %lld   Y %lld",location,(long long)floor(b->x),(long long)floor(b->y));
     fit(c,x,y+43,209,BOLD,15,MUTED,line1);
@@ -91,11 +93,25 @@ static void health(App *a){
 static void orbit_hint(App *a){
     Game *g=a->g;Progress *p=&g->s.p;Canvas *c=&a->screen;
     Pos sector=0;
+    Pos system=0;
+    int world=land_at(g->w.seed,(Pos)a->cam.x,(Pos)a->cam.y,&system);
     int site=belt_at(g->w.seed,(Pos)a->cam.x,(Pos)a->cam.y,&sector),active=p->crown_project-1;
     int i=site>=0?site:active>=0?active:p->belt_target;
     char title[96],hint[164];
     Color ink=asteroids[i].tint;
-    if(!belt_unlocked(g)){
+    if(world>=0||p->dawn.active){
+        int k=world>=0?world:p->dawn.active-1;
+        Dawn *d=&p->dawn;
+        if(world<0)system=d->system;
+        ink=lands[k].tint;
+        snprintf(title,sizeof title,"%s   /   %s",lands[k].name,nurseries[k].name);
+        if(dawn_restored(g,k,system))snprintf(hint,sizeof hint,"Restored. %s",dawn_sites[k].reward);
+        else if(system!=d->system||!dawn_open(g,k))snprintf(hint,sizeof hint,"Open the star chart to check ships and destination worlds.");
+        else if(d->active==k+1)snprintf(hint,sizeof hint,"Restoring   /   %.1f s of power still needed at %d W.",d->left[k]/3000.,dawn_watts(g,k));
+        else if(d->paid&(1<<k))snprintf(hint,sizeof hint,"Cargo committed. Open Colony to resume.");
+        else if(d->primed&(1<<k))snprintf(hint,sizeof hint,"Sample recorded. Open Colony to mine %s and power the depot.",name_of(lands[k].ore));
+        else snprintf(hint,sizeof hint,"%s",nurseries[k].hint);
+    }else if(!belt_unlocked(g)){
         snprintf(title,sizeof title,"Launch a satellite");
         snprintf(hint,sizeof hint,"Open the shipyard. Your first module reveals eight mines in the asteroid belt.");
     }else if(active>=0){
@@ -124,12 +140,17 @@ static void orbit_hint(App *a){
     int w=bound(c->w/4,302,370);
     int h=a->prefs.tips?wrap(NULL,0,0,w-28,REG,16,MUTED,hint):0;
     Rect r={c->w-w-16,16,w,63+h};pane(a,r);
-    textf(c,r.x+14,24,BOLD,15,ink,"ORBIT    /    CROWN  %d OF 8",crown_count(g));
+    if(world>=0||p->dawn.active)textf(c,r.x+14,24,BOLD,15,ink,"WORLDS   /   SYSTEM %lld",(long long)system+1);
+    else textf(c,r.x+14,24,BOLD,15,ink,"ORBIT    /    CROWN  %d OF 8",crown_count(g));
     right_text(c,c->w-30,24,MONO,14,MUTED,"O");
     fit(c,r.x+14,43,w-28,BOLD,20,WHITE,title);
     if(h)wrap(c,r.x+14,68,w-28,REG,16,MUTED,hint);
     if(click(a,r)){
-        if(port_open(g))port_view(a,-1);
+        if(world>=0||p->dawn.active){
+            dawn_view(a,world);
+            if(system>=0&&system<p->dawn.system)a->selected=(int)system;
+        }
+        else if(port_open(g))port_view(a,-1);
         else if(!belt_unlocked(g))open_panel(a,ORBIT);
         else{
             if(site>=0)p->belt_sector=sector;

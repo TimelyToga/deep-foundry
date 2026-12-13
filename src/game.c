@@ -6,6 +6,7 @@
 #include "procure.h"
 #include "crown.h"
 #include "port.h"
+#include "dawn.h"
 #include <stdarg.h>
 
 void notice(Game *g,Color color,const char *fmt,...){
@@ -37,7 +38,7 @@ void game_init(Game *g,uint32_t seed,int terrain,bool sandbox){
         g->s.p.amount[M_WOOD]=32;
     }
     g->s.bot=(Robot){.x=38,.y=terrain==FLAT?64:0,.hp=100,.jet=100,.facing=1,.grounded=1};
-    g->power_dirty=true;g->crown_depot=-1;
+    g->power_dirty=true;g->crown_depot=g->dawn_depot=-1;
     g->focus_rx=340;g->focus_ry=213;
 }
 void game_free(Game *g){factory_free(g);world_free(&g->w);}
@@ -84,11 +85,11 @@ bool travel(Game *g,Pos x,Pos y){
             if(!p->fold_charge&&!inventory(g,P_BATTERY)){notice(g,0xf6b56e,"A fold jump needs a cell pack");return false;}
             if(!p->fold_charge){
                 p->amount[P_BATTERY]--;
-                p->fold_charge=(project_done(g,5)?4:1)+ship_rank(g,SAILSHIP);
+                p->fold_charge=((project_done(g,5)?4:1)+ship_rank(g,SAILSHIP))*(1+dawn_reward(g,VIRIDIA));
             }
             p->fold_charge--;
         }
-        p->transport_cooldown=installed(g,C_CORRIDOR)?60:unlocked(g,T_TELEPORT)?240:project_done(g,2)?300:900;
+        p->transport_cooldown=dawn_reward(g,VIRIDIA)?30:installed(g,C_CORRIDOR)?60:unlocked(g,T_TELEPORT)?240:project_done(g,2)?300:900;
     }
     warp(g,x,y);
     if(!p->sandbox)g->s.bot.jet=0;
@@ -661,10 +662,16 @@ static bool footing(World *w,Pos x,Pos y){
         if(!i&&!firm)return false;
     }
     if(support<4)return false;
-    for(int j=1;j<=15;j++)for(int i=-3;i<=3;i++){
-        Cell c=read_cell(w,x+i,y-j);
-        if(blocking(c.id)||has(c.id,HOT|TOXIC)||c.t>170||c.t< -65||
-           c.id==M_ACID||c.id==M_NEGATIVE||mat[c.id].state==LIQUID)return false;
+    // A storm can wet every ledge while the player is off-world. Keep
+    // the hull clear of deep water, but let drops and shallow rain pass.
+    for(int i=-3;i<=3;i++){
+        int water=0;
+        for(int j=1;j<=15;j++){
+            Cell c=read_cell(w,x+i,y-j);
+            if(c.id==M_WATER&&c.t>=0&&c.t<=65&&++water<=4)continue;
+            if(blocking(c.id)||has(c.id,HOT|TOXIC)||c.t>170||c.t< -65||
+               c.id==M_ACID||c.id==M_NEGATIVE||mat[c.id].state==LIQUID)return false;
+        }
     }
     return true;
 }
@@ -702,7 +709,7 @@ static void motion(Game *g,int ax,int ay,bool thrust){
     if(thrust&&b->jet>0){
         b->vy=fmax(-(jets?4.6:3.1),b->vy-(jets?.88:.64));
         b->flight=1;
-        b->jet=(float)fmax(0,b->jet-(swim?.5:lift?.25:jets?.75:1.65));
+        b->jet=(float)fmax(0,b->jet-(swim?.5:lift?.25:jets?.75:1.65)/(1+dawn_reward(g,VIRIDIA)));
         uint32_t r=hash2((Pos)b->x,(Pos)b->y,w->tick);
         for(int i=0;i<4;i++){
             effect(g,b->x+(b->facing?-4:4),b->y-1,((int)((r>>(i*4))&15)-8)*.085f,
@@ -715,7 +722,7 @@ static void motion(Game *g,int ax,int ay,bool thrust){
     }else{
         b->flight=0;
         if(lift&&ay==0&&b->jet>0){
-            b->vy*=.65;b->jet=(float)fmax(0,b->jet-.08);
+            b->vy*=.65;b->jet=(float)fmax(0,b->jet-.08/(1+dawn_reward(g,VIRIDIA)));
         }else b->vy=fmin(swim?1.25:6.4,b->vy+(swim?.16:.34)+(ay>0?.55:0));
         if(b->grounded||swim)b->jet=(float)fmin(100,b->jet+(jets?3.2:2.2)*(project_done(g,2)?2:1));
         if(g->auto_cell&&b->jet<10&&inventory(g,P_BATTERY)&&unlocked(g,T_CELLS)){
@@ -847,6 +854,7 @@ void tick_game(Game *g,int ax,int ay,bool thrust){
     Pos fx=g->remote_view?g->view_x:(Pos)g->s.bot.x, fy=g->remote_view?g->view_y:(Pos)g->s.bot.y;
     if(g->remote_view)sim_anchor(w,(Pos)g->s.bot.x,(Pos)g->s.bot.y);
     sim_tick(w,fx,fy,g->focus_rx,g->focus_ry);
+    if(g->s.p.dawn.active||g->s.bot.y<=LAND_BOTTOM)dawn_tick(g);
     tick_relays(g);
     world_maintain(w);
     animate(g);

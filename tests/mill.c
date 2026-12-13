@@ -1,6 +1,7 @@
 #include "drones.h"
 #include "procure.h"
 #include "contracts.h"
+#include "dawn.h"
 #include <inttypes.h>
 
 #define CHECK(expr) do { if (!(expr)) { \
@@ -8,7 +9,7 @@
     return false; \
 } } while (0)
 
-enum { SEED_DRONES = 24, PACKS = 5, RESERVE = 2, FLEET = 24576 };
+enum { SEED_DRONES = 24, PACKS = 5, RESERVE = 2, FLEET = 24576, DAWN_FLEET = 49152 };
 
 static bool install(Game *g, int col, int row, int kind) {
     for (int i = 0; i < COUNT(machines[kind].cost); i++) {
@@ -22,7 +23,24 @@ static bool install(Game *g, int col, int row, int kind) {
     return true;
 }
 
-static bool prepare(Game *g) {
+// Completed orbital, Crown, ship and Dawn upgrades include historical ore
+// credit. They add no inventory, prepaid shipments or charged waypoints.
+static bool restored(Game *g) {
+    Progress *p = &g->s.p;
+    for (int i = 0; i < COUNT(p->orbital); i++) p->orbital[i] = 16;
+    p->crown_mask = (1 << BELT_COUNT) - 1;
+    for (int i = 0; i < BELT_COUNT; i++) p->belt_ore[i] = crown[i].ore;
+    for (int i = 0; i < SHIP_TYPES; i++) {
+        p->port.commissioned[i] = 1;
+        for (int j = 0; j < 2; j++) p->belt_ore[ships[i].site[j]] += 8192 >> j;
+    }
+    p->dawn.primed = p->dawn.paid = p->dawn.restored = DAWN_ALL;
+    CHECK(crown_valid(g) && port_valid(g) && dawn_valid(g) && dawn_stars(g) == 1);
+    CHECK(wing_limit(g) * MAX_MARKS == DAWN_FLEET && shipment_size(g) == 1024);
+    return true;
+}
+
+static bool prepare(Game *g, bool dawn) {
     game_init(g, 2177, PLANET, false);
     g->silent = true;
     g->focus_rx = g->focus_ry = 48;
@@ -31,7 +49,8 @@ static bool prepare(Game *g) {
     p->tier = TIERS - 1;
     p->won = true;
     memset(p->tech, 1, sizeof p->tech);
-    p->orbital[0] = 16;
+    if (dawn) CHECK(restored(g));
+    else p->orbital[0] = 16;
     const int group[] = {B_ASSEMBLER, B_KILN, B_SMELTER, B_PRESS, B_CHIP,
                          B_WIREMILL, B_BOILER, B_CRUSHER, B_WASHER, B_CENTRIFUGE};
     const int extra[] = {B_ELECTROLYZER, B_CHEM, B_REFINERY, B_ARC, B_DEPOT};
@@ -97,7 +116,8 @@ static bool record(Game *g, Ledger *l) {
 }
 
 static bool run(Game *g, int goal) {
-    CHECK(prepare(g));
+    bool dawn = goal == DAWN_FLEET;
+    CHECK(prepare(g, dawn));
     Progress *p = &g->s.p;
     tick_game(g, 0, 0, false);
     CHECK(!p->drone_ore && !p->shipments && !p->shipments_left);
@@ -110,8 +130,9 @@ static bool run(Game *g, int goal) {
     const Building *dock = &g->s.buildings[g->s.used - 1];
     CHECK(dock->kind == B_DEPOT);
     int peak = 0, deployed = 0, moves = 0, first = 0, thousand = 0;
+    int halfway = 0, polls = 0, missing = 0, busy = 0, lowest = PACKS;
     uint64_t start = p->elapsed, load = 0;
-    while (p->elapsed - start < (goal == FLEET ? 90000 : 9000)) {
+    while (p->elapsed - start < (goal >= FLEET ? 90000 : 9000)) {
         uint64_t before = p->shipments;
         // Only the crew on its service turn can change region. A returning
         // crew with cargo may free its pin for another material this tick.
@@ -119,10 +140,18 @@ static bool run(Game *g, int goal) {
         Mark mark = g->s.marks[slot];
         int left = p->ground_moves[slot];
         bool empty = p->wings[slot].drones && !p->wings[slot].cargo;
+        // Quantum Dispatch checks one slot per tick. Count decisions only
+        // on the drone order's turn, not while its status remains visible.
+        bool polling = dawn && p->dispatch_next == 2 && !p->orders[2].paused;
         tick_game(g, 0, 0, false);
+        if (polling) {
+            polls++;
+            missing += g->order_status[2] == D_MISSING;
+            busy += g->order_status[2] == D_BUSY;
+        }
         CHECK(!g->w.io_error && g->network_count == 1);
         const Network *net = &g->networks[1];
-        CHECK(net->generated == 10560 && net->percent == 100);
+        CHECK(net->generated == (dawn ? 31680 : 10560) && net->percent == 100);
         peak = max_i(peak, net->demand);
         load += net->demand;
         if (p->shipments != before) CHECK(p->shipments == before + 1 && record(g, &bill));
@@ -143,21 +172,24 @@ static bool run(Game *g, int goal) {
         CHECK(fleet == SEED_DRONES + (int)p->made[P_DRONE] && fleet <= goal);
         if (!first && p->made[P_DRONE]) first = (int)(p->elapsed - start);
         if (!thousand && fleet >= 1000) thousand = (int)(p->elapsed - start);
+        if (dawn && !halfway && fleet >= FLEET) halfway = (int)(p->elapsed - start);
         for (int j = 0; j < STOCK; j++) cargo += dock->slots[j].n;
         CHECK(p->drone_ore == p->delivered + cargo);
         CHECK(g->drone_packs >= (uint64_t)moves);
         CHECK((g->drone_packs - moves) * wing_pack(g) == p->drone_ore + charge);
         CHECK(p->reserve_packs == RESERVE && inventory(g, P_BATTERY) >= RESERVE);
+        lowest = min_i(lowest, inventory(g, P_BATTERY));
         if (fleet == goal && !active && !cargo && !g->s.job_count &&
             inventory(g, P_BATTERY) >= 64 && inventory(g, M_SAWDUST) >= 320) break;
     }
     CHECK(first && inventory(g, P_DRONE) == goal && !g->s.job_count && p->drone_ore == p->delivered);
     // A fully stocked crew release pauses its own target. Restocking
     // operational supplies continues independently.
-    for(int t=0;t<3&&!p->orders[2].paused;t++)tick_dispatch(g);
+    for (int t = 0; t < 3 && !p->orders[2].paused; t++) tick_dispatch(g);
     CHECK(!p->orders[0].paused && !p->orders[1].paused && p->orders[2].paused);
     CHECK(inventory(g, P_BATTERY) >= 64 && inventory(g, M_SAWDUST) >= 320);
-    CHECK(goal != FLEET || (thousand && moves && deployed > SEED_DRONES));
+    CHECK(goal < FLEET || (thousand && moves && deployed > SEED_DRONES));
+    if (dawn) CHECK(halfway && polls && dawn_valid(g) && crown_valid(g) && port_valid(g));
     CHECK(wings_valid(g) && dispatch_valid(g) && depletion(g));
     CHECK(p->shipments + p->shipments_left == g->shipping_packs * shipment_size(g));
     uint64_t cores = bill.spent[P_BATTERY] - 1;
@@ -174,6 +206,8 @@ static bool run(Game *g, int goal) {
     printf("Mill: %d to %d drones in %" PRIu64 " ticks, first batch at %d, peak deployed %d.\n",
            SEED_DRONES, goal, p->elapsed - start, first, deployed);
     if (thousand) printf("Reached 1,000 at tick %d.\n", thousand);
+    if (dawn) printf("Reached 24,576 at tick %d. Minimum %d packs. %d drone polls, %d missing inputs, %d busy.\n",
+                     halfway, lowest, polls, missing, busy);
     printf("%" PRIu64 " cells delivered, %" PRIu64 " jobs, %d W peak, %" PRIu64 " watt-ticks.\n",
            p->delivered, p->shipments, peak, load);
     printf("Packs: %" PRIu64 " made, 1 travel, %" PRIu64 " drilling, %d moves, %" PRIu64
@@ -184,7 +218,10 @@ static bool run(Game *g, int goal) {
 
 int test_mill(void) {
     Game *g = calloc(1, sizeof *g);
-    bool ok = g && run(g, getenv("TIMTECH_SCALE") ? FLEET : 384);
+    const char *mega = getenv("TIMTECH_MEGAMILL");
+    int goal = getenv("TIMTECH_SCALE") ? FLEET : 384;
+    if (mega && !strcmp(mega, "1")) goal = DAWN_FLEET;
+    bool ok = g && run(g, goal);
     if (g) game_free(g);
     free(g);
     return !ok;

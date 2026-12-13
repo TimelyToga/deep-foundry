@@ -1,5 +1,6 @@
 #include "app.h"
 #include "experiment.h"
+#include "lands.h"
 
 enum Action {
     LEFT,RIGHT,UP,DOWN,JET,INVENTORY,CRAFTING,BUILDINGS,TECHNOLOGY,FIELD_GUIDE,
@@ -151,7 +152,7 @@ void controls(App *a){
         if(a->page!=RUNNING){leave_menu(a);return;}
         if(a->ui_off){a->ui_off=false;return;}
         if(a->panel==ORBIT&&a->sub==3)close_outposts(a);
-        else if((a->panel==SUPPLIES||(a->panel==ORBIT&&a->sub==2))&&a->modal)a->modal=0;
+        else if((a->panel==SUPPLIES||(a->panel==ORBIT&&(a->sub==2||a->sub==4)))&&a->modal)a->modal=0;
         else if(a->panel==SUPPLIES&&a->focus==3)close_stock_inputs(a);
         else if(a->panel==DISPATCHER&&a->tab==4)open_panel(a,DISPATCHER);
         else if(a->panel!=CLOSED)open_panel(a,CLOSED);
@@ -178,7 +179,14 @@ void controls(App *a){
     else if(pressed(a,ASSISTANCE))toggle(a,HELP);
     else if(pressed(a,BRUSH))toggle(a,g->s.p.sandbox?PALETTE:PACK);
     else if(pressed(a,PATTERNS))toggle(a,SCHEMATICS);
-    else if(pressed(a,ORBITAL))toggle(a,ORBIT);
+    else if(pressed(a,ORBITAL)){
+        Pos system=0;
+        int k=g->w.terrain==PLANET?land_at(g->w.seed,(Pos)a->cam.x,(Pos)a->cam.y,&system):-1;
+        if(k>=0&&a->panel!=ORBIT){
+            dawn_view(a,k);
+            if(system>=0&&system<g->s.p.dawn.system)a->selected=(int)system;
+        }else toggle(a,ORBIT);
+    }
     else if(pressed(a,DISPATCH_KEY))toggle(a,DISPATCHER);
     else if(pressed(a,CIRCUIT_KEY))toggle(a,CIRCUITS);
     else if(pressed(a,SUPPLY_KEY))toggle(a,SUPPLIES);

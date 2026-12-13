@@ -7,10 +7,12 @@ typedef struct {
     Pos first;
     int site,second,count,stride;
     bool fusion,mark,reuse;
+    bool land; // A single Dawn world. first is the system reviewed by the player.
 } DropOrder;
 typedef struct {
     int site,mark; // -1 if the player did not ask for a mining pin
     Pos sector;
+    Point origin;
     Mark previous;
     const char *blocked;
 } DropPad;
@@ -19,7 +21,7 @@ typedef struct {
     DropPad pads[MAX_MARKS];
     int cost[ITEM_COUNT]; // machines and upgrades only, excluding dispatch
     int machines,packs,drones,cooldown; // immediate freight and drive cooldown
-    int supply; // estimated maximum continuous output per pad, in W
+    int supply,demand; // clear night capacity and machinery load per pad, in W
     int missing,reusable,moving; // idle mining pins require an explicit review
     const char *blocked;
 } DropPlan;

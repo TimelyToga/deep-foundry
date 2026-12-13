@@ -20,6 +20,9 @@ int test_procure(void);
 int test_bench_order(void);
 int test_sourcing(void);
 int test_belt_world(void);
+int test_lands(void);
+int test_nursery(void);
+int test_dawn(void);
 int test_crown(void);
 int test_starport(void);
 int test_armada(void);
@@ -47,7 +50,7 @@ int main(int argc,char **argv){
     if(argc>1&&!strcmp(argv[1],"--balance"))return report_balance();
     if(argc>1&&!strcmp(argv[1],"Journey"))return test_journey();
     struct {const char *name;int(*run)(void);} suites[]={
-        {"Terrain",test_terrain},{"Belt",test_belt_world},{"Crown",test_crown},{"Starport",test_starport},{"Armada",test_armada},{"Routes",test_routes},{"Matter",test_sim},{"Casting",test_casting},{"Experiments",test_labs},
+        {"Terrain",test_terrain},{"Lands",test_lands},{"Nursery",test_nursery},{"Dawn",test_dawn},{"Belt",test_belt_world},{"Crown",test_crown},{"Starport",test_starport},{"Armada",test_armada},{"Routes",test_routes},{"Matter",test_sim},{"Casting",test_casting},{"Experiments",test_labs},
         {"Circuits",test_circuit},{"Annex",test_annex},{"Workshop",test_workshop},{"Bridge",test_bridge},{"Supplies",test_procure},{"Sourcing",test_sourcing},{"Bench",test_bench_order},
         {"Manufacturing",test_jobs},{"Logistics",test_factory},{"Refuel",test_refuel},{"Outposts",test_outpost},
         {"Settlement",test_settlement},{"Foundry",test_foundry},{"Ground",test_ground},{"Jam",test_jam},{"Dispatch",test_dispatch},

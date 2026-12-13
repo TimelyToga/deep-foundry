@@ -47,6 +47,13 @@ typedef struct {
     int64_t work[SHIP_TYPES];
     int active,flight,launch_left;
 } Starport;
+// Independent, paid restoration work. A completed system stays lit when
+// the player commissions another voyage. Each verified cut is spent once.
+typedef struct {
+    int system,primed,paid,restored,active;
+    int left[4];
+    uint64_t cuts[4];
+} Dawn;
 typedef struct {
     int amount[ITEM_COUNT];
     bool seen[ITEM_COUNT],tech[TECH_COUNT];
@@ -104,6 +111,7 @@ typedef struct {
     // V7. Keep the original Order layout intact for earlier expeditions.
     _Alignas(uint64_t) MineRule mine_rules[MAX_TARGETS];
     int mine_next;
+    _Alignas(uint64_t) Dawn dawn;
 } Progress;
 typedef struct {
     double x,y,vx,vy; // Feet center
@@ -164,7 +172,7 @@ typedef struct {
     int manifest_status,manifest_recipe;
     const char *mining_hold,*stock_hold[MAX_TARGETS];
     uint64_t drone_packs,shipping_packs; // session telemetry, never used to grant credit
-    int crown_depot;
+    int crown_depot,dawn_depot;
     int port_watts,port_capacity;
     int wing_status[MAX_MARKS],wing_dock[MAX_MARKS];
     unsigned wing_demand;

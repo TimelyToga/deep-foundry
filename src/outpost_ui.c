@@ -1,5 +1,18 @@
 #include "app.h"
+#include "dawn.h"
 #include "drop_art.h"
+#include "globes.h"
+
+void open_land_outpost(App *a,int k){
+    Game *g=a->g;
+    if(g->s.p.sandbox||!dawn_open(g,k))return;
+    open_panel(a,ORBIT);
+    a->drop=(DropOrder){.land=true,.site=k,.first=g->s.p.dawn.system,.count=1,.stride=1,.second=-1,
+        .fusion=g->s.p.orbital[0]<10};
+    a->drop_review=(DropPlan){0};
+    a->drop_sent=false;a->drop_crew=-1;
+    a->sub=3;a->focus=1;
+}
 
 void open_outposts(App *a,int site,Pos sector,int crew){
     bool pair=a->panel==ORBIT&&a->sub==2&&port_open(a->g);
@@ -18,22 +31,50 @@ void open_outposts(App *a,int site,Pos sector,int crew){
     a->sub=3;a->modal=0;a->scroll=a->focus=0;
 }
 void close_outposts(App *a){
+    if(a->drop.land){dawn_view(a,a->drop.site);a->focus=1;return;}
     if(a->drop_crew>=0){choose_wing(a,a->drop_crew,0);return;}
     if(a->drop.second<0){crown_view(a,a->drop.site);return;}
     // Returning from the order should preserve the player's crew size,
     // count and direction. A fresh quote will see any newly built depots.
     a->sub=2;a->modal=1;a->group_review=(MiningPlan){0};a->scroll=a->focus=0;
 }
+static void preview(App *a,Rect r){
+    DropOrder o=a->drop;
+    Canvas *c=&a->screen;
+    if(o.land)globe_art(c,r,o.site,o.first,a->prefs.reduced?0:a->time,a->g->s.p.dawn.restored,0);
+    else draw_drop(c,r,o.site,o.fusion,a->time,a->prefs.reduced);
+    border(c,r.x,r.y,r.w,r.h,UI_EDGE);
+}
+enum { LAND_CONTROLS=149 };
+static void land_power(App *a,Rect r,const DropPlan *p){
+    Canvas *c=&a->screen;
+    Game *g=a->g;
+    int load=dawn_watts(g,p->order.site),spare=p->supply-load-p->demand;
+    int x=r.x,w=r.w,y=r.y+r.h-LAND_CONTROLS+59;
+    char buf[120];
+    snprintf(buf,sizeof buf,"Restoration   %d W    /    Outpost   %d W",load,p->demand);
+    fit(c,x,y,w,BOLD,18,WHITE,buf);
+    snprintf(buf,sizeof buf,"%d W %s at night before mining",abs(spare),spare<0?"short":"spare");
+    fit(c,x,y+28,w,BOLD,17,spare<0?GOLD:GREEN,buf);
+    if(p->order.fusion){
+        int n=inventory(g,M_DEUTERIUM);
+        snprintf(buf,sizeof buf,"Keep heavy water in stock    /    %d stored",n);
+        fit(c,x,y+56,w,REG,17,n?MUTED:GOLD,buf);
+    }else{
+        snprintf(buf,sizeof buf,"Keep 32 cells clear above each array   /   %d mirrors",g->s.p.orbital[0]);
+        fit(c,x,y+56,w,REG,17,MUTED,buf);
+    }
+}
 static void choose_layout(App *a,Rect r){
     Canvas *c=&a->screen;DropOrder *o=&a->drop;
     int x=r.x,y=r.y,w=r.w,h=r.h;
-    int ah=min_i(260,h-181);
-    draw_drop(c,(Rect){x,y,w,ah},o->site,o->fusion,a->time,a->prefs.reduced);
-    border(c,x,y,w,ah,UI_EDGE);
+    int ah=o->land?h-LAND_CONTROLS:min_i(260,h-181);
+    preview(a,(Rect){x,y,w,ah});
     y+=ah+10;
     int half=(w-8)/2;
     if(button(a,(Rect){x,y,half,34},"Solar field",GOLD,!o->fusion))o->fusion=false;
     if(button(a,(Rect){x+half+8,y,w-half-8,34},"Stellar ring",CYAN,o->fusion))o->fusion=true;
+    if(o->land)return;
     y+=45;
     char buf[104];
     int s=a->in.ctrl?128:a->in.shift?16:1;
@@ -109,10 +150,16 @@ static void price_list(App *a,Rect r,const DropPlan *p){
     int x=r.x,w=r.w,y=r.y,right=x+w-24;
     Id ids[ITEM_COUNT];int n=0;
     for(Id i=1;i<ITEM_COUNT;i++)if(p->cost[i])ids[n++]=i;
-    text(c,x,y,BOLD,15,MUTED,"PARTS");
-    right_text(c,right-172,y,BOLD,15,MUTED,"COST");
-    right_text(c,right-82,y,BOLD,15,MUTED,"STORED");
-    right_text(c,right,y,BOLD,15,MUTED,"SHORT");
+    // Installation may already have spent parts. Never report those as
+    // new shortages by comparing live stock with the original bill.
+    bool sent=a->drop_sent;
+    text(c,x,y,BOLD,15,MUTED,sent?"ORDERED PARTS":"PARTS");
+    int columns[]={sent?right:right-172,right-82,right};
+    right_text(c,columns[0],y,BOLD,15,MUTED,"COST");
+    if(!sent){
+        right_text(c,columns[1],y,BOLD,15,MUTED,"STORED");
+        right_text(c,columns[2],y,BOLD,15,MUTED,"SHORT");
+    }
     int pitch=bound((r.h-23)/max_i(1,n),33,49),rows=(r.h-23)/pitch;
     y+=23;scroll_bar(a,(Rect){x,y,w,r.h-23},n,rows,&a->scroll);
     for(int j=a->scroll;j<min_i(n,a->scroll+rows);j++){
@@ -124,44 +171,48 @@ static void price_list(App *a,Rect r,const DropPlan *p){
         panel_box(c,row,over(a,row)?UI_HOVER:UI_DARK,UI_EDGE);
         int mid=row.y+row.h/2;
         icon(c,id,x+8,mid-11,22);
-        fit(c,x+38,mid-10,w-276,BOLD,17,WHITE,name_of(id));
+        fit(c,x+38,mid-10,sent?w-104:w-276,BOLD,17,WHITE,name_of(id));
         int amount[]={need,stored,max_i(0,need-stored)};
-        for(int i=0;i<3;i++){
+        for(int i=0;i<(sent?1:3);i++){
             char num[24];snprintf(num,sizeof num,"%d",amount[i]);
-            right_text(c,right-(i==0?172:i==1?82:0),mid-9,MONO,15,i==2?(amount[i]?GOLD:GREEN):WHITE,num);
+            right_text(c,columns[i],mid-9,MONO,15,i==2?(amount[i]?GOLD:GREEN):WHITE,num);
         }
-        if(over(a,row))tip(a,name_of(id),"Full build cost. Available stock excludes dispatch fees. Other jobs can use these parts before installation.");
+        if(over(a,row))tip(a,name_of(id),"%s",sent?"Original build cost. Open supplies for the remaining parts.":
+            "Full build cost. Available stock excludes dispatch fees. Other jobs can use these parts before installation.");
         if(click(a,row)){pick_item(a,id);return;}
     }
 }
 
 static bool same_drop(DropOrder a,DropOrder b){
     return a.site==b.site&&a.second==b.second&&a.count==b.count&&a.stride==b.stride&&
-        a.first==b.first&&a.fusion==b.fusion&&a.mark==b.mark&&a.reuse==b.reuse;
+        a.first==b.first&&a.fusion==b.fusion&&a.mark==b.mark&&a.reuse==b.reuse&&a.land==b.land;
 }
 
 static void receipt(App *a,Rect r,const DropPlan *p){
     Canvas *c=&a->screen;
     int ah=r.h-115;
-    draw_drop(c,(Rect){r.x,r.y,r.w,ah},p->order.site,p->order.fusion,a->time,a->prefs.reduced);
-    border(c,r.x,r.y,r.w,ah,UI_EDGE);
+    preview(a,(Rect){r.x,r.y,r.w,ah});
     int y=r.y+ah+17;
     char s[130];
     snprintf(s,sizeof s,"%d plans sent   /   %d packs and %d drone%s spent",p->machines,p->packs,p->drones,p->drones==1?"":"s");
     fit(c,r.x,y,r.w,BOLD,19,CYAN,s);
-    wrap(c,r.x,y+31,r.w,REG,17,WHITE,"The construction queue spends parts as they arrive. Wait for the depots to power up before sending crews.");
+    wrap(c,r.x,y+31,r.w,REG,17,WHITE,p->order.land?
+        "Construction uses parts as they arrive. Once the depot has power, send miners from Worlds.":
+        "The construction queue spends parts as they arrive. Wait for the depots to power up before sending crews.");
 }
 void outpost_panel(App *a,Rect area){
     Canvas *c=&a->screen;Game *g=a->g;
     int x=area.x,y=area.y,w=area.w,left=w*48/100,bottom=y+area.h;
     int top=y+52,end=bottom-96,rx=x+left+24,rw=w-left-24;
-    const char *back=a->drop_crew>=0?"<  Crew":a->drop.second<0?"<  Belt":"<  Mine fleet";
+    const char *back=a->drop.land?"<  Worlds":a->drop_crew>=0?"<  Crew":a->drop.second<0?"<  Belt":"<  Mine fleet";
     if(button(a,(Rect){x,y,132,36},back,CYAN,false)){close_outposts(a);return;}
     char s[188];
     DropOrder *o=&a->drop;
-    snprintf(s,sizeof s,"Outposts   /   %s%s%s",asteroids[o->site].name,o->second<0?"":" + ",o->second<0?"":asteroids[o->second].name);
+    if(o->land)snprintf(s,sizeof s,"%s outpost   /   System %lld",lands[o->site].name,(long long)o->first+1);
+    else snprintf(s,sizeof s,"Outposts   /   %s%s%s",asteroids[o->site].name,o->second<0?"":" + ",o->second<0?"":asteroids[o->second].name);
     fit(c,x+150,y+2,w-429,BOLD,24,WHITE,s);
-    if(!a->drop_sent){
+    if(!a->drop_sent&&o->land)right_text(c,x+w,y+7,BOLD,18,lands[o->site].tint,"WEST OF LANDING PAD");
+    else if(!a->drop_sent){
         if(button(a,(Rect){x+w-266,y,132,36},"Landing sites",CYAN,!a->focus)){a->focus=0;a->scroll=0;}
         if(button(a,(Rect){x+w-126,y,126,36},"Build costs",GOLD,a->focus)){a->focus=1;a->scroll=0;}
     }else right_text(c,x+w,y+7,BOLD,19,GREEN,"ORDER SENT");
@@ -173,19 +224,21 @@ void outpost_panel(App *a,Rect area){
     }else{
         choose_layout(a,layout);
         drop_plan(g,*o,&p);
+        if(o->land&&p.machines)land_power(a,layout,&p);
     }
     bool shown=same_drop(a->drop_review.order,*o);
     if(!shown)a->scroll=0;
     panel_box(c,(Rect){x,bottom-80,w,80},UI_SHEET,UI_EDGE);
     Rect send={x+w-211,bottom-61,194,42};
     if(p.machines){
-        snprintf(s,sizeof s,"%d machines   /   %d W per site at night",p.machines,p.supply);
+        snprintf(s,sizeof s,"%d machines   /   %d W %sat night%s",p.machines,p.supply,o->land?"":"per site ",
+                 o->land&&o->fusion?" with fuel":"");
         fit(c,rx,top,rw,BOLD,20,CYAN,s);
         const char *note=o->fusion?"Depot + starter array + terminal + heavy water ring":"Depot + seven arrays   /   Fully upgraded";
         fit(c,rx,top+28,rw,REG,17,MUTED,note);
         if(over(a,(Rect){rx,top,rw,49}))tip(a,"Estimated output per outpost","At full upgrade with clear sky%s. Crew draw and local demand reduce spare power.",o->fusion?" and a steady supply of heavy water":"");
         Rect list={rx,top+59,rw,end-top-99};
-        if(a->focus&&!a->drop_sent)price_list(a,list,&p);else landing_list(a,list,&p);
+        if(o->land||(a->focus&&!a->drop_sent))price_list(a,list,&p);else landing_list(a,list,&p);
         if(a->panel!=ORBIT||a->sub!=3)return;
         int fuel=automation_stock(g,P_BATTERY),drones=inventory(g,P_DRONE);
         snprintf(s,sizeof s,"Available    /    %d spare packs    /    %d drones",fuel,drones);
@@ -194,7 +247,8 @@ void outpost_panel(App *a,Rect area){
         wrap(c,rx,top+12,rw,BOLD,21,GOLD,p.blocked?p.blocked:"No sites selected");
     }
     if(a->drop_sent){
-        fit(c,x+15,bottom-68,w-245,BOLD,19,GREEN,o->mark?"Mine pins set. Check the build queue for missing parts.":"Route extended. Check the build queue for missing parts.");
+        fit(c,x+15,bottom-68,w-245,BOLD,19,GREEN,o->land?"Outpost queued. Check supplies for missing parts.":
+            o->mark?"Mine pins set. Check the build queue for missing parts.":"Route extended. Check the build queue for missing parts.");
         fit(c,x+15,bottom-39,w-245,REG,17,MUTED,o->fusion?"Keep heavy water in storage to run the rings.":"Output at night depends on your orbital mirrors.");
         if(action(a,send,"Open supplies",GOLD,true)){open_panel(a,SUPPLIES);a->tab=1;}
         return;

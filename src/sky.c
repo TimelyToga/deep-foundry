@@ -83,6 +83,75 @@ static void halo(Canvas *c, int x, int y, int r, Color color, int opacity) {
     }
 }
 
+/* The companion rises as the old sun sets. Keep its rays in the gap
+ * between the inner moon and the rings, above the hub on the home view. */
+static void companion(View *v) {
+    Canvas *c = v->c;
+    int x = c->w / 2 + size(v, 2) - (int)(32 * sin((double)v->center / 2000.));
+    int y = v->sea - size(v, 69) - size(v, 11) * v->dark / 255;
+    int reach = size(v, 98);
+    if (y + reach < 0 || y - reach >= c->h)
+        return;
+    float pulse = sin(v->t * .86);
+    halo(c, x, y, reach, mix(0x594bf9, 0x3548ce, v->dark), 101 + 10 * pulse);
+    halo(c, x, y, size(v, 53), 0x218afb, 139);
+    halo(c, x, y, size(v, 32), 0x39fffa, 170 + 16 * pulse);
+    halo(c, x, y, size(v, 19), 0xdfffff, 208);
+
+    /* The long tips are a single luminous pixel at each scale. */
+    int span = size(v, 76 + 5 * pulse), high = size(v, 48 + 4 * pulse);
+    int diagonal = size(v, 18 - 2 * pulse);
+    for (int i = -span; i <= span; i++) {
+        int d = abs(i);
+        float a = 1 - (float)d / span;
+        int thick = size(v, 5 * a * a * a);
+        shade(c, x + i, y - thick, 1, thick * 2 + 1, 0x71f9ff, 128 * a);
+        dot(c, x + i, y, 0xffffff, 255 * a);
+        if (d < high) {
+            float b = 1 - (float)d / high;
+            int r = size(v, 6 * b * b * b);
+            shade(c, x - r, y + i, 2 * r + 1, 1, 0xd2ffff, 255 * b);
+            dot(c, x, y + i, 0xffffff, 510 * b);
+        }
+        if (d < diagonal) {
+            int alpha = 245 - 245 * d / diagonal;
+            dot(c, x + i, y + i, 0xffffff, alpha);
+            dot(c, x + i, y - i, 0xffffff, alpha);
+        }
+    }
+
+    /* Four sparks keep circling the star, one from each restored world. */
+    const Color light[] = {0x60fff5, 0xc1bbff, 0xbaffb5, 0xffdc9e};
+    for (int k = 0; k < 4; k++) {
+        double phase = fmod(v->t * .15, 6.283185) + k * 1.570796 + .27;
+        int n = size(v, 32);
+        for (int i = 0; i < n; i++) {
+            float f = (float)i / n;
+            float angle = phase - f * .92;
+            float u = 27 * cosf(angle), w = 18 * sinf(angle);
+            int xx = x + size(v, .83f * u - .56f * w);
+            int yy = y + size(v, .56f * u + .83f * w);
+            if (i) {
+                dot(c, xx, yy, light[k], 155 * (1 - f));
+            } else {
+                glow(c, xx, yy, size(v, 6), light[k], 170);
+                shade(c, xx - 1, yy, 3, 1, light[k], 232);
+                shade(c, xx, yy - 1, 1, 3, light[k], 232);
+                px(c, xx, yy, 0xffffff);
+            }
+        }
+    }
+    for (int i = 0; i < 44; i++) {
+        uint32_t h = scramble(i + 987);
+        float a = (h % 8192) * (6.283185f / 8192);
+        float r = 12 + (h >> 16) % 30;
+        dot(c, x + size(v, cosf(a) * r), y + size(v, sinf(a) * r), 0xacffff,
+            (int)(123 + 106 * sin(v->t * 1.35 + i)));
+    }
+    disk(c, x, y, size(v, 9), 0xb9ffff);
+    disk(c, x, y, size(v, 8), 0xf9ffff);
+}
+
 static void atmosphere(View *v) {
     Canvas *c = v->c;
     const Color sunset[] = {0xffbf85, 0xffb43f, 0x91e8ff, 0x97ebbe,
@@ -637,7 +706,7 @@ static void caverns(View *v, Pos top, int ground) {
     }
 }
 
-void sky(Canvas *c, Pos left, Pos top, uint32_t seed, double seconds, float night, int region) {
+void sky(Canvas *c, Pos left, Pos top, uint32_t seed, double seconds, float night, int region, bool twin) {
     if (!c || !c->pixels || c->w <= 0 || c->h <= 0)
         return;
     Rect previous = c->clip;
@@ -656,6 +725,8 @@ void sky(Canvas *c, Pos left, Pos top, uint32_t seed, double seconds, float nigh
         atmosphere(&v);
         planet(&v);
         clouds(&v);
+        if (twin)
+            companion(&v);
         schooners(&v);
         mountains(&v, ground);
     }

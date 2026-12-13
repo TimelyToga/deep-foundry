@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include "dawn.h"
 #include "mining_plan.h"
 #include "outpost.h"
 #include <inttypes.h>
@@ -54,7 +55,7 @@ static bool install(Game *g, int offset, int kind, int level) {
 
 // Only the Crown and earlier hulls have historical cuts. The new hull must
 // earn both ore credits, fill its holds and complete all the work on solar.
-static bool prepare(Game *g, int n, int rank, Stack bill[4]) {
+static bool prepare(Game *g, int n, int rank, bool mega, Stack bill[4]) {
     game_init(g, 2177, PLANET, false);
     g->silent = true;
     g->focus_rx = g->focus_ry = 48;
@@ -70,7 +71,11 @@ static bool prepare(Game *g, int n, int rank, Stack bill[4]) {
         p->port.commissioned[t] = rank;
         for (int j = 0; j < 2; j++) p->belt_ore[ships[t].site[j]] += ((1 << rank) - 1) * (8192 >> j);
     }
-    CHECK(crown_valid(g) && port_valid(g) && wing_limit(g) == CREW);
+    // One completed system, with no unspent local ore credit.
+    if (mega) p->dawn = (Dawn){.primed = DAWN_ALL, .paid = DAWN_ALL, .restored = DAWN_ALL};
+    CHECK(crown_valid(g) && port_valid(g) && dawn_valid(g));
+    CHECK(dawn_stars(g) == (mega ? 1 : 0) && shipment_size(g) == (mega ? 1024 : 512));
+    CHECK(wing_limit(g) == (mega ? 4096 : CREW));
     ship_bill(g, FORGE, bill);
     CHECK(bill[0].n + bill[1].n == (rank ? 1572864 : 12288));
     for (int j = 0; j < 2; j++) CHECK(ship_unproven(g, FORGE, j) == bill[j].n);
@@ -80,7 +85,7 @@ static bool prepare(Game *g, int n, int rank, Stack bill[4]) {
     // The first Dispatch order spends the only pack above the reserve.
     p->reserve_packs = RESERVE;
     gain(g, P_BATTERY, INITIAL);
-    gain(g, P_DRONE, n * CREW + n);
+    gain(g, P_DRONE, n * wing_limit(g) + n);
     int recipe = -1;
     for (int i = 0; i < recipe_count; i++)
         if (recipes[i].out.id == P_BATTERY && recipes[i].out.n == 20) recipe = i;
@@ -102,12 +107,12 @@ static bool deploy(Game *g, int n, DropPlan *drop) {
     for (int id = 1; id < ITEM_COUNT; id++) if (drop->cost[id]) gain(g, id, drop->cost[id]);
     int packs = inventory(g, P_BATTERY);
     CHECK(!send_drop(g, drop) && g->plans == drop->machines);
-    CHECK(inventory(g, P_BATTERY) == packs - drop->packs && inventory(g, P_DRONE) == n * CREW + n);
+    CHECK(inventory(g, P_BATTERY) == packs - drop->packs && inventory(g, P_DRONE) == n * wing_limit(g) + n);
     for (int t = 0; t < 2400 && (g->plans || g->upgrades); t++) CHECK(advance(g));
     CHECK(!g->plans && !g->upgrades && g->network_count == n + 1);
     CHECK(g->placed[B_SOLAR] == 7 * n + 1 && g->placed[B_DEPOT] == n + 1);
     for (int id = 1; id < ITEM_COUNT; id++)
-        if (drop->cost[id]) CHECK(inventory(g, id) == (id == P_DRONE ? n * CREW : 0));
+        if (drop->cost[id]) CHECK(inventory(g, id) == (id == P_DRONE ? n * wing_limit(g) : 0));
     for (int i = 0; i < n; i++) {
         DropPad pad = drop->pads[i];
         CHECK(pad.mark >= 0 && pad.mark < MAX_MARKS && g->s.marks[pad.mark].active);
@@ -151,21 +156,30 @@ static bool audit_ore(Game *g, MiningRun run, int *moves) {
 
 static bool mine(Game *g, int n, const Stack bill[4], MiningPlan *plan) {
     Progress *p = &g->s.p;
-    mining_plan(g, FORGE, n, CREW, 1, plan);
-    CHECK(!plan->blocked && plan->count == n && plan->assigned == n * CREW);
+    mining_plan(g, FORGE, n, wing_limit(g), 1, plan);
+    CHECK(!plan->blocked && plan->count == n && plan->assigned == n * wing_limit(g));
     for (int j = 0; j < 2; j++) CHECK(plan->scheduled[j] == bill[j].n && !inventory(g, bill[j].id));
     int packs = inventory(g, P_BATTERY);
+    // Reserve all but the first cut for each crew. The order still needs
+    // its own pack, so sending the approved plan must fail without spending.
+    CHECK(plan->first_cells == n && packs >= RESERVE + n + 1);
+    p->reserve_packs = packs - n;
+    CHECK(send_mining_plan(g, plan) && inventory(g, P_BATTERY) == packs);
+    CHECK(inventory(g, P_DRONE) == plan->assigned);
+    p->reserve_packs = RESERVE;
     CHECK(!send_mining_plan(g, plan) && !inventory(g, P_DRONE));
     CHECK(inventory(g, P_BATTERY) == packs - 1);
     for (int k = 0; k < n; k++) {
         MiningRun r = plan->runs[k];
         CHECK(r.mark >= 0 && r.mark < MAX_MARKS && r.lane >= 0 && r.lane < 2);
-        CHECK(r.established && r.drones == CREW && r.depot == g->wing_dock[r.mark]);
+        CHECK(r.established && r.drones == wing_limit(g) && r.depot == g->wing_dock[r.mark]);
         CHECK(r.depot == crown_depot(g, ships[FORGE].site[r.lane], r.sector));
     }
 
     uint64_t start = p->elapsed, target = bill[0].n + bill[1].n;
     int minimum = 100, partial = 0, peak = 0, trips = 0;
+    int low = inventory(g, P_BATTERY), largest = 0;
+    uint64_t drone_energy = 0;
     bool saved = false;
     while (p->delivered < target && p->elapsed - start < 120000) {
         // Exhausted crews sleep until their next turn. Bill active crews
@@ -173,6 +187,8 @@ static bool mine(Game *g, int n, const Stack bill[4], MiningPlan *plan) {
         int demand = 0;
         for (int i = 0; i < MAX_MARKS; i++)
             if (g->wing_status[i] != W_EMPTY) demand += wing_watts(p->wings[i].drones);
+        if (p->elapsed == start) CHECK(demand == plan->watts);
+        drone_energy += demand;
         uint64_t before = p->drone_ore;
         CHECK(advance(g) && g->network_count == n + 1);
         int worst = 100;
@@ -192,7 +208,16 @@ static bool mine(Game *g, int n, const Stack bill[4], MiningPlan *plan) {
             demand += watts_used(b);
             if (b->kind == B_DEPOT) pending += stock_count(b, bill[0].id) + stock_count(b, bill[1].id);
         }
-        for (int i = 0; i < MAX_MARKS; i++) cargo += p->wings[i].cargo;
+        int drones = inventory(g, P_DRONE);
+        for (int i = 0; i < MAX_MARKS; i++) {
+            cargo += p->wings[i].cargo;
+            drones += p->wings[i].drones;
+            CHECK(g->wing_status[i] != W_FUEL && g->wing_status[i] != W_FULL);
+        }
+        low = min_i(low, inventory(g, P_BATTERY));
+        largest = max_i(largest, (int)(p->drone_ore - before));
+        CHECK(drones == plan->assigned);
+        CHECK(p->delivered == (uint64_t)inventory(g, bill[0].id) + inventory(g, bill[1].id));
         CHECK(!demand);
         CHECK(p->drone_ore == p->delivered + pending + cargo);
         trips += before != p->drone_ore;
@@ -201,8 +226,10 @@ static bool mine(Game *g, int n, const Stack bill[4], MiningPlan *plan) {
             saved = true;
         }
     }
+    CHECK(!partial && peak == wing_watts(wing_limit(g)) + watts_used(&g->s.buildings[plan->runs[0].depot]));
+    CHECK(largest == wing_limit(g));
     CHECK(saved && p->drone_ore == target && p->delivered == target);
-    CHECK(wings_valid(g) && inventory(g, P_DRONE) == n * CREW);
+    CHECK(wings_valid(g) && inventory(g, P_DRONE) == n * wing_limit(g));
     for (int j = 0; j < 2; j++) {
         CHECK(inventory(g, bill[j].id) == bill[j].n && !ship_unproven(g, FORGE, j));
         CHECK(p->harvested[bill[j].id] == (uint64_t)bill[j].n);
@@ -211,6 +238,8 @@ static bool mine(Game *g, int n, const Stack bill[4], MiningPlan *plan) {
            n, plan->assigned, plan->watts, target, trips);
     printf("Mining %" PRIu64 " ticks, %d with reduced power, minimum %d%%, peak grid demand %d W\n",
            p->elapsed - start, partial, minimum, peak);
+    printf("Drone energy %.2f MJ at 30 Hz, largest load %d, minimum mining stock %d packs\n",
+           drone_energy / 30e6, largest, low);
     return true;
 }
 
@@ -256,13 +285,15 @@ static bool launch(Game *g, const Stack bill[4]) {
     return true;
 }
 
-static bool run(Game *g, bool scale) {
+static bool run(Game *g, bool scale, bool mega) {
     int n = scale ? 12 : 2;
     Stack bill[4];
     DropPlan drop;
     MiningPlan plan;
-    CHECK(prepare(g, n, scale ? 7 : 0, bill));
+    CHECK(prepare(g, n, scale ? 7 : 0, mega, bill));
     CHECK(deploy(g, n, &drop));
+    CHECK(drop.supply == (mega ? 10080 : 6720));
+    if (mega) CHECK(n == MAX_MARKS && inventory(g, P_DRONE) == 49152);
     Progress *p = &g->s.p;
     printf("Setup %" PRIu64 " ticks, %d machines delivered, %d W per outpost\n",
            p->elapsed, drop.machines, drop.supply);
@@ -271,7 +302,7 @@ static bool run(Game *g, bool scale) {
     CHECK(!g->s.job_count && left >= TARGET && made == (scale ? 360 : 40));
     for (int id = 1; id < ITEM_COUNT; id++) {
         if (id == P_BATTERY) continue;
-        CHECK(inventory(g, id) == (id == P_DRONE ? n * CREW : id == M_WOOD ? 32 : 0));
+        CHECK(inventory(g, id) == (id == P_DRONE ? n * wing_limit(g) : id == M_WOOD ? 32 : 0));
     }
     CHECK(p->shipments + p->shipments_left == (uint64_t)shipment_size(g));
     int moves = 0, charge = 0;
@@ -294,7 +325,10 @@ int test_settlement(void) {
     const char *scale = getenv("TIMTECH_SCALE"), *voyage = getenv("TIMTECH_VOYAGE");
     Game *g = calloc(1, sizeof *g);
     if (!g) return 1;
-    bool ok = run(g, (scale && !strcmp(scale, "1")) || (voyage && !strcmp(voyage, "settlement")));
+    const char *setting = getenv("TIMTECH_MEGA");
+    bool mega = setting && !strcmp(setting, "1");
+    bool full = mega || (scale && !strcmp(scale, "1")) || (voyage && !strcmp(voyage, "settlement"));
+    bool ok = run(g, full, mega);
     game_free(g);
     free(g);
     return !ok;

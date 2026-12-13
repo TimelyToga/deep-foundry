@@ -1,5 +1,6 @@
 #include "solar.h"
 #include "crown.h"
+#include "dawn.h"
 #include "sound.h"
 
 static bool glass(Id id){return id==M_GLASS||id==M_HULL_GLASS;}
@@ -8,7 +9,7 @@ static bool rain(Id id){
 }
 float solar_light(const Game *g){
     float light=fmaxf(sky_daylight(g->w.tick),.0625f*g->s.p.orbital[0]);
-    return light*(1+installed(g,C_SUN));
+    return light*(1+installed(g,C_SUN))*dawn_solar(g);
 }
 int solar_output(const Building *b,float light,int clear){
     if(b->y>64||b->disabled||b->ghost)return 0;

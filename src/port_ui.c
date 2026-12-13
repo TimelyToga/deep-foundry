@@ -29,7 +29,7 @@ static void select_ship(App *a,Rect r){
     if(button(a,(Rect){x+102,y,136,35},"Asteroid belt",CYAN,false)){crown_view(a,-1);return;}
     if(button(a,(Rect){x+246,y,120,35},"Mine fleet",GOLD,false)){open_mining_plan(a);return;}
     char buf[92];
-    snprintf(buf,sizeof buf,"%d LAUNCHED",ship_serial(g));right_text(c,x+w,y+10,MONO,15,MUTED,buf);
+    if(button(a,(Rect){x+374,y,w-374,35},"Worlds",GOLD,false)){dawn_view(a,a->tab);return;}
     if(key(a,SDL_SCANCODE_LEFT))a->tab=mod(a->tab-1,SHIP_TYPES);
     if(key(a,SDL_SCANCODE_RIGHT))a->tab=(a->tab+1)%SHIP_TYPES;
     int cards=bound((r.h-310)/2,54,74);
