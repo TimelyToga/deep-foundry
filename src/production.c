@@ -1,6 +1,7 @@
 #include "game.h"
 #include "sound.h"
 #include "procure.h"
+#include "studies.h"
 
 #include <limits.h>
 #include <string.h>
@@ -101,7 +102,7 @@ static bool usable(const Building *b) {
   return !b->ghost && !b->disabled && b->fraction > 0;
 }
 
-static bool has_lab(Game *g) {
+bool has_lab(Game *g) {
   if (!unlocked(g, machines[B_LAB].tech))
     return false;
   for (int i = 0; i < g->s.used; i++) {
@@ -201,6 +202,7 @@ static void finish_research(Game *g, int tech) {
   g->s.p.tech[tech] = true;
   g->s.p.research = 0;
   g->s.p.research_left = 0;
+  g->s.p.studies.managed = g->s.p.studies.credit = 0;
   ++g->s.p.mastered;
   notice(g, 0x7ff0cd, "Technology unlocked: %s",
          techs[tech].name ? techs[tech].name : "New discovery");
@@ -765,9 +767,10 @@ void tick_production(Game *g) {
   if (!g)
     return;
   int t = g->s.p.research;
-  if (t > 0 && valid_tech(t) && (!tech_tier(t) || has_lab(g))) {
+  bool manual_surface = !g->s.p.studies.managed && !tech_tier(t);
+  if (t > 0 && valid_tech(t) && (manual_surface || has_lab(g))) {
     if (g->s.p.research_left > 0)
-      --g->s.p.research_left;
+      g->s.p.research_left = max_i(0, g->s.p.research_left - studies_work(g));
     if (!g->s.p.research_left)
       finish_research(g, t);
   }

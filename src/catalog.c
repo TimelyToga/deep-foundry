@@ -95,6 +95,7 @@ const Machine machines[B_COUNT] = {
  [B_BLAST_ROOM]={"Iron bloomery","Enclose the space ahead in firebrick to smelt in bulk.",T_IRON,0,{M(FIREBRICK,12),P(PLATE,4),P(TUBE,4)}},
  [B_PLASMA_ROOM]={"Plasma crucible","Enclose the space ahead in ceramic for plasma batches.",T_FIELD,0,{M(CERAMIC,16),P(SUPERCONDUCTOR,6),P(CUBE,3)}},
  [B_ELEVATOR]={"Orbital lift","Build on a powered depot grid. Travel between charged lifts and boost the Starport.",T_TELEPORT,64,{P(ANCHOR,2),P(PLASMA,2),P(SUPERCONDUCTOR,6)}},
+ [B_COMPUTER]={"Research mainframe","Run a study program with grid power and a research bench.",T_ELECTRIC,32,{P(COIL,3),M(GLASS,6),P(PLATE,4)}},
 };
 #undef M
 #undef P
@@ -565,6 +566,10 @@ static void chambers(void){
     R(PLASMA_ROOM,FIELD,84,P(FUSION,20),M(PLASMA,8),P(CAVITY,6),P(SUPERCONDUCTOR,8),P(PLASMA,6),M(DEUTERIUM,16));
     R(PLASMA_ROOM,FOLD,96,M(PHASE,48),M(LEVITATE,12),M(UMB,20),M(AE,20),P(SPOOL,4));
 }
+// Append new recipes to keep saved recipe numbers stable.
+static void mainframe_supplies(void){
+    R(ASSEMBLER,ELECTRIC,42,P(WIRE,9),X,M(CU,3),M(STEAM,1));
+}
 #undef R
 #undef X
 #undef M
@@ -583,4 +588,5 @@ void define_catalog(void){
     metals();
     bulk();
     chambers();
+    mainframe_supplies();
 }

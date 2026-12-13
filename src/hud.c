@@ -1,6 +1,7 @@
 #include "app.h"
 #include "experiment.h"
 #include "solar.h"
+#include "studies.h"
 #include "crown.h"
 #include "port.h"
 #include "dawn.h"
@@ -346,9 +347,20 @@ static void runner(App *a){
     Progress *p=&g->s.p;
     if(p->research){
         Rect r={c->w-282,yy,266,41};pane(a,r);
-        fit(c,r.x+9,r.y+6,245,BOLD,17,BLUE,techs[p->research].name);
+        bool stalled=p->studies.managed&&!studies_speed(g);
+        fit(c,r.x+9,r.y+6,245,BOLD,17,stalled?GOLD:BLUE,stalled?"Research needs power":techs[p->research].name);
         bar(c,(Rect){r.x+9,r.y+29,248,4},1.f-(float)p->research_left/max_i(1,research_cost(g,p->research)),BLUE);
-        if(click(a,r))pick_tech(a,p->research);yy-=47;
+        if(click(a,r)){
+            if(p->studies.managed)study_view(a,p->research);
+            else pick_tech(a,p->research);
+        }
+        yy-=47;
+    }else if(p->studies.running){
+        Rect r={c->w-282,yy,266,41};pane(a,r);
+        fit(c,r.x+9,r.y+10,248,BOLD,16,GOLD,studies_status(g));
+        if(over(a,r))tip(a,"Research program","Open the mainframe to check the study order and missing supplies.");
+        if(click(a,r))study_view(a,studies_next(g));
+        yy-=47;
     }
     if(g->s.job_count){
         Job *j=&g->s.jobs[0];
@@ -477,9 +489,8 @@ void panels(App *a){
             open_panel(a,links[i]);return;
         }
     }
-    if(button(a,(Rect){x+w-57,y+12,43,31},"Esc",MUTED,false) || (a->in.lc&&!over(a,r)&&!a->in.consumed)){
-        open_panel(a,CLOSED);return;
-    }
+    if(button(a,(Rect){x+w-57,y+12,43,31},"Esc",MUTED,false)){leave_panel(a);return;}
+    if(a->in.lc&&!over(a,r)&&!a->in.consumed){open_panel(a,CLOSED);return;}
     Rect area={x+22,y+74,w-44,h-119};
     switch(panel){
     case PACK:case PALETTE:case FABRICATE:case CONSTRUCT:industry_panel(a,area);break;

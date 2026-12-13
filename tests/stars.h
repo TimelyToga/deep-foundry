@@ -162,12 +162,21 @@ static bool restore_world(Trip *t, int k) {
               d->cuts[k] == (uint64_t)bill[0].n,
           "local ore");
     uint32_t mined_at = g->w.tick;
+    int duration = 30 * dawn_seconds(g, k);
+    if (t->program && k == PYRA) {
+        // Observe the solar increase on two consecutive night ticks.
+        while (sky_daylight(g->w.tick + duration) || sky_daylight(g->w.tick + duration + 1)) {
+            CHECK(g->w.tick - mined_at < 10800, "waiting for night");
+            wait_ticks(t, 1);
+            energy -= load;
+        }
+        printf("Waiting to finish Pyra at night took %u ticks.\n", g->w.tick - mined_at);
+    }
     CHECK(energy == source->fuel + unit * stock_count(source, M_OIL), "mining energy");
     invoice(t, bill, 4, 1);
     uint64_t cargo = p->cargo_sent + cargo_size(bill);
     CHECK(dawn_start(g, k) && paid(t) && p->cargo_sent == cargo && !d->cuts[k] && g->dawn_depot == dock,
           "restoration");
-    int duration = 30 * dawn_seconds(g, k);
     load += dawn_watts(g, k);
     Building *ring = first_machine(g, B_FUSION);
     CHECK(ring && ring->network != b->network, "separate workshop");

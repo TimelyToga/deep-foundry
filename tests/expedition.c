@@ -150,6 +150,10 @@ static bool migrate(Game *g, const char *path) {
     CHECK(g->w.tick == 19 && g->s.p.wing_power[0] == 700 && g->wing_dock[0] == 0);
     CHECK(g->s.p.wings[0].cargo == 8 && g->s.p.wings[0].charge == 88);
     CHECK(!g->s.p.convoy.running && !g->s.p.convoy.next && !g->s.p.convoy.left[0]);
+    CHECK(load_game(g, "tests/fixtures/starfall-v9.timtech"));
+    CHECK(g->w.tick == 20 && g->s.p.wing_power[0] == 800 && g->wing_dock[0] == 0);
+    CHECK(g->s.p.wings[0].cargo == 8 && g->s.p.wings[0].charge == 88);
+    CHECK(!g->s.p.studies.running && !g->s.p.studies.goal && !g->s.p.studies.managed);
     CHECK(save_game(g, path) && load_game(g, path));
     for (int i = 0; i < 140 && inventory(g, M_CU_ORE) < 13; i++) tick_game(g, 0, 0, false);
     CHECK(inventory(g, M_CU_ORE) == 13 && inventory(g, P_DRONE) == 8 && g->s.p.drone_ore == 13);
@@ -198,13 +202,41 @@ static bool landing(Game *g) {
     return true;
 }
 
+static bool descent(Game *g, const char *path) {
+    game_free(g);
+    game_init(g, 221, EMPTY, false);
+    g->silent = true;
+    gain(g, M_STONE, storage_capacity(g, M_STONE));
+    gain(g, M_CU_ORE, storage_capacity(g, M_CU_ORE));
+    put(&g->w, 10, 10, cell(M_STONE));
+    put(&g->w, 11, 10, cell(M_CU_ORE));
+    CHECK(!dig(g, 10, 10, 0) && blocked_drill(g) == M_STONE);
+    set_rubble_trip(g, true);
+    CHECK(!blocked_drill(g) && dig(g, 10, 10, 0) == 1);
+    CHECK(matter(&g->w, 10, 10) == M_AIR && !g->s.p.harvested[M_STONE]);
+    CHECK(!dig(g, 11, 10, 0) && blocked_drill(g) == M_CU_ORE);
+    CHECK(!g->s.p.discard_excess[M_STONE] && !loose_rubble(M_CU_ORE));
+    for (Id id = 1; id < MAT_COUNT; id++) CHECK(!has(id, VEIN) || !loose_rubble(id));
+    warp(g, 40, 81);
+    tick_game(g, 0, 0, false);
+    CHECK(g->rubble_trip && g->rubble_deep);
+    warp(g, 40, 5);
+    tick_game(g, 0, 0, false);
+    CHECK(!g->rubble_trip && !g->rubble_deep);
+    set_rubble_trip(g, true);
+    CHECK(save_game(g, path) && load_game(g, path) && !g->rubble_trip);
+    set_rubble_trip(g, true);
+    CHECK(travel(g, 38, 0) && !g->rubble_trip);
+    return true;
+}
+
 int test_expedition(void) {
     char path[] = "/tmp/timtech-expedition-XXXXXX";
     int fd = mkstemp(path);
     if (fd < 0) return 1;
     close(fd);
     Game *g = calloc(1, sizeof *g);
-    bool ok = g && expedition(g, path) && migrate(g, path) && landing(g);
+    bool ok = g && expedition(g, path) && migrate(g, path) && landing(g) && descent(g, path);
     if (g) game_free(g);
     free(g);
     unlink(path);

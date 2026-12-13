@@ -1,6 +1,7 @@
 #include "app.h"
 #include "solar.h"
 #include "lift.h"
+#include "studies.h"
 
 // Browser history lives only as long as a panel is open. The snapshot contains
 // selections, never game data. Returning to a recipe rechecks today's stock.
@@ -973,6 +974,15 @@ static void station_status(App *a,Rect r,Building *b){
         tint=on?CYAN:GOLD;
         snprintf(s,sizeof s,"%s    /    %d%% charged    /    %dx",on?(done==ticks?"Ready":"Charging"):b->disabled?"Paused":"No link",done*100/ticks,1<<b->level);
     }
+    if(k==B_COMPUTER){
+        bool running=g->s.p.studies.managed&&studies_computer(g)==b-g->s.buildings;
+        if(running){
+            ticks=research_cost(g,g->s.p.research);
+            done=ticks-g->s.p.research_left;
+        }
+        snprintf(s,sizeof s,"%s    /    %.2fx    /    %d W",running?"Studying":b->disabled?"Paused":
+            !b->fraction?"No power":"Online",b->fraction*(2<<b->level)*.01,watts_used(b));
+    }
     SolarScan sky={0};
     if(k==B_SOLAR){
         sky=solar_scan(&g->w,b);
@@ -988,6 +998,7 @@ static void station_status(App *a,Rect r,Building *b){
         else snprintf(s,sizeof s,"%s   /   %s",mode,name_of(recipes[current].out.id));
     }else if(processor(k))snprintf(s,sizeof s,"Automatic   /   Waiting for ingredients");
     else snprintf(s,sizeof s,"%s",machines[k].help);
+    if(k==B_COMPUTER)snprintf(s,sizeof s,"%s",g->s.p.sandbox?"All technologies are available in Sandbox.":studies_status(g));
     if(k==B_ELEVATOR)snprintf(s,sizeof s,"Link two lifts on powered depot grids to travel.");
     if(k==B_SOLAR&&b->y<=64){
         for(int i=0;i<SOLAR_STRIPS;i++)if(sky.shade[i]){
@@ -1017,7 +1028,8 @@ static void station_status(App *a,Rect r,Building *b){
         b->disabled=!b->disabled;g->power_dirty=true;
     }
     snprintf(s,sizeof s,"Rotate  /  %s",directions[b->dir]);
-    if(button(a,(Rect){r.x+w+6,y,w,35},k==B_ELEVATOR?"Lifts":k==B_SOLAR?"View roof":s,WHITE,false)){
+    if(button(a,(Rect){r.x+w+6,y,w,35},k==B_ELEVATOR?"Lifts":k==B_COMPUTER?"Program":k==B_SOLAR?"View roof":s,WHITE,false)){
+        if(k==B_COMPUTER){study_view(a,0);return;}
         if(k==B_ELEVATOR){lift_view(a,(int)(b-g->s.buildings));return;}
         if(k==B_SOLAR){
             focus_camera(a,b->x+8,b->y-12);select_tool(a,DRILL,0);open_panel(a,CLOSED);return;
@@ -1046,6 +1058,18 @@ static void station_status(App *a,Rect r,Building *b){
         wrap(c,content.x,content.y+61,content.w,REG,18,MUTED,why);
         if(button(a,(Rect){content.x,content.y+content.h-38,content.w,38},"Choose destination",CYAN,false))
             lift_view(a,from);
+    }
+    else if(k==B_COMPUTER){
+        Progress *p=&g->s.p;
+        int t=studies_next(g);
+        text(c,content.x,content.y,BOLD,16,GOLD,"RESEARCH PROGRAM");
+        fit(c,content.x,content.y+28,content.w,BOLD,20,WHITE,t?techs[t].name:"Choose a goal");
+        const char *info=p->sandbox?"Every technology is already available.":
+            p->studies.running?"The fastest powered mainframe runs one study at a time. Stop the program to finish the current study by hand.":
+            "Pair with a research bench. Choose a technology, the studies for a Hub delivery or an entire age.";
+        wrap(c,content.x,content.y+64,content.w,REG,18,MUTED,info);
+        if(!p->sandbox&&button(a,(Rect){content.x,content.y+content.h-38,content.w,38},t?"View program":"Choose research",CYAN,false))
+            study_view(a,0);
     }
     else if(k==B_SOLAR)array_status(a,content,b,sky);
     else storage(a,content,b);
@@ -1163,6 +1187,7 @@ static void overview(App *a,Rect r,Building *b){
                  (long long)u,(long long)v,k==B_SWITCH?"One pulse keeps the switch on for 20 ticks.":"Use Z to route pulses through a gate.");
     }
     const char *details=job>=0?"A queued order is using this station. It draws from your pack and returns products there.":
+        k==B_COMPUTER?"The mainframe pays for each study at the start. Auto craft can prepare its parts with a steam assembler and enough fuel.":
         k==B_ELEVATOR?"Use Survey to ride between charged stations. Extra capacity lets depots draw more power to load and build ships.":
         k>=B_KILN_ROOM&&k<=B_PLASMA_ROOM?"Use the controller as one wall. Enclose 4 to 1024 cells at its front face. Keep every wall within 32 cells.":
         processor(k)?"Pick a recipe or leave it on automatic. Supply the input slots by hand or from a belt. Collect products from the last four slots.":
@@ -1179,6 +1204,7 @@ static void overview(App *a,Rect r,Building *b){
     snprintf(s,sizeof s,"Location    /    %lld, %lld",(long long)b->x,(long long)b->y);
     fit(c,r.x,y,r.w,REG,18,WHITE,s);y+=26;
     if(k==B_ELEVATOR)snprintf(s,sizeof s,"Full charge   /   %.1f seconds at full power",12./(1<<b->level));
+    else if(k==B_COMPUTER)snprintf(s,sizeof s,"Research speed    /    %dx at full power",2<<b->level);
     else if(k==B_SOLAR)snprintf(s,sizeof s,"Light including orbital mirrors    /    %.0f%%",solar_light(g)*100);
     else snprintf(s,sizeof s,"Filter    /    %s",b->filter?name_of(b->filter):"None");
     fit(c,r.x,y,r.w,REG,18,WHITE,s);y+=33;
@@ -1192,8 +1218,19 @@ static void overview(App *a,Rect r,Building *b){
         fit(c,r.x,y,r.w,REG,17,net->percent<100?GOLD:CYAN,s);y+=26;
         bar(c,(Rect){r.x,y,r.w,5},net->percent/100.f,net->percent==100?CYAN:GOLD);
     }else text(c,r.x,y,REG,18,MUTED,machines[k].watts?"Disconnected from grid":"No grid power needed");
-    if(button(a,(Rect){r.x,r.y+r.h-38,r.w,38},"Building costs and recipes",BLUE,false))
-        browse(a,CONSTRUCT,k,1);
+    bool bore=k==B_DRILL&&!g->s.p.sandbox;
+    int wide=bore||b->network?r.w-158:r.w;
+    if(button(a,(Rect){r.x,r.y+r.h-38,wide,38},"Building costs and recipes",BLUE,false)){
+        browse(a,CONSTRUCT,k,1);return;
+    }
+    if(bore){
+        if(button(a,(Rect){r.x+r.w-150,r.y+r.h-38,150,38},"Steam bores",GOLD,false)){
+            bore_view(a,b->filter);
+            a->sub=1;a->detail=(int)(b-g->s.buildings);
+        }
+    }else if(b->network&&button(a,(Rect){r.x+r.w-150,r.y+r.h-38,150,38},"Forecast",CYAN,false)){
+        grid_view(a,(int)(b-g->s.buildings));
+    }
 }
 
 static void planned_station(App *a,Rect r,Building *b){
@@ -1273,7 +1310,7 @@ void station_panel(App *a,Rect area){
     if(recipes_here)names[n++]="Recipe";
     int load_tab=n;
     if(load_here)names[n++]="Load";
-    int filter_tab=k==B_SOLAR||k==B_ELEVATOR?-1:n;
+    int filter_tab=k==B_SOLAR||k==B_ELEVATOR||k==B_COMPUTER?-1:n;
     if(filter_tab>=0)names[n++]="Filter";
     int overview_tab=n;
     names[n++]="Details";

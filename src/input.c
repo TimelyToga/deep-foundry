@@ -117,7 +117,7 @@ static void shortcut(App *a){
         if(save_slot(a,a->slot))chime(a->g,SND_SAVE);
         return;
     }
-    if(key(a,SDL_SCANCODE_F))a->editing=a->panel==PACK||a->panel==PALETTE||a->panel==CONSTRUCT||a->panel==STATION||a->panel==FABRICATE||a->panel==FLEET||(a->panel==SURVEY&&a->sub==9)||(a->panel==DISPATCHER&&(a->tab==0||a->tab==3)&&a->sub);
+    if(key(a,SDL_SCANCODE_F))a->editing=a->panel==PACK||a->panel==PALETTE||a->panel==CONSTRUCT||a->panel==STATION||a->panel==FABRICATE||a->panel==FLEET||(a->panel==SURVEY&&a->sub==9)||(a->panel==DISPATCHER&&(((a->tab==0||a->tab==3)&&a->sub)||(a->tab==7&&a->sub==2)));
 }
 // The tools occupy part of the image. Keep the scene centered in the free
 // space without moving the saved camera or changing which chunks simulate.
@@ -127,6 +127,22 @@ static double view_center(const App *a){
     if(e&&e->visible&&a->page==RUNNING&&a->panel==CLOSED&&!a->ui_off)
         offset=(e->right?-1:1)*(scope_width(a)+20);
     return (a->screen.w+offset)*.5;
+}
+void leave_panel(App *a){
+    if(a->panel==ORBIT&&a->sub==5)port_view(a,a->tab);
+    else if(a->panel==ORBIT&&a->sub==3)close_outposts(a);
+    else if((a->panel==SUPPLIES||(a->panel==ORBIT&&(a->sub==2||a->sub==4)))&&a->modal)a->modal=0;
+    else if(a->panel==SUPPLIES&&a->focus==3)close_stock_inputs(a);
+    else if(a->panel==SURVEY&&a->sub==9)open_panel(a,SURVEY);
+    else if(a->panel==GUIDE&&a->sub==8)open_panel(a,GUIDE);
+    else if(a->panel==FLEET&&a->sub==8){open_panel(a,FLEET);a->tab=2;}
+    else if(a->panel==RESEARCH&&a->sub==7)pick_tech(a,a->detail>0?a->detail:a->age*8);
+    else if(a->panel==DISPATCHER&&a->tab==7&&a->sub==2){
+        a->sub=a->focus;a->scroll=0;a->search[0]=0;a->editing=false;
+    }else if(a->panel==DISPATCHER&&a->tab==6)choose_wing(a,a->detail,a->selected);
+    else if(a->panel==DISPATCHER&&a->tab==5)choose_wing(a,a->detail,0);
+    else if(a->panel==DISPATCHER&&(a->tab==4||a->tab==7))open_panel(a,DISPATCHER);
+    else open_panel(a,CLOSED);
 }
 void controls(App *a){
     if(a->page==RUNNING&&a->panel==DISPATCHER&&stock_input(a))return;
@@ -151,14 +167,7 @@ void controls(App *a){
     if(key(a,SDL_SCANCODE_ESCAPE)){
         if(a->page!=RUNNING){leave_menu(a);return;}
         if(a->ui_off){a->ui_off=false;return;}
-        if(a->panel==ORBIT&&a->sub==5)port_view(a,a->tab);
-        else if(a->panel==ORBIT&&a->sub==3)close_outposts(a);
-        else if((a->panel==SUPPLIES||(a->panel==ORBIT&&(a->sub==2||a->sub==4)))&&a->modal)a->modal=0;
-        else if(a->panel==SUPPLIES&&a->focus==3)close_stock_inputs(a);
-        else if(a->panel==SURVEY&&a->sub==9)open_panel(a,SURVEY);
-        else if(a->panel==DISPATCHER&&a->tab==5)choose_wing(a,a->detail,0);
-        else if(a->panel==DISPATCHER&&a->tab==4)open_panel(a,DISPATCHER);
-        else if(a->panel!=CLOSED)open_panel(a,CLOSED);
+        if(a->panel!=CLOSED)leave_panel(a);
         else if(a->dragging||a->tool==BUILD||a->tool==SELECT||a->tool==PASTE||a->tool==REMOVE)
             select_tool(a,g->s.p.sandbox?PAINT:DRILL,a->material);
         else if(a->cam.detached&&!g->s.p.sandbox){a->cam.detached=false;a->cam.x=g->s.bot.x;a->cam.y=g->s.bot.y-14;}

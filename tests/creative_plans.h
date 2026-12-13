@@ -1,5 +1,34 @@
 #pragma once
 // Included by diagnostics.c. The native self-test has its own empty save folder.
+// Re-encode only the temporary crate and belt fixture with the original
+// catalog bounds. Load it through the real library after the Sandbox check.
+static int old_catalog_plan(App *a){
+    typedef struct {
+        char magic[8], name[44];
+        uint32_t w,h,n,m,items,machines,recipes,checksum;
+    } OldPlan;
+    for(int slot=1;slot<=48;slot++){
+        char path[2140];
+        snprintf(path,sizeof path,"%s/plan-%02d.dat",a->folder,slot);
+        FILE *f=fopen(path,"r+b");
+        if(!f)continue;
+        OldPlan h;
+        if(fread(&h,sizeof h,1,f)!=1||memcmp(h.name,"Creative stock",15)||memcmp(h.magic,"TTSCH02",8)){
+            fclose(f);continue;
+        }
+        h.machines=B_ELEVATOR;
+        h.recipes=545;
+        uint32_t sum=2166136261u;
+        for(size_t i=0;i<offsetof(OldPlan,checksum);i++)
+            sum=(sum^((const unsigned char *)&h)[i])*16777619u;
+        for(int c;(c=fgetc(f))!=EOF;)sum=(sum^(unsigned char)c)*16777619u;
+        h.checksum=sum;
+        bool ok=!ferror(f)&&!fseek(f,0,SEEK_SET)&&fwrite(&h,sizeof h,1,f)==1;
+        VERIFY(!fclose(f)&&ok);
+        return 0;
+    }
+    return 1;
+}
 static int creative_plans_input(App *a){
     Game *g=a->g;
     int w=bound(a->screen.w-92,984,1184),h=bound(a->screen.h-80,616,812);
@@ -34,6 +63,7 @@ static int creative_plans_input(App *a){
     VERIFY(!a->modal);
     for(int i=0;i<2;i++){
         bool sandbox=i==0;
+        if(!sandbox)VERIFY(!old_catalog_plan(a));
         new_game(a,2177,sandbox,EMPTY,-1);tap(a,SDL_SCANCODE_P);
         tap(a,SDL_SCANCODE_L);tap_at(a,right-80,bottom-20);
         VERIFY(a->tool==PASTE);

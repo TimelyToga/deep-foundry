@@ -27,6 +27,10 @@ int test_crown(void);
 int test_starport(void);
 int test_lift(void);
 int test_convoy(void);
+int test_probe(void);
+int test_gridwatch(void);
+int test_boreline(void);
+int test_studies(void);
 int test_armada(void);
 int test_routes(void);
 int test_terrain(void);
@@ -52,7 +56,7 @@ int main(int argc,char **argv){
     if(argc>1&&!strcmp(argv[1],"--balance"))return report_balance();
     if(argc>1&&!strcmp(argv[1],"Journey"))return test_journey();
     struct {const char *name;int(*run)(void);} suites[]={
-        {"Terrain",test_terrain},{"Lands",test_lands},{"Nursery",test_nursery},{"Dawn",test_dawn},{"Belt",test_belt_world},{"Crown",test_crown},{"Starport",test_starport},{"Lift",test_lift},{"Convoy",test_convoy},{"Armada",test_armada},{"Routes",test_routes},{"Matter",test_sim},{"Casting",test_casting},{"Experiments",test_labs},
+        {"Terrain",test_terrain},{"Lands",test_lands},{"Nursery",test_nursery},{"Dawn",test_dawn},{"Belt",test_belt_world},{"Crown",test_crown},{"Starport",test_starport},{"Lift",test_lift},{"Convoy",test_convoy},{"Probe",test_probe},{"Power",test_gridwatch},{"Boreline",test_boreline},{"Studies",test_studies},{"Armada",test_armada},{"Routes",test_routes},{"Matter",test_sim},{"Casting",test_casting},{"Experiments",test_labs},
         {"Circuits",test_circuit},{"Annex",test_annex},{"Workshop",test_workshop},{"Bridge",test_bridge},{"Supplies",test_procure},{"Sourcing",test_sourcing},{"Bench",test_bench_order},
         {"Manufacturing",test_jobs},{"Logistics",test_factory},{"Refuel",test_refuel},{"Outposts",test_outpost},
         {"Settlement",test_settlement},{"Foundry",test_foundry},{"Ground",test_ground},{"Jam",test_jam},{"Dispatch",test_dispatch},

@@ -6,6 +6,7 @@
 #include "crown.h"
 #include "procure.h"
 #include "convoy.h"
+#include "studies.h"
 #include "solar.h"
 #include "dawn.h"
 #include <sys/stat.h>
@@ -95,6 +96,136 @@ static void colonists(App *a){
         }
     }
     place(g,B_DEPOT,48,-16,0,false);place(g,B_SOLAR,64,-16,0,false);
+}
+static Building *example_machine(Game *g,int k,Pos x){
+    for(int j=0;j<3;j++){
+        Stack s=machines[k].cost[j];
+        if(s.id)gain(g,s.id,s.n);
+    }
+    rect_cells(&g->w,x,-16,TILE,TILE,M_AIR);
+    return place(g,k,x,-16,0,false);
+}
+static bool descent_scene(App *a,const char *name){
+    new_game(a,2177,false,PLANET,-1);
+    Game *g=a->g;
+    Progress *p=&g->s.p;
+    if(strstr(name,"ready")||strstr(name,"built")){
+        memset(p->tech,1,T_CAST+1);
+        gain(g,M_SAND,4);gain(g,P_TUBE,2);gain(g,P_WIRE,3);
+    }
+    if(strstr(name,"built")){
+        p->tech[T_HARVEST]=p->tech[T_JETS]=true;
+        if(!example_machine(g,B_CRATE,48))return false;
+        gain(g,M_STONE,storage_capacity(g,M_STONE));
+        set_rubble_trip(g,true);
+    }
+    open_panel(a,GUIDE);a->sub=8;
+    return true;
+}
+static bool bore_scene(App *a,const char *name){
+    new_game(a,2177,false,PLANET,-1);
+    Game *g=a->g;Progress *p=&g->s.p;
+    p->tier=1;p->elapsed=800;
+    memset(p->tech,1,strstr(name,"locked")?T_BORE:T_BORE+1);
+    gain(g,M_STEAM,18);
+    if(!strstr(name,"low")){
+        for(int j=0;j<3;j++){
+            Stack s=machines[B_DRILL].cost[j];
+            if(s.id)gain(g,s.id,s.n);
+        }
+    }
+    if(strstr(name,"live")){
+        BorePlan q;
+        bore_plan(g,M_CU_ORE,&q);
+        const char *err=bore_build(g,&q);
+        if(err){fprintf(stderr,"Bore scene: %s\n",err);return false;}
+        simulate(a,142);
+        bore_view(a,0);a->selected=0;a->sub=1;
+    }else{
+        bore_view(a,M_CU_ORE);
+        if(strstr(name,"pick")){a->sub=2;a->focus=0;}
+    }
+    return true;
+}
+static bool power_scene(App *a,const char *name){
+    new_game(a,2177,false,PLANET,-1);
+    Game *g=a->g;Progress *p=&g->s.p;
+    p->tier=4;p->elapsed=1200;
+    g->w.tick=1200;
+    memset(p->tech,1,T_DRONES+1);
+    if(strstr(name,"empty")){simulate(a,3);grid_view(a,-1);return true;}
+    int count=strstr(name,"large")?128:4;
+    for(int i=0;i<count;i++){
+        Pos x=48+i*288;
+        rect_cells(&g->w,x,-48,112,48,M_AIR);
+        for(int k=0;k<(i%4==1?1:2);k++)if(!example_machine(g,B_SOLAR,x+k*16))return false;
+        Building *cpu=example_machine(g,B_COMPUTER,x+32);
+        if(!cpu)return false;
+        cpu->level=i%4==1?2:i%4==3?0:1;
+        if(i%4==1)continue;
+        Building *b=example_machine(g,B_TURBINE,x+48);
+        if(!b)return false;
+        if(i%4==2)stock_add(b,M_STEAM,384);
+        Building *bank=example_machine(g,B_BATTERY,x+64);
+        if(!bank)return false;
+        bank->energy=6300+i%4*1800;
+    }
+    gain(g,M_STEAM,112);
+    simulate(a,3);
+    grid_view(a,strstr(name,"large")?-1:0);
+    return true;
+}
+static bool probe_scene(App *a,const char *name){
+    new_game(a,2177,false,PLANET,-1);
+    Game *g=a->g;Progress *p=&g->s.p;
+    p->tier=4;p->elapsed=2400;
+    memset(p->tech,1,T_DRONES+1);
+    if(!example_machine(g,B_DEPOT,48)||!example_machine(g,B_SOLAR,64))return false;
+    simulate(a,3);
+    if(strstr(name,"empty")){probe_view(a,-1,0);return true;}
+    Point q;
+    if(!terrain_source(M_TI_ORE,&q))return false;
+    g->s.marks[0]=(Mark){q.x,q.y,true};
+    p->mark_radius[0]=128;
+    snprintf(p->mark_name[0],24,"Titan pit");
+    ProbePlan plan;
+    probe_plan(g,0,M_TI_ORE,&plan);
+    if(!plan.routed)return false;
+    for(Id id=1;id<ITEM_COUNT;id++){
+        if(id==P_BATTERY&&strstr(name,"low"))continue;
+        if(plan.cost[id])gain(g,id,plan.cost[id]);
+    }
+    probe_view(a,0,M_TI_ORE);
+    return true;
+}
+static bool study_scene(App *a,const char *name){
+    new_game(a,2177,false,PLANET,-1);
+    Game *g=a->g;Progress *p=&g->s.p;
+    p->tier=2;p->elapsed=2400;
+    memset(p->tech,1,T_ELECTRIC+1);
+    if(!example_machine(g,B_LAB,48))return false;
+    Building *b=example_machine(g,B_TURBINE,64);
+    if(!b||!stock_add(b,M_STEAM,100))return false;
+    if(!strstr(name,"empty")&&!example_machine(g,B_COMPUTER,80))return false;
+    for(int j=0;j<3;j++){
+        Stack s=techs[T_WIRING].cost[j];
+        gain(g,s.id,s.n);
+    }
+    gain(g,M_QUARTZ,5);gain(g,M_GLASS,4);gain(g,P_KIT1,3);
+    simulate(a,3);
+    if(strstr(name,"run")||strstr(name,"low")||strstr(name,"bay")){
+        if(!studies_start(g,STUDY_AGE+2,true))return false;
+        simulate(a,63);
+        if(strstr(name,"low")){b->disabled=g->power_dirty=true;simulate(a,3);}
+    }
+    if(strstr(name,"bay")){
+        focus_camera(a,64,-36);a->cam.zoom=strstr(name,"wide")?3:5;
+        a->ui_off=true;
+    }else if(strstr(name,"station")){
+        open_panel(a,STATION);a->selected=(int)(first_machine(g,B_COMPUTER)-g->s.buildings);
+    }else if(strstr(name,"tree"))pick_tech(a,T_NETWORK);
+    else study_view(a,T_NETWORK);
+    return true;
 }
 static bool lift_scene(App *a,const char *name){
     new_game(a,2177,false,PLANET,-1);
@@ -213,7 +344,26 @@ static bool traffic_scene(App *a,const char *name){
 static bool scene(App *a,const char *name){
     uint32_t seed=a->seed;
     a->time=3.2;a->in.mx=a->screen.w-14;a->in.my=a->screen.h/2;
-    if(!strncmp(name,"convoy",6)){
+    if(!strncmp(name,"descent",7)){
+        if(!descent_scene(a,name))return false;
+    }else if(!strncmp(name,"lamp",4)){
+        new_game(a,2177,false,PLANET,-1);
+        Game *g=a->g;
+        memset(g->s.p.tech,1,T_CAST+1);
+        if(!strstr(name,"off"))g->s.p.tech[T_HARVEST]=true;
+        rect_cells(&g->w,-80,240,140,40,M_AIR);
+        rect_cells(&g->w,-90,280,160,4,M_STONE);
+        warp(g,-36,280);g->s.bot.facing=1;g->s.bot.grounded=true;
+        a->cam.x=0;a->cam.y=255;a->cam.zoom=6;a->ui_off=true;
+    }else if(!strncmp(name,"bore",4)){
+        if(!bore_scene(a,name))return false;
+    }else if(!strncmp(name,"power",5)&&strcmp(name,"powerloss")){
+        if(!power_scene(a,name))return false;
+    }else if(!strncmp(name,"program",7)){
+        if(!study_scene(a,name))return false;
+    }else if(!strncmp(name,"probe",5)){
+        if(!probe_scene(a,name))return false;
+    }else if(!strncmp(name,"convoy",6)){
         if(!convoy_scene(a,name))return false;
     }else if(!strncmp(name,"lift",4)){
         if(!lift_scene(a,name))return false;
@@ -765,6 +915,11 @@ static void tap_at(App *a,int x,int y){
 #include "../tests/dawn_input.h"
 #include "../tests/traffic_input.h"
 #include "../tests/lift_input.h"
+#include "../tests/probe_input.h"
+#include "../tests/study_input.h"
+#include "../tests/grid_input.h"
+#include "../tests/descent_input.h"
+#include "../tests/bore_input.h"
 #include "../tests/convoy_input.h"
 static int orbit_input(App *a){
     Game *g=a->g;
@@ -1087,6 +1242,11 @@ static int selftest(App *a){
     VERIFY(!dawn_input(a));
     VERIFY(!traffic_input(a));
     VERIFY(!lift_input(a));
+    VERIFY(!probe_input(a));
+    VERIFY(!study_input(a));
+    VERIFY(!grid_input(a));
+    VERIFY(!descent_input(a));
+    VERIFY(!bore_input(a));
     VERIFY(!convoy_input(a));
     VERIFY(!logistics_input(a));
     VERIFY(!supply_input(a));
@@ -1110,6 +1270,9 @@ int game_diagnostics(App *a,const char *capture,const char *image,const char *ga
             "portship0","portship1ready","portship2","portship3launch","portship3fleet","outposts","ringdrop","redeploy","rain","covered","cells","workorder","fieldsite",
             "land0","land1","land2","land3","land0hud","land0panel","land1panel","land2panelsprout","land3panelcolony","land0drop","land3fusion",
             "flotilla0","flotilla1","flotilla2","flotilla3","flotilla4","flotilla4wide","traffic","trafficbusy","trafficlow","trafficempty",
+            "descent","descentready","descentbuilt","lampon","lampoff",
+            "bore","borelive","borepick","borelow","borelocked","power","powerempty","powerlarge","programtree","programstation",
+            "probe","probelow","probeempty","program","programrun","programlow","programempty","programbay","programbaywide",
             "lifts","liftstation","liftbay","liftbaywide","liftlow","liftempty","convoy","convoyrun","convoylow","convoyempty",
             "land2moon","land2ruins","land3panelonline","land0panelreset","land1panelonlinenext","twin","twinnight",
             "relay0","relay2","relay7","signals","relay2online","drones","wings","working","dronefield"};

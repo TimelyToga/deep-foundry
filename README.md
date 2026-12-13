@@ -20,16 +20,20 @@ On a Mac with the development libraries installed, run `make app` and open `buil
 
 ## Building at scale
 
-The first age teaches firing, smelting and casting. Steam opens the first production lines. Industrial power, chemistry and electronics lead to field construction, fusion, fold gates and the shipyard. The campaign has eight Hub deliveries, a 64-node technology tree including the starting node, 545 recipes and 53 building types. After the signal, build four sets of sixteen orbital modules, finish eight sections of the Crown and launch four classes of interstellar ships.
+The first age teaches firing, smelting and casting. Steam opens the first production lines. Industrial power, chemistry and electronics lead to field construction, fusion, fold gates and the shipyard. The campaign has eight Hub deliveries, a 64-node technology tree including the starting node, 546 recipes and 54 building types. After the signal, build four sets of sixteen orbital modules, finish eight sections of the Crown and launch four classes of interstellar ships.
 
 - **G** shows the next paid step. **Plan trips** estimates what you still need for the age. When **Trip for 40** appears beside a smaller request, choose it to keep tracking that material through the next few jobs. **C** can queue an entire chain. The queue reserves inputs, uses available machines and returns unused materials on cancellation. The Guide can [suggest a trip while you wait](docs/night-shift.md).
-- **T** opens research. **Tunnel lights** improves storage, reach and drilling. **Courier thrusters** makes deep shafts easier to climb. Both are available before the first delivery.
+- **G → Field kit** compares [equipment for the first descent](docs/descent.md). **Tunnel lights** adds a headlamp and improves storage, reach and drilling. **Courier thrusters** make deep shafts easier to climb. You can discard excess ordinary rock for one descent.
+- **J → Stock orders → Steam bores** finds [a filtered bore, belt and crate site](docs/boreline.md) within reach. Check the forecast before paying for clearance. **Live lines** collects the ore for steam.
+- **T → Program** lets a powered [research mainframe](docs/studies.md) work through a study, a Hub goal or an entire age. It pays for one study at a time. **Auto craft** orders missing parts. Keep steam or cell packs for shipping. The [program pilot](docs/program-run.md) reached the first satellite with 79 manual fabrication orders on seed 2177.
+- **N → Grids → Forecast** checks [night power](docs/power.md) at the present load. Move steam from your pack to turbines or build more capacity.
 - **L** opens twelve layouts plus your saved designs. Upgrades cost plates. Expedition blueprints transfer settings and start with empty tanks. Ctrl-click to [send it to a powered depot](docs/fieldwork.md). Hold Shift too to pay for excavation.
 - **U** opens [Supplies](docs/construction.md). Prepare one study, delivery or launch, or fill multiple building plans. With a research bench, **Craft set** combines several missing parts in one paid order. **Inputs** shows missing materials, station requirements and [mining orders](docs/sourcing.md).
 - **J** sets stock targets and tracks eight optional factory projects. Restocking needs a steam assembler, working stations, materials and shipping fuel. Click the target to type a quantity, then select **Inputs** to estimate the raw materials. After Quantum memory, choose **Start mining** to let spare drones fetch ingredients from the planet.
 - When drilling fills storage, **E** selects the blocking material. Move it into production, add a field crate or choose **Discard excess** for that material. If a solar array stops, inspect its four strips with **F**. A glass cover keeps shallow rain off the array.
 - **J → Signals** tracks eight field stations. Solve a physical puzzle in each station, pay for the repair and open a return route. Every connection extends all bores.
 - **J → Drones** assigns mining crews to named regions. A crew takes cell packs and power. Drones mine real deposits and deliver to a construction depot. The Crown supports [2,048 drones per region](docs/armada.md). Restoring Pyra doubles the total to [49,152 across twelve regions](docs/settlement.md). Set a fuel reserve in Dispatch to leave packs for personal travel. Choose **East** or **West** to [continue mining when a deposit runs out](docs/ground.md). Each move costs a spare pack.
+- **J → Drones → Deep station** sends [a depot and an oil generator](docs/probe.md) up to 2,048 cells from a powered depot. Pay for both machines, the delivery drone, oil, excavation and the flight. Keep spare drones and packs to staff the site.
 - **J → Drones → Routes** puts all twelve [mining crews on one screen](docs/traffic.md). Inspect cargo in flight, find shared depots and power shortages, pause crews or change the fuel reserve.
 - **M → Lifts** connects [powered orbital lifts](docs/lifts.md). Both stations spend their charge. The same lifts allow your Starport to use up to eight times its normal power.
 - **N → Flow** shows a [minute of production and pack history](docs/flow.md). Find falling stock, inspect the queue and jump to stalled machines. **N** also shows blocked machines and power networks. Select a region on **M** to manage part of the fleet. Set drill filters and upgrade or pause groups.
@@ -110,6 +114,7 @@ make verify
 make tutorial
 make journey
 TIMTECH_JOURNEY=stars make journey
+TIMTECH_JOURNEY=program make journey
 make balance
 TIMTECH_SWEEP=1 make balance
 TIMTECH_SCALE=1 build/check Industrial
@@ -124,4 +129,4 @@ make screenshots
 
 `make verify` runs the engine tests, synthetic input checks and hidden SDL loops. `make bench` measures simulation and CPU rendering without display presentation or audio. The 20,000 and 65,536 site render tests use real ore, steam, generation and transport with simplified machine footprints. The Industrial test checks every footprint and includes power loss and a save. See [the 65,536-site trial](docs/scale.md).
 
-For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.9 loads saves from 1.0 through 1.8. Existing orders keep their settings. The automatic ship queue starts empty. Keep a copy before opening an old world if you plan to run the older app again.
+For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder. See [the automated journey](docs/journey.md) for the route, costs and timing from the landing to the Crown. Starfall 1.10 loads saves from 1.0 through 1.9. Existing orders keep their settings. The research program starts off. Keep a copy before opening an old world if you plan to run the older app again.

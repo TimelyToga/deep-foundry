@@ -17,6 +17,7 @@ bool wing_material(const Game *g,Id raw){
     case M_STASIS:case M_ECHO:case M_CORESTONE:case M_RIFTSTONE:case M_CORE:case M_STARDUST:
     case M_SHARD:case M_CRYSTAL:case M_QUARTZ:case M_DIAMOND:case M_AMETHYST:
     case M_BASALT:case M_OBSIDIAN:case M_GLIMMER:case M_MOSS:case M_LAVA:case M_RUBY:
+    case M_DEEPSTONE:case M_LUMEN:
        return true;
     default:return false;
     }

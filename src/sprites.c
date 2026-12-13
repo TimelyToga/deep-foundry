@@ -602,6 +602,39 @@ static void laboratory(Canvas *c, int kind, int frame, Color light) {
   else
     stamp(c, 6, 6, "  y\n y\nyyy\n y\ny");
 }
+// Twin server racks flank the glass light pipe of the roof projector.
+static void mainframe(Canvas *c, int frame) {
+  stamp(c, 1, 1,
+        "    pccccs    \n"
+        " wppsi**isppi \n"
+        "piiis#tt#iiiss\n"
+        "g...:#bb#:...o\n"
+        "i###.#cc#.###s\n"
+        "s:::.:**:.::::\n"
+        "i###.c**c.###s\n"
+        "s:::.:cc:.::::\n"
+        "i###.#bb#.###s\n"
+        "s:::.#tt#.::::\n"
+        "i###.#bb#.###s\n"
+        "gsss:piis:ssso\n"
+        "s.##########.:\n"
+        ":ss::::::::ss.");
+  const Color leds[] = {sea, violet, sea, cyan};
+  for (int row = 0; row < 4; row++) {
+    int y = 5 + row * 2;
+    for (int side = 0; side < 2; side++) {
+      int x = 2 + 8 * side;
+      bool read = frame >= 0 && (frame / 3 + row + 2 * side) % 4 == 0;
+      box(c, x, y, 2, 1, read ? flash : leds[row]);
+      px(c, x + 2, y, read ? sun : row == side * 3 ? ochre : teal);
+    }
+  }
+  if (frame >= 0) {
+    box(c, 6, 1, 4, 1, flash);
+    box(c, 7, 11 - frame / 2 % 8, 2, 1, flash);
+  }
+}
+
 static void machine(Canvas *c, int kind, int frame, double t, Color light,
                     Id cargo) {
   int wave = (int)round(1.5 + 1.5 * sin(t));
@@ -645,6 +678,9 @@ static void machine(Canvas *c, int kind, int frame, double t, Color light,
       stamp(c, 1, 1, "piis      siis\n:s:gggggggg:s:\n :.:.c**c:..:");
       box(c, 6, 8, 4, 2, light);
     }
+    break;
+  case B_COMPUTER:
+    mainframe(c, frame);
     break;
   case B_ELEVATOR: {
     // The cable exits between the two halves of the magnetic launch gate.

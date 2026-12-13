@@ -5,6 +5,8 @@
 #include "labs.h"
 #include "mining_plan.h"
 #include "outpost.h"
+#include "probe.h"
+#include "boreline.h"
 #include "circuit.h"
 #include <SDL.h>
 
@@ -67,6 +69,11 @@ typedef struct App {
     uint64_t last_saved;
     bool pending_save, resume_started,wing_once;
     int wing_step,ground_moves,ground_original,age_lot;
+    struct GridUI *grid_ui;
+    BorePlan bore_review;
+    BoreFleet bore_service;
+    ProbePlan probe_review;
+    bool probe_sent;
     MineRule stock_draft;
     int stock_back; // signed target when inspecting a Factory orders recipe
     Id quoted_ore;
@@ -149,6 +156,7 @@ void painter_destroy(App *a);
 void hud(App *a);
 void menu(App *a);
 void panels(App *a);
+void leave_panel(App *a);
 void controls(App *a);
 void world_tools(App *a);
 bool descending(App *a);
@@ -159,6 +167,15 @@ void edit_undo(App *a,bool redo);
 void schematic_panel(App *a,Rect area);
 void fleet_panel(App *a,Rect area);
 void survey_panel(App *a,Rect area);
+void bore_view(App *a,Id raw);
+void bore_panel(App *a,Rect area);
+void grid_view(App *a,int site);
+void grid_panel(App *a,Rect area);
+void grid_ui_destroy(App *a);
+void probe_view(App *a,int mark,Id raw);
+void probe_panel(App *a,Rect area);
+void study_view(App *a,int tech);
+void study_panel(App *a,Rect area);
 void lift_view(App *a,int from);
 void lift_panel(App *a,Rect area);
 void orbit_sky(App *a);
@@ -198,6 +215,7 @@ void pick_order(App *a,int recipe,int units);
 void fleet_tick(App *a);
 void fleet_destroy(App *a);
 void guide_panel(App *a,Rect area);
+void descent_panel(App *a,Rect area);
 void research_panel(App *a,Rect area);
 void station_panel(App *a,Rect area);
 void industry_panel(App *a,Rect area);

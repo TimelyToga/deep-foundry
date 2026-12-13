@@ -7,7 +7,8 @@
 
 typedef struct {
     Game *g;
-    bool solar_only, automatic, bench;
+    bool solar_only, automatic, bench, program;
+    int goals, accelerated, normal_ticks, powered_ticks, steam_fees, probes, mine_dock;
     int sets[MAN_HABITAT + 1], reviews, stacks, chains;
     int requests[MAN_HABITAT + 1], topups, shipments, fees, auto_batches, auto_steps;
     int discards, drill_packs;
@@ -134,7 +135,7 @@ static bool mine(Trip *t, int tier) {
             !collect(t, M_QUARTZ, 150, 78, 42) || !collect(t, M_CRYSTAL, 180, 145, 94))
             return false;
     }
-    if (tier > 5) return true;
+    if (tier > 5 || (tier == 5 && t->program)) return true;
     if (tier >= 4) {
         for (int i = 0; i < 10; i++) step(t, 1, true);
         if (!walk(t, 90)) return false;
@@ -160,6 +161,11 @@ static bool mine(Trip *t, int tier) {
             return false;
         break;
     case 4:
+        // One platinum seam supplies the chips for the first mining crew.
+        if (t->program) {
+            if (!descend(t, 1420) || !collect(t, M_PT_ORE, 100, 63, 1433)) return false;
+            break;
+        }
         if (!descend(t, 1220) || !collect(t, M_TI_ORE, 260, 118, 1236) ||
             !collect(t, M_W_ORE, 180, 58, 1365) || !collect(t, M_MO_ORE, 60, 28, 1268) || !descend(t, 1420) ||
             !collect(t, M_PT_ORE, 100, 63, 1433) || !collect(t, M_V_ORE, 84, 121, 1299) ||
@@ -448,8 +454,13 @@ static bool dispatch_tick(Trip *t) {
                   p->shipments_left == (credit ? credit : shipment_size(g)) - 1,
               "shipment charge");
         if (!credit) {
-            --t->expected[P_BATTERY];
-            ++t->fees;
+            if (unlocked(g, T_NETWORK)) {
+                --t->expected[P_BATTERY];
+                ++t->fees;
+            } else {
+                --t->expected[M_STEAM];
+                ++t->steam_fees;
+            }
         }
         Job *job = &g->s.jobs[g->s.job_count - 1];
         CHECK(!job->step && valid_job(g, job), "invalid dispatch");
@@ -656,7 +667,10 @@ static bool construct(Trip *t, int kind, int x, int y) {
 
 static bool build(Trip *t, int kind) {
     Game *g = t->g;
-    int index = g->s.used - g->placed[B_SOLAR];
+    // Exclude the distant depot and generator from the workshop grid.
+    int index = g->s.used - g->placed[B_SOLAR] - 2 * t->probes;
+    // Send from below the arrays with a clear path past the other machines.
+    if (t->program && kind == B_DEPOT) return construct(t, kind, -TILE, -480 - TILE);
     int x = (2 + index % 5) * TILE, y = -(1 + index / 5) * TILE;
     if (kind == B_SOLAR) {
         x = g->placed[B_SOLAR] * TILE;
@@ -702,16 +716,18 @@ static bool equip(Trip *t, int tech) {
     for (int i = 0; i < COUNT(kinds); ++i)
         if (machines[kinds[i]].tech == tech && !build(t, kinds[i])) return false;
     if (!t->solar_only) {
-        if (tech == T_ELECTRIC && !fuel(t, B_TURBINE, M_STEAM, 112)) return false;
+        if (tech == T_ELECTRIC && !fuel(t, B_TURBINE, M_STEAM, t->program ? 384 : 112)) return false;
         if (tech == T_ORGANIC && !fuel(t, B_GENERATOR, M_OIL, 500)) return false;
         if (tech == T_FUSION && !fuel(t, B_FUSION, M_DEUTERIUM, 40)) return false;
     }
+    if (t->program && tech == T_ELECTRIC && !build(t, B_COMPUTER)) return false;
     if (tech == T_SOLAR)
         for (int i = 0; i < 6; i++)
             if (!build(t, B_SOLAR)) return false;
     for (int i = 0; i < g->s.used; i++) {
         Building *b = &g->s.buildings[i];
-        if (b->kind != B_SOLAR || b->level == 3 || rank_of(g) < 1 + 2 * b->level) continue;
+        if ((b->kind != B_SOLAR && !(t->program && b->kind == B_COMPUTER)) || b->level == 3 ||
+            rank_of(g) < 1 + 2 * b->level) continue;
         Stack upgrade = {P_PLATE, 2 * (b->level + 1)};
         if (!craft(t, P_PLATE, upgrade.n)) return false;
         invoice(t, &upgrade, 1, 1);
@@ -720,12 +736,18 @@ static bool equip(Trip *t, int tech) {
     return true;
 }
 
+#include "program.h"
+
 static bool study(Trip *t, int tier) {
     Game *g = t->g;
     for (int i = 1; i < TECH_COUNT; i++) {
         // The catalog lists fusion before its prerequisite, superconductors.
         int tech = i == T_FUSION ? T_SUPER : i == T_SUPER ? T_FUSION : i;
         if (tech_tier(tech) != tier) continue;
+        if (t->program && unlocked(g, T_ELECTRIC)) {
+            if (!program_age(t, tier)) return false;
+            break;
+        }
         const Tech *p = &techs[tech];
         if (!prepare(t, MAN_STUDY, tech, p->cost, COUNT(p->cost))) return false;
         invoice(t, p->cost, COUNT(p->cost), 1);
@@ -828,18 +850,20 @@ static bool play(Trip *t) {
     for (int i = 1; i < TECH_COUNT; i++) CHECK(!g->s.p.tech[i], "already unlocked %s", techs[i].name);
     for (int i = 1; i < ITEM_COUNT; i++)
         CHECK(inventory(g, i) == (i == M_WOOD ? 32 : 0), "unexpected starting %s", name_of(i));
-    printf("Seed 2177, live planet, 30 Hz, %s\n", t->bench        ? "bench sets and automatic mining"
+    printf("Seed 2177, live planet, 30 Hz, %s\n", t->program      ? "mainframe and probe"
+                                                  : t->bench      ? "bench sets and automatic mining"
                                                   : t->solar_only ? "solar only"
                                                   : t->automatic  ? "solar with backup and milestone orders"
                                                                   : "solar with backup");
     puts("Age                    Ticks     Min   Cuts   Manual   Drone cells");
+    int last_dive = t->program ? 4 : 5;
     for (int tier = 0; tier < TIERS; tier++) {
         int cuts = t->cuts, jobs = t->jobs, ore = t->wing_cells;
         uint32_t start = g->w.tick;
         CHECK(rank_of(g) == tier && mine(t, tier), "mining in %s", ages[tier]);
-        if (tier > 0 && tier <= 5 && !sky(t)) return false;
+        if (tier > 0 && tier <= last_dive && !sky(t)) return false;
         CHECK(study(t, tier) && g->s.p.dives == t->recalls, "in %s", ages[tier]);
-        if (tier > 0 && tier < 5 && !home(t)) return false;
+        if (tier > 0 && tier < last_dive && !home(t)) return false;
         printf("%-18s %9u %7.2f %6d %8d %13d\n", ages[tier], g->w.tick - start, (g->w.tick - start) / 1800.,
                t->cuts - cuts, t->jobs - jobs, t->wing_cells - ore);
         fflush(stdout);
@@ -851,7 +875,7 @@ static bool play(Trip *t) {
     CHECK(p->elapsed == (uint64_t)t->ticks && g->w.tick == p->elapsed && t->night &&
               (!t->solar_only || t->unpowered) && g->w.transitions,
           "clock, night, solar or physics");
-    CHECK(p->dives == t->recalls && p->furthest >= depths[5] && !g->w.io_error && !g->s.job_count &&
+    CHECK(p->dives == t->recalls && p->furthest >= depths[last_dive] && !g->w.io_error && !g->s.job_count &&
               !p->research,
           "rebuild, travel, cache or orders");
     CHECK(t->wing_packs > 0 && t->wing_cells > 0 && p->drone_ore == (uint64_t)t->wing_cells &&
@@ -880,6 +904,15 @@ static bool play(Trip *t) {
     for (int i = 1; i < MAT_COUNT; i++)
         if (has(i, VEIN) && mat[i].hardness >= 6 && p->harvested[i])
             printf("%d %s harvested, %d left in pack\n", (int)p->harvested[i], name_of(i), inventory(g, i));
+    if (t->program) {
+        CHECK(t->accelerated == TECH_COUNT - T_WIRING && t->goals < t->accelerated &&
+                  t->powered_ticks < t->normal_ticks && t->steam_fees && t->fees &&
+                  t->probes == 1 && p->furthest < depths[5] && g->drone_packs == (uint64_t)t->wing_packs &&
+                  g->shipping_packs == (uint64_t)t->fees, "program results");
+        printf("Orbit: %d manual crew orders, %d study, %d Hub and %d launch requests, %d shipments.\n",
+               t->assignments, t->requests[MAN_STUDY], t->requests[MAN_HUB], t->requests[MAN_MODULE],
+               t->shipments);
+    }
     return midnight(t);
 }
 
@@ -1035,13 +1068,14 @@ static bool complete_crown(Trip *t) {
 
 int test_journey(void) {
     const char *run = getenv("TIMTECH_JOURNEY");
-    bool stars = run && !strcmp(run, "stars");
+    bool program = run && !strcmp(run, "program");
+    bool stars = program || (run && !strcmp(run, "stars"));
     bool bench = stars || (run && !strcmp(run, "bench"));
     int mining = bench || (run && !strcmp(run, "full")) ? 2 : run && !strcmp(run, "exact") ? 1 : 0;
     bool automatic = mining || (run && !strcmp(run, "auto"));
     bool belt = automatic || (run && !strcmp(run, "crown"));
     if (!belt && (!run || strcmp(run, "1"))) {
-        puts("Live planet skipped. Set TIMTECH_JOURNEY to 1, crown, auto, exact, full, bench or stars. See "
+        puts("Live planet skipped. Set TIMTECH_JOURNEY to 1, crown, auto, exact, full, bench, stars or program. See "
              "docs/journey.md.");
         return 0;
     }
@@ -1052,10 +1086,19 @@ int test_journey(void) {
     const char *solo = getenv("TIMTECH_SOLAR_ONLY");
     Trip trip = {.g = g,
                  .bench = bench,
+                 .program = program,
                  .mining = mining,
                  .automatic = automatic,
                  .solar_only = !belt && solo && !strcmp(solo, "1")};
-    bool ok = play(&trip) && (!belt || complete_crown(&trip)) && (!stars || second_sun(&trip));
+    bool ok = play(&trip) && (!belt || complete_crown(&trip));
+    if (ok && program)
+        printf("At Crown: %d manual orders and %d crew orders, %d shipments.\n", trip.jobs,
+               trip.assignments, trip.shipments);
+    if (ok && stars) ok = second_sun(&trip);
+    if (ok && program)
+        printf("%d programs, %d paid studies in %d research ticks at the mainframe (%d at normal speed). "
+               "%d steam for early shipping. Probes sent: %d.\n",
+               trip.goals, trip.accelerated, trip.powered_ticks, trip.normal_ticks, trip.steam_fees, trip.probes);
     if (ok && belt) {
         int requests = 0;
         for (int i = MAN_STUDY; i <= MAN_HABITAT; ++i) requests += trip.requests[i];
@@ -1067,8 +1110,12 @@ int test_journey(void) {
                "sections, %d manual ore top-ups.\n",
                trip.jobs, trip.assignments, trip.requests[MAN_STUDY], trip.requests[MAN_HUB],
                trip.requests[MAN_MODULE], trip.requests[MAN_CROWN], trip.topups);
-        printf("%d shipments for %d pack%s, %d steps in %d batches.\n", trip.shipments, trip.fees,
-               trip.fees == 1 ? "" : "s", trip.auto_steps, trip.auto_batches);
+        if (program)
+            printf("%d total shipments for %d steam and %d packs, %d steps in %d batches.\n",
+                   trip.shipments, trip.steam_fees, trip.fees, trip.auto_steps, trip.auto_batches);
+        else
+            printf("%d shipments for %d pack%s, %d steps in %d batches.\n", trip.shipments, trip.fees,
+                   trip.fees == 1 ? "" : "s", trip.auto_steps, trip.auto_batches);
     }
     if (ok && mining)
         printf("%d requests with automatic mining. %d lots for %d cells, %d packs, %d mining controls.\n",

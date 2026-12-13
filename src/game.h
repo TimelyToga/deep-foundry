@@ -50,6 +50,9 @@ typedef struct {
 typedef struct {
     int left[SHIP_TYPES],next,running;
 } Convoy;
+typedef struct {
+    int goal,running,craft,managed,credit;
+} Studies;
 // Independent, paid restoration work. A completed system stays lit when
 // the player commissions another voyage. Each verified cut is spent once.
 typedef struct {
@@ -116,6 +119,7 @@ typedef struct {
     int mine_next;
     _Alignas(uint64_t) Dawn dawn;
     _Alignas(uint64_t) Convoy convoy;
+    _Alignas(uint64_t) Studies studies;
 } Progress;
 typedef struct {
     double x,y,vx,vy; // Feet center
@@ -142,7 +146,7 @@ typedef struct {
     int target_item, target_tech;
     uint64_t achievements;
 } State;
-typedef struct { int generated, demand, battery, capacity, percent, port, rated, lift, links; bool energized; } Network;
+typedef struct { int generated, demand, battery, capacity, percent, port, rated, lift, links, deficit; bool energized; } Network;
 typedef struct {
     double x,y;
     float vx,vy,life,total;
@@ -160,6 +164,7 @@ typedef struct {
     int full_warning, logistics_tick;
     Id drill_full;  // The first blocked material in the most recent drill stroke
     int drill_warning;
+    bool rubble_trip,rubble_deep; // One descent, manual drill only. Never saved.
     int plans,excavations,upgrades,next_plan,upgrade_cursor;
     Pos view_x,view_y;
     bool remote_view,auto_cell;
@@ -178,6 +183,7 @@ typedef struct {
     uint64_t drone_packs,shipping_packs; // session telemetry, never used to grant credit
     int crown_depot,dawn_depot;
     int port_watts,port_capacity,lift_watts,charged_lift;
+    int computer,study_rate,study_status,study_recipe;
     int wing_status[MAX_MARKS],wing_dock[MAX_MARKS];
     unsigned wing_demand;
 } Game;
@@ -190,7 +196,7 @@ int order_pending(Game *g,Id item);
 const char *order_set(Game *g,int recipe,int target);
 void order_clear(Game *g,int index);
 int dispatch_issue(Game *g,Order o);
-int dispatch_protected(Game *g,Order o,int held_packs);
+int dispatch_protected(Game *g,Order o,int held_packs,bool study);
 void tick_dispatch(Game *g);
 bool dispatch_valid(Game *g);
 int project_amount(Game *g,int i);
@@ -218,6 +224,8 @@ void rebuild_sites(Game *g);
 void factory_free(Game *g);
 int storage_capacity(Game *g,Id id);
 int free_space(Game *g,Id id);
+bool loose_rubble(Id id);
+void set_rubble_trip(Game *g,bool on);
 Id blocked_drill(Game *g);
 int reach(Game *g);
 bool travel(Game *g,Pos x,Pos y);
@@ -252,6 +260,7 @@ int cut_shaft(Game *g,int radius,bool boost);
 bool spray(Game *g,Pos x,Pos y,int radius,Id id);
 bool spray_configured(Game *g,Pos x,Pos y,int radius,Id id,int mode,int turn);
 void warp(Game *g,Pos x,Pos y);
+bool has_lab(Game *g);
 int research_cost(Game *g,int tech);
 bool can_research(Game *g,int tech);
 bool research(Game *g,int tech);
@@ -268,6 +277,8 @@ int stock_count(const Building *b,Id id);
 int stock_add(Building *b,Id id,int n); // quantity actually stored
 int stock_take(Building *b,Id id,int n); // quantity removed
 int watts_used(const Building *b);
+int burn_time(int k,Id id);
+int bank_size(Building *b);
 int drill_depth(Game *g,Building *b);
 int recipe_ticks(Game *g,Building *b,int recipe);
 int room_check(Game *g,Building *b,int *temp);

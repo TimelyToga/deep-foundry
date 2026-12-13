@@ -8,7 +8,7 @@ typedef struct {
     Id ids[ITEM_COUNT];
     int count,plates,locked_plates,fuel;
     int order_recipe; // Dispatch preview only. One-based, zero for automatic selection.
-    bool online[B_COUNT],manifest;
+    bool online[B_COUNT],manifest,study;
 } SupplyBill;
 
 void supply_bill(Game *g,SupplyBill *bill);

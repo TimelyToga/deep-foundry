@@ -381,7 +381,7 @@ static void connect(Game *g) {
     }
     g->power_dirty = false;
 }
-static int burn_time(int k, Id id) {
+int burn_time(int k, Id id) {
     switch (k) {
     case B_TURBINE:
         return id == M_STEAM ? 8 : 0;
@@ -439,7 +439,7 @@ static int generate_power(Game *g, Building *b, int need) {
     b->fuel -= n;
     return n;
 }
-static int bank_size(Building *b) {
+int bank_size(Building *b) {
     return machines[B_BATTERY].watts * (120 + 60 * b->level);
 }
 static int bank_rate(Building *b) {
@@ -458,6 +458,9 @@ static void power(Game *g) {
             b->status = PAUSED;
             continue;
         }
+        // An enabled passive station, such as a crate, may have no other
+        // state transition after a switch releases it.
+        if (b->status == PAUSED) b->status = IDLE;
         b->fraction = 100;
         if (!b->network) continue;
         Network *net = &g->networks[b->network];
@@ -484,6 +487,7 @@ static void power(Game *g) {
         net->demand += w;
     }
     g->lift_watts = g->charged_lift = 0;
+    g->computer = g->study_rate = 0;
     if (g->placed[B_ELEVATOR]) for (int j = 1; j <= g->network_count; j++) {
         Network *net = &g->networks[j];
         if (!net->links) continue;
@@ -526,6 +530,7 @@ static void power(Game *g) {
         int64_t available = net->demand + f->balance[j];
         // A live grid may deliver a rounded 0% pulse between work ticks.
         net->energized = available > 0;
+        net->deficit = f->balance[j] < 0 ? (int)-f->balance[j] : 0;
         if (available >= net->demand) net->percent = 100;
         else if (available > 0) {
             // One supply holds the grid's unused hundredths of a watt-tick.
@@ -993,6 +998,15 @@ static void advance(Game *g, Building *b) {
         return;
     }
     if (hub(k) || k == B_CRATE) return;
+    if (k == B_COMPUTER) {
+        int rate = 2 * speed(b) * b->fraction;
+        if (rate > g->study_rate) {
+            g->study_rate = rate;
+            g->computer = (int)(b - g->s.buildings) + 1;
+        }
+        b->status = g->s.p.studies.managed ? WORKING : IDLE;
+        return;
+    }
     if (k == B_ELEVATOR) {
         b->target = LIFT_CHARGE;
         if (!b->network || !g->networks[b->network].links) {
@@ -1091,7 +1105,7 @@ void tick_factory(Game *g) {
         catalog_index(g);
     prepare(g);
     power(g);
-    bool study = g->s.p.research > 0 && tech_tier(g->s.p.research) > 0;
+    bool study = g->s.p.research > 0 && (g->s.p.studies.managed || tech_tier(g->s.p.research) > 0);
     for (int i = 0; i < g->s.used; i++) {
         Building *b = &g->s.buildings[i];
         if (!b->fraction) continue;

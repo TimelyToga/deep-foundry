@@ -419,13 +419,20 @@ static void controls_for_region(App *a,Rect r,int depot){
     if(supply(a,cells,P_BATTERY,"cell packs",!packs&&!w->charge))return;
     if(over(a,cells))tip(a,"Automatic refills","One cell pack pays for %d cuts. Spare charge stays in this region after recall.",wing_pack(g));
     Rect dock={x,y+268+gap*4,width,34};
+    bool deep=ground_region(g,i)&&unlocked(g,T_DRONES);
+    if(deep){
+        dock.w-=154;
+        Rect drop={x+width-146,dock.y,146,34};
+        if(button(a,drop,"Deep station",BLUE,false)){probe_view(a,i,a->selected);return;}
+        if(over(a,drop))tip(a,"Build near this waypoint","Review the site and cost of sending a depot and generator underground.");
+    }
     Building *b=depot<0?NULL:&g->s.buildings[depot];
     if(b){
         Mark m=g->s.marks[i];
-        snprintf(s,sizeof s,"Depot %d    /    %.0f of %d cells    /    %d%% power",depot+1,
+        snprintf(s,sizeof s,deep?"Depot %d   /   %.0f of %d   /   %d%%":"Depot %d    /    %.0f of %d cells    /    %d%% power",depot+1,
                  hypot(b->x+8-m.x,b->y+8-m.y),wing_reach(g),b->fraction);
         if(over(a,dock))tip(a,"Nearest powered depot","X %" PRId64 "    Y %" PRId64 "    /    The depot moves cargo into your pack.",b->x,b->y);
-    }else snprintf(s,sizeof s,"Build a depot within %d cells  >",wing_reach(g));
+    }else snprintf(s,sizeof s,deep?"Depot needed within %d":"Build a depot within %d cells  >",wing_reach(g));
     if(button(a,dock,s,b&&b->fraction?GREEN:GOLD,false)){
         if(b){open_panel(a,STATION);a->selected=depot;}
         else pick_building(a,B_DEPOT);

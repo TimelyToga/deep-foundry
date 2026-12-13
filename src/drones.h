@@ -12,7 +12,7 @@ int wing_radius(const Game *g,int i); // clamps the saved mark to current tech
 int wing_pack(const Game *g); // cells per pack
 int wing_watts(int drones); // additional load on depot grid
 static inline bool depot_powered(const Game *g,const Building *b){
-    return !b->disabled&&!b->ghost&&b->network>0&&
+    return !b->disabled&&!b->ghost&&b->status!=PAUSED&&b->network>0&&
         (b->fraction>0||(b->network<=g->network_count&&g->networks[b->network].energized));
 }
 int depot_for_site(Game *g,Point site);

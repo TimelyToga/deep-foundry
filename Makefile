@@ -20,7 +20,7 @@ endif
 SOURCES := $(sort $(wildcard src/*.c))
 OBJS := $(patsubst src/%.c,$(OUT)/%.o,$(SOURCES))
 CHECKS := $(patsubst tests/%.c,$(OUT)/test-%.o,$(wildcard tests/*.c))
-ENGINE := $(addprefix $(OUT)/,world.o terrain.o matter.o game.o sim.o catalog.o factory.o production.o dispatch.o save.o sound.o labs.o relay.o drones.o circuit.o annex.o workshop.o belt_world.o procure.o crown.o fieldwork.o port.o lift.o convoy.o sourcing.o mining_plan.o outpost.o solar.o landmark.o contracts.o lands.o pelagos.o nix.o viridia.o pyra.o nursery.o dawn.o)
+ENGINE := $(addprefix $(OUT)/,world.o terrain.o matter.o game.o sim.o catalog.o factory.o production.o dispatch.o save.o sound.o labs.o relay.o drones.o circuit.o annex.o workshop.o belt_world.o procure.o crown.o fieldwork.o port.o lift.o convoy.o sourcing.o mining_plan.o outpost.o solar.o landmark.o contracts.o lands.o pelagos.o nix.o viridia.o pyra.o nursery.o dawn.o probe.o studies.o boreline.o gridwatch.o)
 BINARY := $(OUT)/timtech
 APP := $(OUT)/TimTech.app
 .DEFAULT_GOAL := all

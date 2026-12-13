@@ -2,6 +2,7 @@
 #include "drones.h"
 #include "flotilla.h"
 #include "lift_fx.h"
+#include "hologram.h"
 #include "belt_sky.h"
 #include "land_sky.h"
 #include "dawn.h"
@@ -341,6 +342,58 @@ static void sprite(Canvas *c,Painter *p,int x,int y,int row,int frame,bool flip,
         if(v>>24)px(c,x+i,y+j,flash?mix(v,0xff6157,150):v&0xffffff);
     }
 }
+// Work in the already-resolved cell buffer so a headlamp never loads chunks
+// or reveals a cave on the other side of a solid wall. One ray for each
+// pixel at the far edge. Windows transmit the beam, fluids scatter it.
+static void headlamp(App *a,Painter *p){
+    Game *g=a->g;
+    Robot *r=&g->s.bot;
+    Canvas *c=&a->view;
+    if(g->s.p.sandbox||!unlocked(g,T_HARVEST)||a->overlay!=NORMAL||
+       fabs(r->x-a->cam.x)>c->w||fabs(r->y-a->cam.y)>c->h)return;
+    bool aim=r->tool||(!a->in.ui&&a->panel==CLOSED&&(a->in.left||a->in.right));
+    int dir=(aim?a->wx>=r->x:r->facing)?1:-1;
+    int x=(int)round(r->x-a->cam.left)+dir*3,y=(int)round(r->y-a->cam.top)-15;
+    if(x<0||x>=c->w||y<0||y>=c->h)return;
+    double angle=aim?atan2(a->wy-r->y+15,a->wx-r->x):atan2(.18+clamp(r->vy*.10,-.7,.8),dir);
+    double ux=cos(angle),uy=sin(angle);
+    enum { SPREAD=39, RANGE=106 };
+    int power=bound((int)clamp(r->y*2,0,100)+(int)(100*(1-sky_daylight(g->w.tick))),12,100);
+    // The short depth buffer gives an unbroken edge when the beam hits
+    // a sloped floor. Each visible pixel receives at most one contribution.
+    int stop[2*SPREAD+1];
+    for(int i=-SPREAD;i<=SPREAD;i++){
+        double vx=ux-uy*i/RANGE,vy=uy+ux*i/RANGE;
+        int j=1;
+        for(;j<RANGE;j++){
+            int u=x+(int)round(vx*j),v=y+(int)round(vy*j);
+            if((unsigned)u>=(unsigned)c->w||(unsigned)v>=(unsigned)c->h)break;
+            Id id=p->cells[(v+2)*p->pitch+u+2].id;
+            if(rigid(id)&&!has(id,WINDOW|PLANT))break;
+        }
+        stop[SPREAD+i]=j;
+    }
+    int farX=x+(int)round(ux*RANGE),farY=y+(int)round(uy*RANGE);
+    int padX=(int)(fabs(uy)*SPREAD)+2,padY=(int)(fabs(ux)*SPREAD)+2;
+    int x0=max_i(0,min_i(x,farX-padX)-1),x1=min_i(c->w-1,max_i(x,farX+padX)+1);
+    int y0=max_i(0,min_i(y,farY-padY)-1),y1=min_i(c->h-1,max_i(y,farY+padY)+1);
+    for(int v=y0;v<=y1;v++)for(int u=x0;u<=x1;u++){
+        double d=(u-x)*ux+(v-y)*uy;
+        if(d<1||d>=RANGE)continue;
+        double side=(v-y)*ux-(u-x)*uy;
+        if(fabs(side)*RANGE>d*SPREAD)continue;
+        int i=(int)round(side*RANGE/d);
+        int hit=stop[SPREAD+i];
+        if(d>hit+.65)continue;
+        Id id=p->cells[(v+2)*p->pitch+u+2].id;
+        int light=power*(SPREAD*SPREAD-i*i)/(SPREAD*SPREAD);
+        int fade=(int)(light*(RANGE-d)/RANGE);
+        int opacity=fade*(id?76:49)/100;
+        if(rigid(id)&&!has(id,WINDOW|PLANT))opacity=light+fade/2;
+        else if((hash2(a->cam.left+u,a->cam.top+v,1)&511)==0)opacity+=fade;
+        dot(c,u,v,0xffeda9,min_i(175,opacity));
+    }
+}
 static void robot(App *a,Painter *p){
     Game *g=a->g;
     Robot *r=&g->s.bot;
@@ -370,6 +423,13 @@ static void robot(App *a,Painter *p){
     sprite(c,p,x,y,row,f,flip,flash);
     sprite(c,p,ox-(flip?7:8),oy-10,7,arm,flip,flash);
     glow(c,x+(flip?5:11),y+9,6,0x86fefe,68);
+    if(unlocked(g,T_HARVEST)){
+        int lamp=x+(flip?4:10),top=y+5+bob;
+        box(c,lamp-1,top-1,4,3,0x172333);
+        box(c,lamp,top-1,2,2,0xe69442);
+        box(c,lamp,top,2,1,0xffffc9);
+        glow(c,lamp+1,top,6,0xffc760,108);
+    }
     if(aim&&r->tool&&fabs(a->wx-r->x)<c->w*2&&fabs(a->wy-r->y)<c->h*2){
         int tx=(int)(a->wx-a->cam.left),ty=(int)(a->wy-a->cam.top);
         int n=(int)hypot(tx-ox,ty-oy);
@@ -387,7 +447,7 @@ static void draw_sites(App *a,Canvas *c,Pos begin,Pos end){
         Building *b=building_at(g,x,y);if(!b)continue;
         int u=(int)(x-x0),v=(int)(y-y0);
         bool run=b->status==WORKING&&!b->disabled;
-        machine_art(c,b->kind,u,v,TILE,b->dir,b->level,g->w.tick/30.,run,b->cargo.id);
+        machine_art(c,b->kind,u,v,TILE,b->dir,b->level,b->kind==B_COMPUTER&&a->prefs.reduced?0:g->w.tick/30.,run,b->cargo.id);
         if(b->ghost){
             shade(c,u,v,TILE,TILE,0x12273d,156);border(c,u,v,TILE,TILE,0x6696a8);
         }else if(b->disabled)shade(c,u,v,TILE,TILE,0x070d1a,130);
@@ -572,9 +632,11 @@ void paint_world(App *a){
     resolve_chunks(a,p);
     prepare_layers(a,&pass);
     paint_bands(&pass,shade_band);
+    headlamp(a,p);
     if(world->terrain==PLANET&&llabs(left)<w+80&&llabs(top)<h+126)
         draw_hub(c,(int)-left,(int)-top,g->s.p.tier,a->time,g->s.p.won);
     site_art(a);
+    if(a->g->placed[B_COMPUTER])hologram_draw(a);
     if(a->g->placed[B_ELEVATOR])lift_fx(a);
     flotilla_draw(a);
     robot(a,p);

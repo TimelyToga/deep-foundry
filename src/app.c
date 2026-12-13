@@ -313,7 +313,7 @@ void setup(App *a,const char *assets,const char *folder,int w,int h){
 }
 void teardown(App *a){
     experiment_destroy(a);
-    industry_destroy(a);fleet_destroy(a);editor_destroy(a);painter_destroy(a);dispose(&a->screen);
+    grid_ui_destroy(a);industry_destroy(a);fleet_destroy(a);editor_destroy(a);painter_destroy(a);dispose(&a->screen);
     dispose(&a->postcards);dispose(&a->prospect);
     game_free(a->g);free(a->g);fonts_close();
 }

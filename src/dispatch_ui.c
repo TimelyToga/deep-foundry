@@ -396,6 +396,8 @@ static void target_detail(App *a,Rect r,bool fuel_queued){
 }
 
 void dispatch_panel(App *a,Rect area){
+    if(a->tab==7){bore_panel(a,area);return;}
+    if(a->tab==6){probe_panel(a,area);return;}
     if(a->tab==5){routes_panel(a,area);return;}
     if(a->tab==4){factory_orders_panel(a,area);return;}
     Canvas *c=&a->screen;Game *g=a->g;
@@ -443,10 +445,16 @@ void dispatch_panel(App *a,Rect area){
         start+=136;
     }
     if(!a->tab&&planet){
-        if(button(a,(Rect){start,area.y,min_i(178,end-start),38},"Factory orders",BLUE,false)){
+        int bw=min_i(132,end-start-94);
+        if(button(a,(Rect){start,area.y,bw,38},"Factory orders",BLUE,false)){
             stock_contracts(a,0);return;
         }
-        start+=190;
+        start+=bw+6;
+        int minew=min_i(113,end-start);
+        if(button(a,(Rect){start,area.y,minew,38},minew<104?"Bores":"Steam bores",GOLD,false)){
+            bore_view(a,M_CU_ORE);return;
+        }
+        start+=minew+8;
     }
     if(end-start>88)fit(c,start,area.y+11,end-start,BOLD,16,MUTED,sum);
     int w=(area.w-40)/2,y=area.y+57,h=area.h-57;

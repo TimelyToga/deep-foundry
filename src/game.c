@@ -4,6 +4,7 @@
 #include "relay.h"
 #include "drones.h"
 #include "procure.h"
+#include "studies.h"
 #include "crown.h"
 #include "convoy.h"
 #include "dawn.h"
@@ -89,6 +90,7 @@ bool travel(Game *g,Pos x,Pos y){
             }
             p->fold_charge--;
         }
+        if(home&&g->rubble_trip)set_rubble_trip(g,false);
         p->transport_cooldown=dawn_reward(g,VIRIDIA)?30:installed(g,C_CORRIDOR)?60:unlocked(g,T_TELEPORT)?240:project_done(g,2)?300:900;
     }
     warp(g,x,y);
@@ -256,16 +258,26 @@ const char *can_build(Game *g,int kind,Pos x,Pos y){
     if(!g->s.p.sandbox&&!afford(g,machines[kind].cost,3,1))return "Plan only - missing parts";
     return NULL;
 }
+bool loose_rubble(Id id){
+    return id==M_STONE||id==M_GNEISS||id==M_GRANITE||id==M_GRAVEL||id==M_SANDSTONE||id==M_SOIL;
+}
+void set_rubble_trip(Game *g,bool on){
+    g->rubble_trip=on&&!g->s.p.sandbox;
+    g->rubble_deep=g->rubble_trip&&g->s.bot.y>=64;
+}
+static bool discard_cut(Game *g,Id id){
+    return g->s.p.discard_excess[id]||(g->rubble_trip&&loose_rubble(id));
+}
 Id blocked_drill(Game *g){
     Id id=g->drill_full;
-    return id&&!g->s.p.discard_excess[id]&&!free_space(g,id)?id:0;
+    return id&&!discard_cut(g,id)&&!free_space(g,id)?id:0;
 }
 static bool mine_cell(Game *g,Id raw){
     if(g->s.p.sandbox)return true;
     if(!raw||raw==M_FRAME)return false;
     Id item=mined(raw);
     if(!free_space(g,item)){
-        if(g->s.p.discard_excess[item])return true;
+        if(discard_cut(g,item))return true;
         if(!g->drill_full)g->drill_full=item;
         g->drill_warning=240;
         return false;
@@ -774,6 +786,7 @@ static void motion(Game *g,int ax,int ay,bool thrust){
     }
     if(fabs(b->x)<52&&fabs(b->y)<42)b->hp=(float)fmin(100,b->hp+.75);
     if(b->hp<=0){
+        set_rubble_trip(g,false);
         int n=min_i(12,p->amount[M_CU]);p->amount[M_CU]-=n;
         Pos x=38,y=0;
         if(w->terrain==PLANET)landing(w,&x,&y);
@@ -832,6 +845,13 @@ void tick_game(Game *g,int ax,int ay,bool thrust){
     if(g->full_warning)g->full_warning--;
     if(g->drill_warning&&!--g->drill_warning)g->drill_full=0;
     motion(g,ax,ay,thrust);
+    if(g->rubble_trip){
+        if(g->s.bot.y>=64)g->rubble_deep=true;
+        else if(g->rubble_deep&&g->s.bot.y<=16){
+            set_rubble_trip(g,false);
+            notice(g,0x95ecaa,"Back at the surface. Temporary rock discard is off.");
+        }
+    }
     weather(g);
     if(w->tick%30==0&&w->pollution>0)w->pollution--;
     if(w->tick%(project_done(g,4)?3:12)==0)advance_ghosts(g);
@@ -842,6 +862,7 @@ void tick_game(Game *g,int ax,int ay,bool thrust){
     if(g->s.p.port.active||g->s.p.port.flight)port_tick(g);
     if(g->s.p.convoy.running)convoy_tick(g);
     tick_production(g);
+    if(g->s.p.studies.running)studies_tick(g);
     tick_dispatch(g);
     if(g->s.p.order_count&&g->s.p.elapsed%6==0)tick_mine_orders(g);
     if(g->s.p.manifest_kind)tick_manifest(g);

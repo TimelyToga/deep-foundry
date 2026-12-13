@@ -1,6 +1,7 @@
 #include "app.h"
 #include "solar.h"
 #include "drones.h"
+#include "studies.h"
 #include "procure.h"
 #include "sourcing.h"
 #include "landmark.h"
@@ -27,20 +28,35 @@ static int unmet(Game *g, const int req[3]) {
 }
 
 static int next_tech(Game *g, int age) {
-    int t = unmet(g, stages[age].requires);
-    if (age == 0 && t && !unlocked(g, T_STUDY)) t = T_STUDY;
-    // Mining crews can collect the deep ores for the shield branch.
-    // Keep a player's selected study ahead of this default suggestion.
     const Progress *p=&g->s.p;
-    if (age==tech_tier(T_DRONES) && !unlocked(g,T_DRONES) && !unmet(g,techs[T_DRONES].requires)
-        && !g->s.target_tech && (!p->manifest_kind || (p->manifest_kind==MAN_STUDY && p->manifest_id==T_DRONES)))
+    // Respect an explicit goal, even when its dependency is an optional
+    // study from an earlier chapter. A future wish cannot block this Hub.
+    int selected=0;
+    if(age==p->tier){
+        selected=studies_next(g);
+        if(!selected&&p->manifest_kind==MAN_STUDY&&p->manifest_id>0&&
+           p->manifest_id<TECH_COUNT&&!unlocked(g,p->manifest_id))selected=p->manifest_id;
+        if(tech_tier(selected)>age)selected=0;
+    }
+    int t=selected?selected:unmet(g,stages[age].requires);
+    if(!selected&&age==0&&t&&!unlocked(g,T_STUDY))t=T_STUDY;
+    // The first crew can gather the deep ores for the shield branch.
+    if(!selected&&age==tech_tier(T_DRONES)&&!unlocked(g,T_DRONES)&&!unmet(g,techs[T_DRONES].requires))
         t=T_DRONES;
-    for (int n = 0; t && n < TECH_COUNT; n++) {
-        int dep = unmet(g, techs[t].requires);
-        if (!dep) break;
-        t = dep;
+    for(int n=0;t&&n<TECH_COUNT;n++){
+        int dep=unmet(g,techs[t].requires);
+        if(!dep)break;
+        t=dep;
     }
     return t;
+}
+
+static int research_seconds(Game *g){
+    const Progress *p=&g->s.p;
+    int rate=p->studies.managed?studies_speed(g):100;
+    if(!rate)return 0;
+    int64_t work=(int64_t)p->research_left*100-p->studies.credit;
+    return (int)((work+30*rate-1)/(30*rate));
 }
 
 static Stack missing(Game *g, const Stack *cost, int count, int batches) {
@@ -216,7 +232,9 @@ static int for_age(Game *g, Id id, int amount) {
     Shopping list={.gather={id,0}};
     memcpy(list.stock,g->s.p.amount,sizeof list.stock);
     for (int i=tier*8;i<tier*8+8;i++) {
-        if (unlocked(g,i) || i==T_HARVEST || i==T_JETS) continue;
+        if(unlocked(g,i)||g->s.p.research==i)continue;
+        if((i==T_HARVEST||i==T_JETS)&&!g->s.p.studies.running&&
+           !(g->s.p.manifest_kind==MAN_STUDY&&g->s.p.manifest_id==i))continue;
         for (int j=0;j<3;j++) supplies(g,&list,&techs[i].cost[j],1,1,0);
     }
     for (int j=0;j<4;j++) supplies(g,&list,&stages[tier].cost[j],1,1,0);
@@ -504,11 +522,16 @@ static Step instruction(App *a) {
     // Never delay a ready Hub payment or interrupt a running study.
     if(p->tier==1&&!p->research&&unlocked(g,T_LOGISTICS)&&!g->placed[B_ASSEMBLER]&&
        (tech||!afford(g,stage->cost,4,1)))station=g->placed[B_BOILER]?B_ASSEMBLER:B_BOILER;
-    if (p->tier==1 && !station && !tech && !afford(g,stage->cost,4,1)) {
-        if (!unlocked(g,T_BORE)) tech=T_BORE;
-        else if (!g->placed[B_DRILL]) station=B_DRILL;
-        else if (!g->placed[B_BELT]) station=B_BELT;
-        else if (!g->placed[B_CRATE]) station=B_CRATE;
+    // Boreshops are optional. A free-standing belt somewhere else in
+    // the world says nothing about ore production at the delivery site.
+    if(p->tier==1&&!station&&!tech&&!afford(g,stage->cost,4,1)&&!unlocked(g,T_BORE))tech=T_BORE;
+    if(p->studies.running&&(!p->research||p->studies.managed)){
+        if(!g->placed[B_COMPUTER])station=B_COMPUTER;
+        else if(!studies_speed(g)){
+            inspect(a,&s,B_COMPUTER,NULL);
+            snprintf(s.context,sizeof s.context,"Research program  /  %s",techs[tech].name);
+            return s;
+        }
     }
     Stack need = {0};
     const char *goal = stage->name;
@@ -529,12 +552,13 @@ static Step instruction(App *a) {
         } else if (!need.id && tech) {
             int pre = unmet(g, techs[tech].requires);
             if (pre) { tech = pre; continue; }
-            if (tech_tier(tech) && !g->placed[B_LAB]) {
+            bool bench=tech_tier(tech)>0||p->studies.managed||(p->studies.running&&!p->research);
+            if (bench && !g->placed[B_LAB]) {
                 if (!unlocked(g, T_STUDY)) tech = T_STUDY;
                 else station = B_LAB;
                 continue;
             }
-            if (tech_tier(tech) && !first_machine(g,B_LAB)) {
+            if (bench && !first_machine(g,B_LAB)) {
                 s.item=P_KIT0;
                 inspect(a,&s,B_LAB,NULL);
                 break;
@@ -542,22 +566,34 @@ static Step instruction(App *a) {
             const Tech *t = &techs[tech];
             bool busy = p->research == tech;
             goal = t->name;
-            if (!busy) need = missing(g, t->cost, 3, 1);
+            if(!busy){
+                need=missing(g,t->cost,3,1);
+                if(p->studies.running&&(!need.id||need.id==P_BATTERY)){
+                    for(int i=0;i<3;i++){
+                        Stack part=t->cost[i];
+                        if(part.id==P_BATTERY&&automation_stock(g,P_BATTERY)<part.n)
+                            need=(Stack){P_BATTERY,part.n+p->reserve_packs};
+                    }
+                }
+            }
             if (!need.id) {
                 s.kind = busy ? WAIT_TECH : STUDY;
                 s.index = tech;
                 s.item = t->cost[0].id;
                 snprintf(s.title, sizeof s.title, "%s", t->name);
-                if (busy && a->paused)
+                int seconds=research_seconds(g);
+                if(!busy&&p->studies.running)
+                    snprintf(s.hint,sizeof s.hint,"%s",a->paused?"Resume time to start the next study.":"The mainframe starts this study when a bench is free.");
+                else if (busy && a->paused)
                     snprintf(s.hint,sizeof s.hint,"Press %s to resume research.",binding(a,"Pause time"));
                 else if (busy && supply_during_wait(a,&s))
-                    snprintf(s.hint,sizeof s.hint,"%d seconds left. %s",(p->research_left+29)/30,supply_hint(&s));
+                    snprintf(s.hint,sizeof s.hint,"%d seconds left. %s",seconds,supply_hint(&s));
                 else if (busy && unlocked(g,T_LOGISTICS))
                     snprintf(s.hint,sizeof s.hint,"%d seconds left. Press %s to set stock targets while you wait.",
-                             (p->research_left+29)/30,binding(a,"Dispatch"));
+                             seconds,binding(a,"Dispatch"));
                 else if (busy)
                     snprintf(s.hint,sizeof s.hint,"%d seconds left. Press %s to speed up research.",
-                             (p->research_left+29)/30,binding(a,"Faster"));
+                             seconds,binding(a,"Faster"));
                 else if (a->panel==GUIDE)
                     snprintf(s.hint,sizeof s.hint,"%s",t->info);
                 else snprintf(s.hint,sizeof s.hint,"Press %s and choose Start research. It takes %d seconds.",
@@ -896,7 +932,9 @@ static void next_action(App *a,Rect r,int age) {
         break;
     }
     case STUDY: case WAIT_TECH:
-        if (current && s.kind==STUDY && can_research(g,s.index)) {
+        if(current&&g->s.p.studies.running){
+            if(action(a,first,"View program",GOLD,true))study_view(a,s.index);
+        }else if (current && s.kind==STUDY && can_research(g,s.index)) {
             if (action(a,first,"Start research",GOLD,true)) research(g,s.index);
         } else if (action(a,first,"View research",GOLD,true)) pick_tech(a,s.index);
         break;
@@ -954,6 +992,10 @@ static void next_action(App *a,Rect r,int age) {
             if(m<0)open_panel(a,SURVEY);
             else mine_lot(a,guide_mine(g,s.mine,s.item,true),s.item,s.amount);
         }
+    } else if (s.kind==INSPECT&&s.focus>=0&&g->s.buildings[s.focus].network&&!g->s.buildings[s.focus].fraction) {
+        if(button(a,second,"Power forecast",CYAN,false))grid_view(a,s.focus);
+    } else if(s.kind==GATHER&&unlocked(g,T_BORE)&&bore_item(s.item)){
+        if(button(a,second,"Plan steam bore",CYAN,false))bore_view(a,s.item);
     } else if (s.build || s.kind==BUILD_STATION) {
         int k=s.build?s.build:s.index;
         if (button(a,second,s.build?machines[k].name:"Build costs",CYAN,false)) pick_building(a,k);
@@ -992,6 +1034,7 @@ static void next_action(App *a,Rect r,int age) {
 }
 
 void guide_panel(App *a,Rect area) {
+    if(a->sub==8){descent_panel(a,area);return;}
     // Share the workshop lineup with the trip forecast.
     Rect r=chapters(a,area);
     Canvas *c=&a->screen;
@@ -1019,11 +1062,31 @@ void guide_panel(App *a,Rect area) {
     }else text(c,r.x,y,BOLD,16,MUTED,"WORKSHOP");
     int edge=r.x+w;
     if(age==rank_of(a->g)&&!a->g->s.p.sandbox){
+        Game *g=a->g;
+        Rect kit={edge-95,y-4,95,25};
+        if(button(a,kit,"Field kit",BLUE,g->rubble_trip)){a->sub=8;a->scroll=0;return;}
+        if(over(a,kit))tip(a,"Prepare to descend","Compare drill, storage and jet upgrades. Choose what to do when stone fills your pack.");
+        edge-=102;
+        if(unlocked(g,T_ELECTRIC)){
+            Rect program={edge-96,y-4,96,25};
+            if(button(a,program,"Program",CYAN,g->s.p.studies.running)){study_view(a,0);return;}
+            if(over(a,program))tip(a,"Research program","Pay for studies in order. A mainframe needs grid power and a research bench.");
+            edge-=103;
+        }
+        if(unlocked(g,T_BORE)&&edge-r.x>=245){
+            Rect bores={edge-112,y-4,112,25};
+            if(button(a,bores,"Steam bores",GOLD,false)){
+                Id raw=g->s.target_item?g->s.target_item:a->trip_item;
+                bore_view(a,bore_item(raw)?raw:M_CU_ORE);return;
+            }
+            if(over(a,bores))tip(a,"Steam bores","Find a paid bore, belt and crate site near you or collect from connected lines.");
+            edge-=119;
+        }
+        int start=r.x+(age?122:108);
         const int tech[]={T_JETS,T_HARVEST};
         for(int i=0;i<2;i++){
-            int t=tech[i];
-            if(unlocked(a->g,t)||!unlocked(a->g,techs[t].requires[0])||a->g->s.p.research==t)continue;
-            int width=i?115:156;
+            int t=tech[i],width=i?115:156;
+            if(edge-width<start||unlocked(g,t)||!unlocked(g,techs[t].requires[0])||g->s.p.research==t)continue;
             Rect button_rect={edge-width,y-4,width,25};
             if(button(a,button_rect,techs[t].name,BLUE,false)){pick_tech(a,t);return;}
             if(over(a,button_rect))tip(a,"Optional study","%s",techs[t].info);
@@ -1093,7 +1156,11 @@ static void tree(App *a,Rect r) {
     text(c,r.x,r.y+3,BOLD,23,WHITE,ages[a->age]);
     char count[32];
     snprintf(count,sizeof count,"%d / 8 known",known);
-    right_text(c,r.x+r.w,r.y+8,MONO,15,CYAN,count);
+    bool program=!g->s.p.sandbox&&(unlocked(g,T_ELECTRIC)||a->age>=2);
+    right_text(c,r.x+r.w-(program?109:0),r.y+8,MONO,15,CYAN,count);
+    if(program&&button(a,(Rect){r.x+r.w-100,r.y,100,32},"Program",CYAN,g->s.p.studies.running)){
+        study_view(a,a->detail);return;
+    }
     for (int pass=0;pass<2;pass++)
         for (int i=0;i<8;i++) for (int k=0;k<3;k++) {
             int parent=techs[rows[i]].requires[k];
@@ -1200,7 +1267,8 @@ static void research_action(App *a,Rect r,int t) {
     } else if (tech_tier(t)>0 && !first_machine(g,B_LAB)) {
         if (button(a,r,"Build or enable a research bench",GOLD,false)) pick_building(a,B_LAB);
     } else if (p->research==t) {
-        snprintf(title,sizeof title,"Studying   /   %ds left",(p->research_left+29)/30);
+        if(p->studies.managed&&!studies_speed(g))snprintf(title,sizeof title,"Waiting for mainframe power");
+        else snprintf(title,sizeof title,"Studying   /   %ds left",research_seconds(g));
         bar(c,(Rect){r.x,r.y+r.h-6,r.w,6},1-p->research_left/(float)research_cost(g,t),CYAN);
         center(c,(Rect){r.x,r.y,r.w,r.h-6},BOLD,18,BLUE,title);
     } else if (!afford(g,node->cost,3,1)) {
@@ -1219,6 +1287,7 @@ static void research_action(App *a,Rect r,int t) {
 }
 
 void research_panel(App *a,Rect area) {
+    if(a->sub==7){study_panel(a,area);return;}
     Rect r=chapters(a,area);
     Canvas *c=&a->screen;
     Game *g=a->g;
@@ -1233,6 +1302,7 @@ void research_panel(App *a,Rect area) {
     }
     int left=r.w*47/100;
     tree(a,(Rect){r.x,r.y,left,r.h});
+    if(a->sub==7)return;
     r.x+=left+14;
     r.w-=left+14;
     panel_box(c,r,UI_SHEET,UI_EDGE);

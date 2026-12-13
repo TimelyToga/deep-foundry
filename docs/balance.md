@@ -13,7 +13,7 @@ the test must find another way to supply Aether.
 
 ## Measured route
 
-All 64 seeds reached victory with the 545-recipe catalog. On seed 2177,
+All 64 seeds reached victory with the 546-recipe catalog. On seed 2177,
 the route mined 9,789 cells, completed 1,248 orders in 1,798 batches and
 placed 43 buildings, including 24 solar panels. It recorded 150 discoveries.
 Serial fabrication took 49.5 minutes and research took 19.0 minutes.

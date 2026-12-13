@@ -684,6 +684,7 @@ static void bulk(App *a,Rect r,int total){
     }
 }
 void fleet_panel(App *a,Rect area){
+    if(a->sub==8){grid_panel(a,area);return;}
     Fleet *f=monitor(a);if(!f)return;
     Canvas *c=&a->screen;
     if(!a->detail){a->detail=1;f->grid=0;f->stock_item=0;}
@@ -720,7 +721,17 @@ void fleet_panel(App *a,Rect area){
             open_panel(a,SURVEY);return;
         }
     }
-    if(!grid && !a->g->s.p.sandbox && (a->tab==SITES||a->tab==MINES)){
+    if(!grid&&a->tab==GRIDS){
+        extra=145;
+        if(button(a,(Rect){x+w-137,y,137,34},"Forecast",GOLD,false)){grid_view(a,-1);return;}
+    }else if(!grid&&!a->g->s.p.sandbox&&a->tab==MINES){
+        extra=138;
+        if(button(a,(Rect){x+w-130,y,130,34},"Steam bores",GOLD,false)){
+            bore_view(a,M_CU_ORE);
+            if(a->g->placed[B_DRILL]){a->sub=1;a->selected=0;}
+            return;
+        }
+    }else if(!grid && !a->g->s.p.sandbox && a->tab==SITES){
         extra=138;
         if(button(a,(Rect){x+w-130,y,130,34},"U   Supplies",CYAN,false)){
             open_panel(a,SUPPLIES);a->tab=1;return;

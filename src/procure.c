@@ -1,4 +1,5 @@
 #include "procure.h"
+#include "studies.h"
 #include "crown.h"
 #include "port.h"
 #include "dawn.h"
@@ -128,7 +129,7 @@ static int request(Game *g,const SupplyBill *bill,int ri,int missing){
     // already discounts those and the excess from intermediate steps.
     int target=inventory(g,id)+order_pending(g,id)+min_i(missing,batches*r->out.n);
     int jobs=g->s.job_count,credit=p->shipments_left;
-    int status=dispatch_protected(g,(Order){ri,target,0},keep[P_BATTERY]);
+    int status=dispatch_protected(g,(Order){ri,target,0},keep[P_BATTERY],bill->study);
     for(int i=1;i<ITEM_COUNT;i++)p->amount[i]+=keep[i];
     return check_shipment(g,jobs,credit,bill)?D_FULL:status;
 }
@@ -161,9 +162,7 @@ Id check_shipment(Game *g,int jobs,int credit,const SupplyBill *bill){
     return id;
 }
 
-static bool try_product(Game *g,const SupplyBill *bill,Id id,int missing){
-    int *choice=bill->manifest?&g->manifest_recipe:&g->supply_recipe;
-    int *result=bill->manifest?&g->manifest_status:&g->supply_status;
+static bool try_product_for(Game *g,const SupplyBill *bill,Id id,int missing,int *choice,int *result){
     int best=-1;
     // Prefer a direct batch before paying to synthesize ingredients for
     // an alternate route. Use the catalog order to break ties.
@@ -181,6 +180,34 @@ static bool try_product(Game *g,const SupplyBill *bill,Id id,int missing){
         if(status==D_RUNNING||status==D_ASSEMBLER||status==D_FUEL)return true;
     }
     return best>=0;
+}
+
+static bool try_product(Game *g,const SupplyBill *bill,Id id,int missing){
+    int *choice=bill->manifest?&g->manifest_recipe:&g->supply_recipe;
+    int *result=bill->manifest?&g->manifest_status:&g->supply_status;
+    return try_product_for(g,bill,id,missing,choice,result);
+}
+
+int studies_order(Game *g,int tech){
+    // A program can share the Dispatch queue with a manual delivery.
+    // It has no authority to change that delivery or launch a mining crew.
+    SupplyBill bill;
+    g->study_recipe=-1;
+    if(!manifest_bill(g,MAN_STUDY,tech,&bill))return D_IDLE;
+    bill.study=true;
+    bill.manifest=false; // preserve the pilot's reserve, even for a pack in the study bill
+    int status=D_HOLD;
+    for(int i=0;i<bill.count;i++){
+        Id id=bill.ids[i];
+        int n=shortfall(g,&bill,id);
+        if(!n){
+            if(automation_stock(g,id)<bill.need[id]&&status==D_HOLD)status=D_RUNNING;
+            continue;
+        }
+        if(!try_product_for(g,&bill,id,n,&g->study_recipe,&status))continue;
+        if(status==D_RUNNING||status==D_FUEL||status==D_ASSEMBLER)break;
+    }
+    return status;
 }
 
 static int priority_shortfall(Game *g,const SupplyBill *bill,Id id){
