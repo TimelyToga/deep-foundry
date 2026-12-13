@@ -1,146 +1,79 @@
-# TimTech
+# TimTech · Starfall
 
-[![The TimTech trailer: click to watch the video](docs/media/timtech-trailer-preview.webp)](docs/media/timtech-trailer.mp4)
+![The landing site on Nacre](docs/starfall/title.png)
 
-[Watch the trailer (46 seconds, 1080p, 60 fps)](docs/media/timtech-trailer.mp4). All shots are recorded from the game with `make trailer`.
+A side-view factory game in a falling-sand world. You land beside a broken Hub with a drill, a jetpack and 32 pieces of wood. Repair the ship, follow the second pilot's signal into the planet, and build a factory that can supply an orbital shipyard.
 
-A 2D side-view factory game in a world where every cell moves. Sand falls, water flows, fire burns and metal melts, as in Noita. On top of that you build a factory and work through a long production tree, as in Factorio and GregTech.
+The C11 version builds with Make. The [original project](classic/README.md) is preserved separately. Its saves use a different format.
 
-Written in Rust with wgpu and egui.
+## Play
 
-## Influences
+On a Mac with the development libraries installed, run `make app` and open `build/TimTech.app`. The app contains its fonts, sprite sheet and libraries. The first build needs Clang, Make, pkg-config, SDL2, FreeType, libpng and zlib. On macOS with the command line tools, `brew install pkgconf sdl2 freetype libpng` provides the other dependencies.
 
-TimTech takes ideas from these games:
+- **New expedition** starts the campaign. Walk left to the red clay under the tree. Hold the left mouse button to dig. Press **G** to act on the next instruction. **Warm clay** is the first study.
+- **Sandbox** offers the generated planet, a flat platform or empty space. Press **X** for 437 paintable materials. Build a vessel, pour molten metal, add a cooling loop or wire a gate.
+- **Laboratory** opens eight editable particle experiments and two factories. Try **The Copper Twins** to compare cooling rates or **Solar mine** to inspect a working 237-site factory.
 
-- **GregTech: New Horizons** (a Minecraft modpack). A long production tree with many tiers. Each tier needs parts from the tier before it. Machines have voltage tiers, and a machine explodes if its voltage is too high. The name TimTech follows the GregTech pattern: GregTech is named after its author, Greg.
-- **Factorio.** Belts, arms that move items, ghosts for buildings that are not built yet, research, and windows for the character, crafting and buildings. Factories run without the player.
-- **Terraria.** A 2D side view. A small character who digs down through layers of the world. Caves, and deeper layers with harder stone, better ores and more danger.
-- **Sandustry.** A factory game in a falling-sand world. The machines work with the real sand, water and heat of the world.
+![The two copper casting experiments](docs/starfall/lab2.png)
 
-![A generated world](docs/screenshots/world_wide.jpg)
+## Building at scale
 
-## Overview
+The first age teaches firing, smelting and casting. Steam opens the first production lines. Industrial power, chemistry and electronics lead to field construction, fusion, fold gates and the shipyard. The campaign has eight Hub deliveries, a 64-node technology tree including the starting node, 545 recipes and 52 building types. Sending the signal unlocks four sets of sixteen orbital modules.
 
-You are a small robot at a broken Hub. You dig material into your tanks, craft your first tools and buildings, and repair the Hub stage by stage. Each tier opens new machines: fire and clay first, then bronze, then steam and automation, then electric power.
+- **G** shows the next paid step. **C** can queue an entire chain. The queue reserves inputs, uses available machines and returns unused materials on cancellation.
+- **L** opens ten reusable layouts plus your saved designs. Placed plans need parts. Upgrades cost additional plates. A blueprint transfers settings and starts with empty tanks.
+- **J** sets stock targets and tracks eight optional factory projects. Restocking needs a steam assembler, working stations, materials and shipping fuel.
+- **N** shows production, blocked machines and power networks. Select a region on **M** to manage part of the fleet. Set drill filters and upgrade or pause groups.
+- **O** launches orbital modules after the Hub receives a reply. They improve solar output at night, bore reach, storage, construction range and station speed.
 
-The machines work with the real cells of the world. A kiln is a room of brick walls with a real fire inside. The room temperature comes from the burning cells. A crucible on a campfire smelts ore and pours the molten metal into a mold. Ore falls into a hopper, moves on a belt and is washed with real water. In Tier 1, steam drills, arms, steam furnaces and assemblers run whole production lines with no work from you.
+[First repair and production recipes](docs/economy.md) · [Machine layouts and logistics](docs/automation.md) · [Campaign balance tests](docs/balance.md)
 
-## Features
+![Sixteen working bores feeding two wire lines](docs/starfall/mine.png)
 
-- **Cell simulation**
-  - Powders, liquids, gases and fire.
-  - Heat flow, melting, boiling and freezing.
-  - Reactions and burning.
-  - Explosions.
-  - Liquids that splash and settle flat.
-  - Parallel chunk update. Chunks with no change sleep.
-- **Endless world**
-  - The world has no end to the left or right.
-  - Chunks are made when you need them and dropped when you leave.
-  - Saves keep only the chunks that changed.
-  - A world generator makes the surface, biomes, trees, lakes, ore veins and caves.
-  - The start area has woods, clay, copper ore, two tin ore beds, coal, and shallow iron ore and limestone for Tier 1, with free flat ground right of the Hub to build on.
-  - The deep: caverns lit by glow moss (some with a lake and a rich ore deposit in a wall), crystal geodes and gold in the granite (from 1800 cells down), and lava chambers in the basalt (from 3600 cells down). The first cave is about 40 tiles under the flat ground right of the Hub.
-- **The robot**
-  - Walk, jump and fly with a jetpack.
-  - Dig material into tanks.
-  - Choose per material if the robot keeps it or drops it.
-  - Spray material out.
-  - Scan to discover materials.
-- **Construction**
-  - Place buildings as ghosts that show their ports.
-  - Drag lines, rotate, copy (pipette), undo and redo.
-  - Remove buildings by dragging.
-  - A hover box shows what is under the mouse.
-- **Factory**
-  - Hand crafting and a workbench.
-  - Crates, barrels, hoppers and belts. Belts move powder and parts. Sorters and splitters route powder.
-  - Room machines: kiln, coke oven and blast furnace.
-  - Crucible, bellows and casting molds: the crucible pours into a mold, and the mold puts the plates into a crate.
-  - Stamp mill and sluice.
-  - Boiler, pipes and steam machines.
-  - Automation (Tier 1): arms that move items between buildings (with a filter), the steam assembler, the steam furnace, the steam drill, the steam blower for the blast furnace, iron crates.
-  - Electric power (Tier 2): steam turbines, copper cables and power networks; the macerator, electric furnace, electric assembler, electric drill and fast arm. Too little power slows every machine on the network. Batteries store power.
-  - The deep: moss lanterns and crystal lamps light caves; steel and hard drill heads dig granite and basalt; gold smelts into plates and wire for circuits; batteries need circuits.
-  - Factories keep running when you walk away.
-- **Progression**
-  - Research in labs.
-  - Hub repair stages and milestones.
-  - Material discovery.
-  - A guide that always shows the next goal.
-  - Every Tier 0 goal, up to the first Hub repair, has a test that plays it with real player input in the generated world. Tier 1 and Tier 2 have the same test (with the parts of the earlier tier given at its start).
-- **Interface**
-  - Factorio-style windows: character, crafting, buildings and research.
-  - Pause, save and load menus.
-- **Keys**
-  - All keys can be changed in Settings.
-  - By default, keys match by position on the keyboard, so movement also works on Dvorak and AZERTY.
-- **Look**
-  - Pixel-art robot with animations.
-  - Light from hot and glowing cells.
-  - Debug views for chunks, heat and the grid.
+## Controls
 
-## Planned features
+| Input | Action |
+| --- | --- |
+| A / D, W or Space, S | Walk, fly, descend. Move the camera in Sandbox |
+| Left / right mouse | Drill or use a tool, spray or erase. Select a machine to inspect it |
+| Wheel / Shift + wheel | Zoom / change brush size |
+| Middle drag | Pan. Move to resume following the robot |
+| E / C / B | Pack, fabrication, construction |
+| G / T | Guide and research |
+| F / Q / R | Inspect, pick a tool, rotate |
+| 1–0 / Backspace | Select a shortcut / dismantle |
+| M / N / J | Survey and waypoints, fleet, dispatch |
+| L / Ctrl+C / Ctrl+V | Blueprints, select an area, stamp |
+| Ctrl+Z / Ctrl+Y | Undo / redo construction or sandbox edits |
+| Alt / Tab / H | Show directions, cycle overlays, toggle the grid |
+| Home | Recall to Hub. Research fold gates for travel to marks |
+| P / period / − / + | Pause, step, slow down, speed up |
+| F1 / F2 / F3 / F11 | Help, hide UI, performance counters, fullscreen |
+| F5 / F9 / Esc | Save, load, close panel or pause |
 
-- Belt lifts.
-- Building sprites (now buildings are blocks of their material with an outline and a faint icon).
-- Blueprints, and ghosts that wait for items.
-- MV machines (Tier 3 and later).
-- Deeper world layers, with more ores and hazards.
-- Sound.
+Command also works for the Ctrl shortcuts on macOS. Main controls can be rebound in Settings. Expedition, Sandbox and Laboratory have independent autosaves. Use **Esc → Save world** for one of four manual slots. Autosaves run every 90 seconds of simulation time and on normal exit. On macOS, saves and blueprints live in `~/Library/Application Support/TimTech/Starfall/`.
 
-## Screenshots
+![A view of the deep deposits and a buried station](docs/starfall/core.png)
 
-| | |
-|---|---|
-| ![The start in a generated world](docs/screenshots/world_gen.jpg) | ![A kiln room that fires clay bricks](docs/screenshots/kiln.jpg) |
-| The start, with the guide | A kiln room that fires clay bricks |
-| ![The smelting site](docs/screenshots/smelter.jpg) | ![An automated line](docs/screenshots/automation.jpg) |
-| Tier 0: a crucible on a campfire pours copper into a mold | Tier 1: a steam drill, arms, a steam furnace, a mold, a gear assembler and gears on a belt |
-| ![A steam crusher](docs/screenshots/steam_line.jpg) | ![The robot's animations](tools/sprites/robot_preview.png) |
-| A steam crusher at work | The robot's animations |
-| ![The cave under the start area](docs/screenshots/cave.jpg) | |
-| The cave under the start area: glow moss, two moss lanterns and a crystal lamp | |
+## Simulation
 
-## Run
+The world generates from a seed as you travel in either direction and in depth. Coordinates use 64-bit integers with a practical boundary near ±2⁴⁸ cells. Changes persist in 64 × 64 cell pages. Active blocks around the camera, the robot and interacting machines simulate at 30 Hz. Distant loose particles sleep, while factory production, power and transport continue. The building limit is 65,536 sites per world.
 
-You need Rust 1.98 or newer ([rustup.rs](https://rustup.rs)). The game is tested on macOS.
+The material library covers solids, powders, liquids, gases and energy. It includes ore, concentrate, dust, ingot, melt and vapor forms, living colonies, photons, electrical components and fields. Heat, contact, gravity, pressure, density and charge affect the same editable cells used in the experiments.
 
-```
-git clone <this repository>
-cd deep-foundry
-cargo run --release -p timtech
+## Build and check
+
+```sh
+make
+make run
+make verify
+make balance
+TIMTECH_SWEEP=1 make balance
+make bench
+make sanitize
+make screenshots
 ```
 
-New games use the world generator. The small demo world (a test world) is still there:
+`make verify` runs the engine tests, synthetic input checks and hidden SDL loops. `make bench` measures simulation and CPU rendering without display presentation or audio. The 20,000-site stress fixture uses real ore, steam, generation and transport with simplified machine footprints. The solar mine uses all building footprints.
 
-```
-cargo run --release -p timtech -- --world demo
-```
-
-Default keys (by key position; change them in Settings > Controls):
-
-| Key | Action |
-|---|---|
-| A / D, or the arrow keys | Walk |
-| W, Up or Space | Jump; hold to fly |
-| Left mouse | Dig |
-| Right mouse | Spray the chosen tank |
-| E | Character and crafting |
-| G | Guide |
-| T | Research |
-| F | Scan |
-| R | Rotate |
-| Q | Copy the building under the mouse |
-| Ctrl+Z / Ctrl+Y | Undo / redo |
-| F3 | Debug window |
-| F4 / F5 / F6 | Debug views: chunks, heat, grid |
-
-Tests:
-
-```
-cargo test --workspace
-cargo run --release -p foundry_headless -- test
-```
-
-More options (screenshots, benchmarks, test scenes) are in [crates/game/README.md](crates/game/README.md) and [crates/headless/README.md](crates/headless/README.md). The design documents are in [docs/design](docs/design/README.md).
+For a specific world use `build/timtech --play --seed 2177`. For the mine use `build/timtech --lab 9`. Capture a native frame with `build/timtech --capture guide guide.png`. Diagnostics run in an isolated temporary save folder.

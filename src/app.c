@@ -1,0 +1,251 @@
+#define _DARWIN_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#include "app.h"
+#include <sys/stat.h>
+#include <errno.h>
+
+static void reset_bar(App *a,bool sandbox){
+    static const Shortcut field[10]={
+        {DRILL,0},{PAINT,M_WOOD},{BUILD,B_BELT},{BUILD,B_CRATE},{BUILD,B_KILN},{BUILD,B_SMELTER},
+        {BUILD,B_HOPPER},{BUILD,B_ARM},{SCAN,0},{REMOVE,0}};
+    static const Shortcut palette[10]={
+        {PAINT,M_SAND},{PAINT,M_WATER},{PAINT,M_LAVA},{PAINT,M_GLASS},{PAINT,M_SEED},
+        {PAINT,M_FIRE},{PAINT,M_CELL},{PAINT,M_WIRE},{PAINT,M_LAMP},{DRILL,0}};
+    memcpy(a->bar,sandbox?palette:field,sizeof(a->bar));
+    a->hotkey=0;
+}
+void assign_shortcut(App *a,int slot,int tool,int id){
+    if(slot<0||slot>=POINTS||tool<0||tool>=TOOL_COUNT)return;
+    if(tool==BUILD&&(id<=0||id>=B_COUNT))return;
+    if(tool==PAINT&&(id<=M_FRAME||id>=MAT_COUNT))return;
+    a->bar[slot]=(Shortcut){tool,id};
+}
+static void reset_view(App *a){
+    a->speed=1;a->paused=false;a->step=false;a->accum=0;a->overlay=NORMAL;
+    a->ui_off=false;a->page=RUNNING;a->panel=CLOSED;a->bind=-1;a->selection=0;
+    a->grid=a->prefs.grid;a->started=true;a->editing=false;a->dragging=false;a->erasing=false;
+    a->shape=ROUND;a->dir=0;a->lab=a->g->s.p.scenario;
+    a->cam=(Camera){.zoom=a->prefs.zoom,.x=24,.y=-13};
+    a->kind=B_BELT;a->material=a->g->s.p.sandbox?M_SAND:M_WOOD;
+    a->radius=a->g->s.p.sandbox?5:3;a->tool=a->g->s.p.sandbox?PAINT:DRILL;
+    a->seen_stage=rank_of(a->g);a->transition=0;
+    a->last_saved=a->g->s.p.elapsed;
+    a->in.consumed=true;
+    reset_bar(a,a->g->s.p.sandbox);
+    industry_reset(a);
+}
+void new_game(App *a,uint32_t seed,bool sandbox,int terrain,int lab_id){
+    editor_destroy(a);fleet_destroy(a);
+    game_free(a->g);game_init(a->g,seed,terrain,sandbox);
+    a->g->silent=a->headless;
+    a->g->s.p.scenario=lab_id;
+    reset_view(a);
+    a->seed=a->g->w.seed;
+    if(lab_id>=0&&lab_id<8){
+        lab(a->g,lab_id);
+        a->cam.x=a->cam.y=0;
+        a->cam.zoom=bound(min_i(a->screen.w/392,a->screen.h/226),1,6);
+        a->material=lab_materials[lab_id];a->radius=2;
+        assign_shortcut(a,0,PAINT,a->material);
+    }else if(lab_id==8){
+        starter_line(a->g,-112,64);
+        a->cam.x=0;a->cam.y=16;
+        a->cam.zoom=bound(min_i(a->screen.w/330,a->screen.h/204),2,6);
+        a->kind=B_BELT;
+    }else if(lab_id==9){
+        mining_field(a->g,-384,64);
+        a->cam.x=0;a->cam.y=16;
+        a->cam.zoom=bound((a->screen.w+96)/780,1,5);
+    }else if(terrain==FLAT){a->cam.x=0;a->cam.y=22;}
+    else if(terrain==EMPTY){a->cam.x=a->cam.y=0;}
+    a->slot=lab_id>=0?LAB_AUTO:sandbox?1:0;
+    a->g->s.bot.x=sandbox?a->cam.x:38;a->g->s.bot.y=sandbox?a->cam.y:0;
+    if(sandbox)a->cam.detached=true;
+    a->g->silent=a->headless;
+    memset(a->g->log,0,sizeof(a->g->log));
+}
+void restart_lab(App *a){
+    if(a->g->s.p.sandbox&&a->lab>=0)new_game(a,a->seed,true,a->g->w.terrain,a->lab);
+}
+void open_panel(App *a,Panel panel){
+    a->previous=a->panel;
+    a->panel=panel;
+    a->editing=false;a->dragging=false;a->erasing=false;
+    a->search[0]=0;a->scroll=a->tab=a->sub=a->modal=a->focus=a->filter=a->selected=0;
+    a->detail=panel==RESEARCH?-1:0;
+    a->age=rank_of(a->g);a->recipe=-1;a->qty=1;
+    if(panel==DISPATCHER){
+        a->tab=!a->g->s.p.sandbox&&!order_limit(a->g)?1:0;
+        a->detail=a->tab?rank_of(a->g):0;
+        if(!a->tab&&!a->g->s.p.order_count)a->sub=1;
+        if(!a->tab&&a->g->s.p.order_count){
+            a->recipe=a->g->s.p.orders[0].recipe;
+            a->qty=a->g->s.p.orders[0].target;
+        }
+    }
+    a->in.consumed=true;
+    industry_reset(a);
+}
+void pick_item(App *a,Id id){
+    if(id<=M_FRAME||id>=ITEM_COUNT)return;
+    open_panel(a,PACK);a->detail=id;
+}
+void pick_building(App *a,int k){open_panel(a,CONSTRUCT);a->detail=k;}
+void pick_recipe(App *a,int r){open_panel(a,FABRICATE);a->recipe=r;}
+void pick_tech(App *a,int t){open_panel(a,RESEARCH);a->age=t/8;a->detail=t;}
+void select_tool(App *a,int tool,int id){
+    if(tool<0||tool>=TOOL_COUNT)return;
+    if(!a->g->s.p.sandbox&&(tool==HEAT||tool==CHILL||tool==WIND))return;
+    if(tool==BUILD&&id>0&&id<B_COUNT){
+        if(!unlocked(a->g,machines[id].tech)){
+            notice(a->g,GOLD,"Research %s first",techs[machines[id].tech].name);
+            pick_tech(a,machines[id].tech);return;
+        }
+        a->kind=id;
+    }
+    if(tool==PAINT&&id>M_FRAME&&id<MAT_COUNT)a->material=id;
+    if(tool==PASTE)a->dir=0;
+    a->tool=(Tool)tool;a->hotkey=-1;
+    for(int j=0;j<POINTS;j++)if(a->bar[j].tool==tool&&a->bar[j].id==id){a->hotkey=j;break;}
+    open_panel(a,CLOSED);
+}
+bool check_range(App *a,Pos x,Pos y){
+    return a->g->s.p.sandbox || hypot((double)x-a->g->s.bot.x,(double)y-a->g->s.bot.y+8)<=reach(a->g);
+}
+int brush_limit(App *a){
+    Game *g=a->g;
+    return g->s.p.sandbox?24:3+2*unlocked(g,T_HARVEST)+3*unlocked(g,T_BORE)+4*unlocked(g,T_DRONES);
+}
+void focus_camera(App *a,Pos x,Pos y){
+    a->cam.detached=true;
+    a->cam.x=clamp(x,-LIMIT+8192,LIMIT-8192);
+    a->cam.y=clamp(y,-LIMIT+8192,LIMIT-8192);
+    if(a->g->s.p.sandbox){a->g->s.bot.x=a->cam.x;a->g->s.bot.y=a->cam.y;}
+}
+static void slotpath(App *a,int idx,char *path,const char *ext){
+    snprintf(path,4096,"%s/world-%d.%s",a->folder,idx,ext);
+}
+void read_slots(App *a){
+    char path[4096];a->last_slot=-1;
+    int64_t latest=0;
+    for(int j=0;j<SLOTS;j++){
+        Slot *s=&a->slots[j];
+        *s=(Slot){0};
+        slotpath(a,j,path,"timtech");struct stat st;
+        if(stat(path,&st)!=0||!st.st_size)continue;
+        #ifdef __APPLE__
+        int64_t stamp=(int64_t)st.st_mtimespec.tv_sec*1000000000+st.st_mtimespec.tv_nsec;
+        #else
+        int64_t stamp=(int64_t)st.st_mtim.tv_sec*1000000000+st.st_mtim.tv_nsec;
+        #endif
+        if(stamp>=latest){latest=stamp;a->last_slot=j;}
+        slotpath(a,j,path,"info");
+        FILE *f=fopen(path,"rb");
+        if(f){
+            if(fread(s,sizeof(Slot),1,f)!=1)*s=(Slot){0};
+            fclose(f);s->name[sizeof(s->name)-1]=0;
+        }
+        s->present=true;
+        if(s->tier<0||s->tier>=TIERS)s->tier=0;
+        if(!s->name[0])strcpy(s->name,"Saved world");
+    }
+}
+bool save_slot(App *a,int idx){
+    if(idx<0||idx>=SLOTS||!a->started||!a->folder[0])return false;
+    Game *g=a->g;Progress *p=&g->s.p;
+    char path[4096];slotpath(a,idx,path,"timtech");
+    p->cam_x=(Pos)a->cam.x;p->cam_y=(Pos)a->cam.y;p->cam_zoom=a->cam.zoom;
+    for(int i=0;i<POINTS;i++){p->hot_type[i]=a->bar[i].tool;p->hot_id[i]=a->bar[i].id;}
+    if(g->w.io_error||!save_game(g,path)){
+        notice(g,RED,"Save failed. Your last file has been kept.");a->alert=240;return false;
+    }
+    Slot *s=&a->slots[idx];
+    *s=(Slot){.present=true,.tier=p->tier,.kind=p->sandbox,.seed=g->w.seed,.played=p->elapsed};
+    const char *name=a->lab>=0&&a->lab<8?lab_names[a->lab]:a->lab==8?"Copper line":a->lab==9?"Solar mine":p->sandbox?"Sandbox":stages[p->tier].name;
+    snprintf(s->name,sizeof(s->name),"%s",name);
+    slotpath(a,idx,path,"info");
+    FILE *f=fopen(path,"wb");if(f){fwrite(s,sizeof(*s),1,f);fclose(f);}
+    a->last_slot=idx;a->last_saved=p->elapsed;a->notify=95;
+    return true;
+}
+bool load_slot(App *a,int idx){
+    if(idx<0||idx>=SLOTS||!a->slots[idx].present)return false;
+    char path[4096];slotpath(a,idx,path,"timtech");
+    if(!load_game(a->g,path)){a->alert=200;return false;}
+    a->g->silent=a->headless;
+    editor_destroy(a);fleet_destroy(a);
+    reset_view(a);
+    Progress *p=&a->g->s.p;
+    a->cam.zoom=bound(p->cam_zoom,1,9);
+    a->cam.x=clamp(p->cam_x,-LIMIT+8192,LIMIT-8192);a->cam.y=clamp(p->cam_y,-LIMIT+8192,LIMIT-8192);
+    a->cam.detached=p->sandbox;
+    a->lab=bound(p->scenario,-1,9);a->seed=a->g->w.seed;
+    for(int i=0;i<POINTS;i++)assign_shortcut(a,i,p->hot_type[i],p->hot_id[i]);
+    a->slot=a->lab>=0?LAB_AUTO:p->sandbox?1:0;a->last_slot=idx;
+    notice(a->g,CYAN,"World restored");return true;
+}
+void push_page(App *a,Page page){
+    a->selection=0;a->back=a->page;a->page=page;a->editing=false;a->bind=-1;a->confirm=0;
+    a->in.consumed=true;a->in.ui=true;
+}
+void leave_menu(App *a){
+    if(a->page==PAUSE||a->page==ENDING)a->page=RUNNING;
+    else if(a->page==START){return;}
+    else a->page=a->back;
+    a->in.consumed=true;a->editing=false;a->selection=0;a->bind=-1;
+}
+static void menu_world(App *a){
+    editor_destroy(a);fleet_destroy(a);
+    game_free(a->g);game_init(a->g,2177,PLANET,false);
+    a->g->silent=true;
+    a->page=START;a->panel=CLOSED;a->started=false;
+    a->cam=(Camera){.x=-38,.y=-12,.zoom=bound((a->screen.w+232)/480,2,5)};
+    a->seed=2177;a->selection=0;a->lab=-1;a->overlay=NORMAL;a->grid=false;a->ui_off=false;
+    a->tool=DRILL;a->bind=-1;a->in.consumed=true;a->notify=0;
+}
+void exit_to_title(App *a){
+    if(a->started&&a->prefs.auto_save&&!save_slot(a,a->slot))return;
+    menu_world(a);read_slots(a);
+}
+void save_and_exit(App *a){
+    if(a->started&&a->prefs.auto_save&&!save_slot(a,a->slot)){push_page(a,PAUSE);return;}
+    a->quit=true;
+}
+void resize_screen(App *a,int w,int h){
+    if(w==a->screen.w&&h==a->screen.h)return;
+    dispose(&a->screen);a->screen=canvas(w,h);
+}
+void write_config(App *a){
+    if(a->headless||!a->folder[0])return;
+    char path[4096];snprintf(path,sizeof(path),"%s/options.bin",a->folder);
+    FILE *f=fopen(path,"wb");if(!f)return;
+    fwrite("TT04",4,1,f);fwrite(&a->prefs,sizeof(Settings),1,f);fclose(f);
+}
+void setup(App *a,const char *assets,const char *folder,int w,int h){
+    a->g=calloc(1,sizeof(Game));if(!a->g)abort();
+    snprintf(a->assets,sizeof(a->assets),"%s",assets);
+    snprintf(a->folder,sizeof(a->folder),"%s",folder?folder:"");
+    a->prefs=(Settings){.volume=.62f,.music=.58f,.sfx=.75f,.vsync=true,.auto_save=true,.tips=true,.zoom=3};
+    reset_keys(a);
+    if(a->folder[0]){
+        char path[4096],magic[4];snprintf(path,sizeof(path),"%s/options.bin",a->folder);
+        FILE *f=fopen(path,"rb");
+        if(f){
+            Settings s;
+            if(fread(magic,4,1,f)==1&&!memcmp(magic,"TT04",4)&&fread(&s,sizeof(s),1,f)==1&&s.zoom>=1&&s.zoom<=9&&
+               s.volume>=0&&s.volume<=1&&s.music>=0&&s.music<=1&&s.sfx>=0&&s.sfx<=1){
+                bool valid=true;
+                for(int i=0;i<settings_key_count();i++)if(s.keys[i]<=0||s.keys[i]>=SDL_NUM_SCANCODES)valid=false;
+                if(valid)a->prefs=s;
+            }
+            fclose(f);
+        }
+    }
+    resize_screen(a,w,h);
+    if(!fonts_init(a->assets))exit(1);
+    read_slots(a);menu_world(a);
+}
+void teardown(App *a){
+    industry_destroy(a);fleet_destroy(a);editor_destroy(a);painter_destroy(a);dispose(&a->screen);
+    game_free(a->g);free(a->g);fonts_close();
+}

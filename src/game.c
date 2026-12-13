@@ -1,0 +1,523 @@
+#include "game.h"
+#include "sound.h"
+#include <stdarg.h>
+
+void notice(Game *g,Color color,const char *fmt,...){
+    if(g->silent)return;
+    char buf[sizeof(g->log[0].text)];
+    va_list args;va_start(args,fmt);vsnprintf(buf,sizeof(buf),fmt,args);va_end(args);
+    if(strcmp(g->log[0].text,buf)){
+        memmove(g->log+1,g->log,sizeof(Log)*(LOG_N-1));
+        snprintf(g->log[0].text,sizeof(g->log[0].text),"%s",buf);
+    }
+    g->log[0].color=color;
+    g->log[0].ticks=104;
+}
+void effect(Game *g,double x,double y,float vx,float vy,int ticks,Color color,int kind){
+    if(g->silent)return;
+    g->fx[g->fx_head]=(Fx){x,y,vx,vy,(float)ticks,(float)ticks,color,kind};
+    g->fx_head=(g->fx_head+1)%MAX_FX;
+}
+void chime(Game *g,int event){if(!g->silent)sound_play(event,0);}
+void game_init(Game *g,uint32_t seed,int terrain,bool sandbox){
+    memset(g,0,sizeof(*g));
+    world_init(&g->w,seed,terrain);define_catalog();
+    g->s.p.tech[T_FREE]=true;g->s.p.sandbox=sandbox;g->w.creative=sandbox;
+    g->s.p.scenario=-1;
+    if(sandbox){
+        g->s.p.tier=TIERS-1;
+        memset(g->s.p.tech,1,sizeof(g->s.p.tech));
+    }else{
+        g->s.p.amount[M_WOOD]=32;
+    }
+    g->s.bot=(Robot){.x=38,.y=terrain==FLAT?64:0,.hp=100,.jet=100,.facing=1,.grounded=1};
+    g->power_dirty=true;
+    g->focus_rx=340;g->focus_ry=213;
+}
+void game_free(Game *g){factory_free(g);world_free(&g->w);}
+float sky_daylight(uint32_t tick){
+    return (float)fmax(0,cos((tick%10800)/10800.*6.28318530718));
+}
+int storage_capacity(Game *g,Id id){
+    if(g->s.p.sandbox)return 100000000;
+    int scale=1+unlocked(g,T_HARVEST)+2*unlocked(g,T_LOGISTICS)+4*unlocked(g,T_NETWORK)
+              +8*unlocked(g,T_DRONES)+16*unlocked(g,T_QUANTUM);
+    if(project_done(g,6))scale*=2;
+    int64_t bank=(id<MAT_COUNT?512:128)+(int64_t)g->placed[B_CRATE]*(project_done(g,0)?512:256)+(int64_t)g->placed[B_DEPOT]*1024;
+    return (int)fmin(100000000,bank*scale*(1LL+g->s.p.orbital[2]));
+}
+int free_space(Game *g,Id id){
+    int space=storage_capacity(g,id)-inventory(g,id);
+    // Reserved materials still need room if their job is cancelled.
+    for(int i=0;i<g->s.job_count;i++)space-=g->s.jobs[i].held[id];
+    return max_i(0,space);
+}
+int reach(Game *g){
+    return g->s.p.sandbox?8192:116+24*unlocked(g,T_HARVEST)+45*unlocked(g,T_NETWORK)+170*unlocked(g,T_DRONES)+340*unlocked(g,T_FIELD)+96*g->s.p.orbital[2]+64*project_done(g,1);
+}
+static bool clear_robot(World *w,double x,double y);
+bool travel(Game *g,Pos x,Pos y){
+    Progress *p=&g->s.p;
+    if(llabs(x)>LIMIT-8192||llabs(y)>LIMIT-8192)return false;
+    if(!p->sandbox){
+        bool home=x==38&&y==0;
+        if(!home&&!unlocked(g,T_TELEPORT)){notice(g,0xf6b56e,"Research fold gates to travel to marks");return false;}
+        if(!clear_robot(&g->w,x,y)){
+            int lift=1;while(lift<=96&&!clear_robot(&g->w,x,y-lift))++lift;
+            if(lift>96){notice(g,0xff9167,"Landing zone blocked");return false;}
+            y-=lift;
+        }
+        if(p->transport_cooldown>0){notice(g,0xf6b56e,"Drive charging - %ds",(p->transport_cooldown+29)/30);return false;}
+        if(!home){
+            if(!p->fold_charge&&!inventory(g,P_BATTERY)){notice(g,0xf6b56e,"A fold jump needs a cell pack");return false;}
+            if(!p->fold_charge){
+                p->amount[P_BATTERY]--;
+                p->fold_charge=project_done(g,5)?4:1;
+            }
+            p->fold_charge--;
+        }
+        p->transport_cooldown=unlocked(g,T_TELEPORT)?240:project_done(g,2)?300:900;
+    }
+    warp(g,x,y);
+    if(!p->sandbox)g->s.bot.jet=0;
+    return true;
+}
+void warp(Game *g,Pos x,Pos y){
+    if(llabs(x)>LIMIT-8192||llabs(y)>LIMIT-8192)return;
+    Robot *b=&g->s.bot;
+    burst(&g->w,(Pos)b->x,(Pos)b->y-6,13,0x7fffee);
+    b->x=(double)x;b->y=(double)y;b->vx=b->vy=0;b->jet=100;
+    b->damage=0;
+    ++g->s.p.dives;
+    chime(g,SND_WARP);
+    for(int j=0;j<42;j++){
+        double a=j*6.283185/42;
+        effect(g,x,y-8,2*cos(a),2*sin(a),17,0x67f4ea,0);
+    }
+}
+
+static unsigned bucket(Pos x,Pos y){return hash2(x/TILE,y/TILE,101)&(SITE_BUCKETS-1);}
+static void index_site(Game *g,int i){
+    Building *b=&g->s.buildings[i];
+    int *head=&g->site_head[bucket(b->x,b->y)];
+    g->site_next[i]=*head;*head=i+1;
+}
+static void unindex(Game *g,Building *b){
+    int *link=&g->site_head[bucket(b->x,b->y)];
+    int index=(int)(b-g->s.buildings);
+    while(*link&&*link!=index+1)link=&g->site_next[*link-1];
+    if(*link)*link=g->site_next[index];
+    g->free_hint=min_i(g->free_hint,index);
+    if(!b->ghost)g->placed[b->kind]--;
+}
+void rebuild_sites(Game *g){
+    memset(g->site_head,0,sizeof(g->site_head));
+    memset(g->placed,0,sizeof(g->placed));
+    g->free_hint=g->s.used;
+    for(int i=0;i<g->s.used;i++){
+        Building *b=&g->s.buildings[i];
+        if(!b->kind){g->free_hint=min_i(g->free_hint,i);continue;}
+        index_site(g,i);if(!b->ghost)g->placed[b->kind]++;
+    }
+    g->power_dirty=true;
+}
+Building *building_at(Game *g,Pos x,Pos y){
+    x=snap(x);y=snap(y);
+    for(int link=g->site_head[bucket(x,y)];link;link=g->site_next[link-1]){
+        Building *b=&g->s.buildings[link-1];
+        if(b->x==x&&b->y==y)return b;
+    }
+    return NULL;
+}
+Building *first_machine(Game *g,int kind){
+    for(int i=0;i<g->s.used;i++){
+        Building *b=&g->s.buildings[i];
+        if(b->kind==kind&&!b->ghost&&!b->disabled)return b;
+    }
+    return NULL;
+}
+static const char *footprint(Game *g,int kind,Pos x,Pos y){
+    if(kind<=B_NONE||kind>=B_COUNT)return "Select a machine";
+    if(llabs(x)>LIMIT-8192||llabs(y)>LIMIT-8192)return "Beyond survey range";
+    if(!unlocked(g,machines[kind].tech))return "Research required";
+    if(g->w.terrain==PLANET&&x>=-32&&x<32&&y>=-48&&y<0)return "Hub clearance";
+    if(!g->s.p.sandbox){
+        for(int j=0;j<TILE;j++)for(int i=0;i<TILE;i++){
+            Id id=matter(&g->w,x+i,y+j);
+            if(id && !diggable(id,rank_of(g)))return "A harder drill is needed";
+            if((rigid(id)&&!has(id,PLANT))||id==M_WOOD||id==M_RESIN_WOOD||loose(id))return "Dig a clear 16 x 16 site first";
+        }
+    }
+    return NULL;
+}
+const char *can_build(Game *g,int kind,Pos x,Pos y){
+    x=snap(x);y=snap(y);
+    if(building_at(g,x,y))return "Occupied";
+    const char *error=footprint(g,kind,x,y);
+    if(error)return error;
+    if(!g->s.p.sandbox&&!afford(g,machines[kind].cost,3,1))return "Plan only - missing parts";
+    return NULL;
+}
+static bool mine_cell(Game *g,Id raw){
+    if(g->s.p.sandbox)return true;
+    if(!raw||raw==M_FRAME)return false;
+    Id item=mined(raw);
+    if(!free_space(g,item)){
+        if(!g->full_warning){notice(g,0xffc575,"%s storage full. Build a crate or clear space in Pack.",name_of(item));g->full_warning=180;}
+        return false;
+    }
+    gain(g,item,1);
+    ++g->s.p.harvested[item];
+    return true;
+}
+static void materialize(Game *g,Building *b){
+    int k=b->kind;
+    if(!g->s.p.sandbox)pay(g,machines[k].cost,3,1);
+    b->ghost=false;g->power_dirty=true;g->placed[k]++;
+    for(int j=0;j<TILE;j++)for(int i=0;i<TILE;i++){
+        Pos x=b->x+i,y=b->y+j;
+        put(&g->w,x,y,cell(M_FRAME));
+    }
+    for(int i=0;i<TILE;i+=2)effect(g,b->x+i,b->y,-.25f+.03f*i,-.9f,12,0xffcf79,1);
+}
+Building *place(Game *g,int kind,Pos x,Pos y,int dir,bool allow_ghost){
+    x=snap(x);y=snap(y);
+    if(building_at(g,x,y)||footprint(g,kind,x,y))return NULL;
+    bool ghost=!g->s.p.sandbox&&!afford(g,machines[kind].cost,3,1);
+    if(ghost&&!allow_ghost)return NULL;
+    int i=g->free_hint;while(i<g->s.used&&g->s.buildings[i].kind)++i;
+    if(i>=MAX_BUILDINGS){notice(g,0xff9373,"Machine limit reached");return NULL;}
+    if(i==g->s.used)++g->s.used;
+    Building *b=&g->s.buildings[i];
+    *b=(Building){.x=x,.y=y,.kind=kind,.dir=dir&3,.recipe=-1,.fraction=machines[kind].watts?0:100,.ghost=ghost};
+    index_site(g,i);g->free_hint=i+1;
+    if(!ghost)materialize(g,b);
+    return b;
+}
+static void advance_ghosts(Game *g){
+    int budget=unlocked(g,T_DRONES)?8:unlocked(g,T_LOGISTICS)?3:1;
+    for(int i=0;i<g->s.used;i++){
+        Building *b=&g->s.buildings[i];
+        if(!b->kind||!b->ghost)continue;
+        if(!unlocked(g,T_DRONES) && (fabs(g->s.bot.x-b->x)>164||fabs(g->s.bot.y-b->y)>164))continue;
+        if(afford(g,machines[b->kind].cost,3,1)&&!footprint(g,b->kind,b->x,b->y)){
+            materialize(g,b);chime(g,SND_BUILD);
+            if(!--budget)return;
+        }
+    }
+}
+static void refund(Game *g,Stack a){if(a.id&&a.n)gain(g,a.id,a.n);}
+bool may_remove(Game *g,Building **sites,int count){
+    if(g->s.p.sandbox)return true;
+    int64_t add[ITEM_COUNT]={0};
+    int crates=0,depots=0;
+    for(int n=0;n<count;n++){
+        Building *b=sites[n];
+        if(!b||!b->kind)return false;
+        if(b->ghost)continue;
+        for(int i=0;i<STOCK;i++)add[b->slots[i].id]+=b->slots[i].n;
+        add[b->cargo.id]+=b->cargo.n;
+        for(int i=0;i<3;i++){
+            Stack s=machines[b->kind].cost[i];
+            add[s.id]+=s.n;
+        }
+        add[P_PLATE]+=b->level*(b->level+1);
+        crates+=b->kind==B_CRATE;
+        depots+=b->kind==B_DEPOT;
+    }
+    // Preflight the entire action including the storage it would remove.
+    g->placed[B_CRATE]-=crates;g->placed[B_DEPOT]-=depots;
+    Id overflow=0;
+    for(int i=1;i<ITEM_COUNT;i++){
+        if(!crates&&!depots&&!add[i])continue;
+        int64_t total=inventory(g,i)+add[i];
+        for(int j=0;j<g->s.job_count;j++)total+=g->s.jobs[j].held[i];
+        if(total>storage_capacity(g,i)){overflow=i;break;}
+    }
+    g->placed[B_CRATE]+=crates;g->placed[B_DEPOT]+=depots;
+    if(overflow)notice(g,0xffc373,"Make room for %s first. Empty stock or add another crate.",name_of(overflow));
+    return !overflow;
+}
+bool remove_building(Game *g,Building *b){
+    if(!b||!b->kind||!may_remove(g,&b,1))return false;
+    if(!b->ghost){
+        for(int j=g->s.job_count-1;j>=0;j--)if(g->s.jobs[j].station==(b-g->s.buildings))cancel_job(g,j);
+        for(int i=0;i<STOCK;i++)refund(g,b->slots[i]);
+        refund(g,b->cargo);
+        if(!g->s.p.sandbox){
+            for(int j=0;j<3;j++)refund(g,machines[b->kind].cost[j]);
+            if(b->level)gain(g,P_PLATE,b->level*(b->level+1));
+        }
+        for(int j=0;j<TILE;j++)for(int i=0;i<TILE;i++)
+            if(matter(&g->w,b->x+i,b->y+j)==M_FRAME)put(&g->w,b->x+i,b->y+j,cell(M_AIR));
+    }
+    unindex(g,b);*b=(Building){0};g->power_dirty=true;
+    while(g->s.used&&!g->s.buildings[g->s.used-1].kind)--g->s.used;
+    return true;
+}
+bool upgrade_machine(Game *g,Building *b){
+    if(!b||!b->kind||b->ghost||b->level>=3)return false;
+    int cost=2*(b->level+1);
+    if(!g->s.p.sandbox){
+        if(rank_of(g)<1+2*b->level || inventory(g,P_PLATE)<cost)return false;
+        g->s.p.amount[P_PLATE]-=cost;
+    }
+    ++b->level;g->power_dirty=true;chime(g,SND_BUILD);return true;
+}
+int cut_with_drill(Game *g,Pos x,Pos y,int radius,bool boost){
+    int n=0;World *w=&g->w;
+    Progress *p=&g->s.p;
+    // Soft material clears at full brush width. The powered tip cuts
+    // harder ore at the centre first. Automated bores run continuously.
+    int effort=32+12*unlocked(g,T_HARVEST)+16*unlocked(g,T_BORE);
+    int charge_limit=project_done(g,6)?64:32;
+    radius=bound(radius,0,48);
+    for(int ring=0;ring<=radius;ring++)
+    for(int j=-ring;j<=ring;j++)for(int i=-ring;i<=ring;i++){
+        if((abs(i)!=ring&&abs(j)!=ring)||i*i+j*j>radius*radius)continue;
+        Id id=matter(w,x+i,y+j);
+        if(!id||id==M_FRAME||(!p->sandbox&&!diggable(id,rank_of(g))))continue;
+        bool assisted=false;
+        int cost=0;
+        if(!p->sandbox&&has(id,VEIN)){
+            cost=ore_load(mat[id].hardness)/2;
+            if(effort<cost){
+                if(!charge_limit||!boost||!unlocked(g,T_CELLS)||(!p->drill_charge&&!inventory(g,P_BATTERY)))continue;
+                assisted=true;
+            }
+        }
+        if(!mine_cell(g,id))continue;
+        if(assisted){
+            if(!p->drill_charge){
+                p->amount[P_BATTERY]--;p->drill_charge=128;
+                notice(g,0x9adcef,"Powered drill  /  -1 cell pack");
+            }
+            p->drill_charge--;charge_limit--;
+        }else effort-=cost;
+        put(w,x+i,y+j,cell(M_AIR));
+        uint32_t h=hash2(x+i,y+j,w->tick);
+        if((h&7u)==0)effect(g,x+i,y+j,(float)unit(h)*1.6f-.8f,-(float)(h%18)*.1f,8+(h%9),mat[id].color,1);
+        ++n;
+    }
+    if(n)g->s.bot.tool=3;
+    return n;
+}
+int dig(Game *g,Pos x,Pos y,int radius){return cut_with_drill(g,x,y,radius,false);}
+bool spray(Game *g,Pos x,Pos y,int radius,Id id){
+    if(!id||id>=MAT_COUNT||id==M_FRAME)return false;
+    bool painted=false;
+    for(int j=-radius;j<=radius;j++)for(int i=-radius;i<=radius;i++){
+        if(i*i+j*j>radius*radius)continue;
+        if(!g->s.p.sandbox && inventory(g,id)<1)return painted;
+        Id old=matter(&g->w,x+i,y+j);
+        if(old)continue;
+        put(&g->w,x+i,y+j,cell(id));painted=true;
+        if(!g->s.p.sandbox)--g->s.p.amount[id];
+    }
+    return painted;
+}
+
+// The robot walks in front of machines and plants. A 7x15 collision box is
+// integrated in substeps so a one-cell glass ledge catches even a fast fall.
+static bool blocking(Id m){
+    return m!=M_FRAME&&m!=M_VINE&&m!=M_WOOD&&m!=M_RESIN_WOOD&&m!=M_BARK&&
+           !(has(m,PLANT)&&m!=M_GRASS) && (rigid(m)||mat[m].state==POWDER);
+}
+static bool clear_robot(World *w,double x,double y){
+    Pos X=(Pos)floor(x),Y=(Pos)floor(y);
+    for(int i=-3;i<=3;i++){
+        if(blocking(matter(w,X+i,Y-1))||blocking(matter(w,X+i,Y-15)))return false;
+    }
+    for(int j=2;j<15;j++){
+        if(blocking(matter(w,X-3,Y-j))||blocking(matter(w,X+3,Y-j)))return false;
+    }
+    return true;
+}
+static void motion(Game *g,int ax,int ay,bool thrust){
+    Robot *b=&g->s.bot;World *w=&g->w;Progress *p=&g->s.p;
+    if(b->damage)b->damage--;
+    if(b->tool)b->tool--;
+    if(p->transport_cooldown>0)--p->transport_cooldown;
+    if(p->sandbox){b->x+=ax*4.6;b->y+=ay*4.6;return;}
+    bool jets=unlocked(g,T_JETS),lift=unlocked(g,T_GRAVITY);
+    Cell body=read_cell(w,(Pos)floor(b->x),(Pos)floor(b->y)-7);
+    bool swim=mat[body.id].state==LIQUID;
+    float maxspeed=(jets?3.1:2.05)+(lift?2:0)+unlocked(g,T_MOTORS)*.65;
+    if(swim)maxspeed*=.6;
+    if(ax)b->facing=ax>0;
+    b->vx+=(ax*maxspeed-b->vx)*(ax?.34:.45);
+    if(!ax&&fabs(b->vx)<.025)b->vx=0;
+    if(unlocked(g,T_SHIELDS)&&b->damage==0)b->shield=(float)fmin(100,b->shield+.22);
+    if(thrust&&b->jet>0){
+        b->vy=fmax(-(jets?4.6:3.1),b->vy-(jets?.88:.64));
+        b->flight=1;
+        b->jet=(float)fmax(0,b->jet-(swim?.5:lift?.25:jets?.75:1.65));
+        uint32_t r=hash2((Pos)b->x,(Pos)b->y,w->tick);
+        for(int i=0;i<4;i++){
+            effect(g,b->x+(b->facing?-4:4),b->y-1,((int)((r>>(i*4))&15)-8)*.085f,
+                1.1f+.25f*i,6+i,i%2?0x7fffea:0xfac76e,0);
+        }
+        if(w->tick%5==0){
+            Pos x=(Pos)b->x+(b->facing?-4:4),y=(Pos)b->y;
+            if(!matter(w,x,y)){Cell c=heated(M_MIST,155);c.vy=1;c.age=30;put(w,x,y,c);}
+        }
+    }else{
+        b->flight=0;
+        if(lift&&ay==0&&b->jet>0){
+            b->vy*=.65;b->jet=(float)fmax(0,b->jet-.08);
+        }else b->vy=fmin(swim?1.25:6.4,b->vy+(swim?.16:.34)+(ay>0?.55:0));
+        if(b->grounded||swim)b->jet=(float)fmin(100,b->jet+(jets?3.2:2.2)*(project_done(g,2)?2:1));
+        if(g->auto_cell&&b->jet<10&&inventory(g,P_BATTERY)&&unlocked(g,T_CELLS)){
+            p->amount[P_BATTERY]--;b->jet=100;notice(g,0x9adcef,"Flight pack recharged  /  -1 cell pack");
+        }
+    }
+    if(b->vx!=0){
+        int n=(int)ceil(fabs(b->vx));
+        for(int i=0;i<n;i++){
+            double tx=b->x+b->vx/n;
+            int step=0,max_step=b->grounded?4:0;
+            while(step<=max_step&&!clear_robot(w,tx,b->y-step))step++;
+            if(step>max_step){b->vx=0;break;}
+            b->x=tx;b->y-=step;
+            if(b->grounded)b->gait+=fabs(b->vx/n);
+        }
+    }
+    bool ground=false;
+    int n=max_i(1,(int)ceil(fabs(b->vy)));
+    for(int i=0;i<n;i++){
+        double ty=b->y+b->vy/n;
+        if(!clear_robot(w,b->x,ty)){
+            if(b->vy>0){
+                if(!b->grounded&&b->vy>2.4)chime(g,SND_LAND);
+                ground=true;b->y=floor(b->y);
+            }
+            b->vy=0;break;
+        }
+        b->y=ty;
+    }
+    b->grounded=ground||(!thrust&&fabs(b->vy)<1&&!clear_robot(w,b->x,b->y+1));
+    b->x=clamp(b->x,-LIMIT+8192,LIMIT-8192);
+    b->y=clamp(b->y,-LIMIT+8192,LIMIT-8192);
+    p->furthest=max_i(p->furthest,(int)clamp(b->y,0,INT_MAX));
+    // Touch hazards only count when they reach the hull.
+    float hazard=0;
+    for(int i=0;i<=3;i++){
+        Cell a=read_cell(w,(Pos)b->x,(Pos)b->y-1-i*4);
+        int limit=unlocked(g,T_SUIT)?700:175;
+        if(a.t>limit)hazard+=.46f;
+        if(has(a.id,TOXIC)||a.id==M_ACID||a.id==M_NEGATIVE)hazard+=unlocked(g,T_SUIT)?.06f:.3f;
+        if(a.t< -70)hazard+=unlocked(g,T_SUIT)?.02f:.21f;
+    }
+    if(hazard>0){
+        float absorbed=fminf(b->shield,hazard*1.8f);
+        b->shield-=absorbed;b->hp-=hazard-absorbed/1.8f;
+        if(!b->damage)chime(g,SND_HIT);
+        b->damage=12;
+    }
+    if(fabs(b->x)<52&&fabs(b->y)<42)b->hp=(float)fmin(100,b->hp+.75);
+    if(b->hp<=0){
+        int n=min_i(12,p->amount[M_CU]);p->amount[M_CU]-=n;
+        warp(g,38,0);b->hp=65;notice(g,0xff9578,"Emergency rebuild at Hub  /  -%d copper",n);
+    }
+}
+static void weather(Game *g){
+    World *w=&g->w;Robot *b=&g->s.bot;
+    if(w->terrain!=PLANET||fabs(b->y)>260)return;
+    // Storm fronts move independently of the player. No rain in sealed caves.
+    int season=(int)((w->tick/2100+w->seed)%6);
+    if(w->tick<1600||season>1||w->tick%3)return;
+    Pos fx=(Pos)b->x;int region=biome(w->seed,fx);
+    if(region==DUNES)return;
+    for(int i=0;i<4;i++){
+        uint32_t h=hash2(div_floor(fx,128),i,w->tick);
+        Pos x=fx+(h%481)-240,y=-138;
+        if(matter(w,x,y))continue;
+        Id drop=region==FROST?M_SNOW:w->pollution>900?M_ACID:M_WATER;
+        Cell a=cell(drop);a.vx=region==FROST?1:0;a.vy=region==FROST?0:4;
+        put(w,x,y,a);
+    }
+    if(w->tick%567==0){
+        Pos x=fx+(hash2(fx,41,w->tick)%312)-156;
+        if(!matter(w,x,-134))put(w,x,-134,cell(M_LIGHTNING));
+    }
+}
+static void animate(Game *g){
+    if(g->silent)return;
+    for(int i=0;i<LOG_N;i++)if(g->log[i].ticks)g->log[i].ticks--;
+    for(int i=0;i<MAX_FX;i++){
+        Fx *f=&g->fx[i];
+        if(f->life<=0)continue;
+        f->x+=f->vx;f->y+=f->vy;
+        if(f->kind==1)f->vy+=.135f;
+        else{f->vx*=.94f;f->vy*=.94f;}
+        f->life-=1;
+    }
+    for(int i=0;i<g->w.burst_count;i++){
+        Burst *e=&g->w.bursts[i];
+        if(fabs(g->s.bot.x-e->x)>700||fabs(g->s.bot.y-e->y)>400)continue;
+        if(!i&&e->size>=6)chime(g,SND_BURST);
+        for(int j=0;j<e->size*2;j++){
+            double t=unit(hash2(j,i,g->w.tick))*6.283185;
+            float v=e->size*(.09f+.09f*(j%3));
+            effect(g,e->x,e->y,(float)cos(t)*v,(float)sin(t)*v,8+(j%13),e->color,0);
+        }
+    }
+}
+void tick_game(Game *g,int ax,int ay,bool thrust){
+    World *w=&g->w;
+    tick_clock(w);g->s.p.elapsed++;
+    if(g->full_warning)g->full_warning--;
+    motion(g,ax,ay,thrust);
+    weather(g);
+    if(w->tick%30==0&&w->pollution>0)w->pollution--;
+    if(w->tick%(project_done(g,4)?3:12)==0)advance_ghosts(g);
+    if(g->s.used)tick_factory(g);
+    tick_production(g);
+    tick_dispatch(g);
+    Progress *p=&g->s.p;
+    if(p->launch>0&&--p->launch_left<=0){
+        ++p->orbital[p->launch-1];p->launch=0;
+        notice(g,0xffc373,"Orbital module online");chime(g,SND_UNLOCK);
+        burst(w,0,-64,18,0xffe6bd);
+    }
+    Pos fx=g->remote_view?g->view_x:(Pos)g->s.bot.x, fy=g->remote_view?g->view_y:(Pos)g->s.bot.y;
+    if(g->remote_view)sim_anchor(w,(Pos)g->s.bot.x,(Pos)g->s.bot.y);
+    sim_tick(w,fx,fy,g->focus_rx,g->focus_ry);
+    if(w->resident>660 && w->tick%15==0)world_trim(w,512);
+    animate(g);
+}
+
+// The broadcast opens the orbital shipyard. A module is paid at launch.
+// Only the finished satellites affect production, storage and drill range.
+int launch_cost(Game *g,int module,Stack out[4]){
+    static const Stack bill[][4]={
+        {{P_SAIL,12},{P_RELAY,4},{M_STARMETAL,36},{P_FUSION,6}},
+        {{P_ANCHOR,3},{P_DRONE,12},{P_LASER,16},{P_SUPERCONDUCTOR,32}},
+        {{P_MATRIX,8},{P_SPOOL,12},{P_PROCESSOR,10},{P_CUBE,6}},
+        {{P_GYRO,6},{P_PLASMA,16},{P_SINGULARITY,2},{P_SIGNAL,9}}
+    };
+    if(module<0||module>=COUNT(bill))return 0;
+    int level=g->s.p.orbital[module];
+    if(level>=16)return 0;
+    for(int i=0;i<4;i++){
+        out[i]=bill[module][i];
+        out[i].n*=1+level+level*level/8;
+    }
+    return (project_done(g,7)?15:30)*(12+5*level);
+}
+bool launch_module(Game *g,int module){
+    Progress *p=&g->s.p;
+    if(p->launch||(!p->sandbox&&!p->won))return false;
+    Stack bill[4];
+    int ticks=launch_cost(g,module,bill);
+    if(!ticks)return false;
+    if(!p->sandbox){
+        if(!afford(g,bill,4,1))return false;
+        pay(g,bill,4,1);
+        for(int i=0;i<4;i++)p->cargo_sent+=bill[i].n;
+    }
+    p->launch=module+1;p->launch_left=ticks;
+    chime(g,SND_WARP);
+    notice(g,0xffc373,"Launch in progress. Arrival in %ds.",ticks/30);
+    return true;
+}

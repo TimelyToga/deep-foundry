@@ -3,3 +3,7 @@
 .DS_Store
 /out
 /.claude/worktrees
+
+/build/
+/classic/target/
+/classic/out/

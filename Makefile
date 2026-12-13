@@ -1,65 +1,95 @@
-# TimTech build commands.
-#   make          build the game (optimized, no debug info)
-#   make run      build and run the game
-#   make test     run all tests (dev profile)
-#   make screenshots  make the README pictures again (needs sips, macOS)
-#   make trailer  record the shots and make the README trailer again (needs ffmpeg, ImageMagick, img2webp)
-#   make clean-old  delete old build files and cached crate sources (DAYS=3 by default)
-#   make clean    delete all build files
+# TimTech: Starfall. No runtime package manager or asset build step.
+CC = clang
+OUT ?= build
+OPT ?= -O2
+JOBS ?= 8
+PKGS := sdl2 freetype2 libpng
+CPPFLAGS := $(CPPFLAGS) -Isrc -DSDL_MAIN_HANDLED $(shell pkg-config --cflags $(PKGS))
+# Skip dead library search paths inherited from the shell.
+LINKFLAGS := $(foreach f,$(LDFLAGS),$(if $(filter -L%,$(f)),$(if $(wildcard $(patsubst -L%,%,$(f))),$(f)),$(f)))
+CFLAGS += -std=c11 -Wall -Wextra -Wpedantic -Wno-missing-field-initializers $(OPT) -MMD -MP
+ifeq ($(shell uname -s),Darwin)
+SDL_PATH := $(shell pkg-config --variable=libdir sdl2)
+FT_PATH := $(shell pkg-config --variable=libdir freetype2)
+PNG_PATH := $(shell pkg-config --variable=libdir libpng)
+LDLIBS := $(LDLIBS) $(SDL_PATH)/libSDL2.a $(FT_PATH)/libfreetype.a $(PNG_PATH)/libpng.a -lbz2 -lz \
+          $(filter-out -L% -lSDL2,$(shell pkg-config --static --libs sdl2))
+else
+LDLIBS := $(LDLIBS) $(shell pkg-config --libs $(PKGS)) -lz -lm
+endif
+SOURCES := $(sort $(wildcard src/*.c))
+OBJS := $(patsubst src/%.c,$(OUT)/%.o,$(SOURCES))
+CHECKS := $(patsubst tests/%.c,$(OUT)/test-%.o,$(wildcard tests/*.c))
+ENGINE := $(addprefix $(OUT)/,world.o terrain.o matter.o game.o sim.o catalog.o factory.o production.o dispatch.o save.o sound.o labs.o)
+BINARY := $(OUT)/timtech
+APP := $(OUT)/TimTech.app
+.DEFAULT_GOAL := all
+.PHONY: all build run test check balance bench screenshots app clean sanitize verify
 
-DAYS ?= 3
+all build:
+	@$(MAKE) --no-print-directory -j$(JOBS) $(BINARY)
 
-.PHONY: build run headless test screenshots trailer clean-old clean
+run: all
+	$(BINARY) $(ARGS)
 
-build:
-	cargo build --profile fast -p timtech
+$(OUT)/%.o: src/%.c
+	@mkdir -p $(OUT)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-run: build
-	./target/fast/timtech $(ARGS)
+$(OUT)/test-%.o: tests/%.c
+	@mkdir -p $(OUT)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-headless:
-	cargo build --profile fast -p foundry_headless
+$(BINARY): $(OBJS)
+	$(CC) $(LINKFLAGS) $^ $(LDLIBS) -o $@
 
-test:
-	cargo test --workspace
+$(OUT)/check: $(CHECKS) $(ENGINE)
+	$(CC) $(LINKFLAGS) $^ $(LDLIBS) -o $@
 
-SHOT = ./target/fast/timtech --screenshot
-SHOTS = out/shots
-# Pictures made at 2560x1440 are made smaller to 1280x720.
-SMALL = sips -s format jpeg -s formatOptions 85 -z 720 1280
-JPEG = sips -s format jpeg -s formatOptions 85
+check:
+	@$(MAKE) --no-print-directory -j$(JOBS) $(OUT)/check
 
-screenshots: build
-	mkdir -p $(SHOTS)
-	$(SHOT) $(SHOTS)/world_wide.png --world gen --mode normal --ui-state playing --no-ui --zoom 1 --size 2560x1440
-	$(SHOT) $(SHOTS)/world_gen.png --world gen --mode normal --ui-state playing --size 2560x1440 --ui-scale 1.35
-	$(SHOT) $(SHOTS)/kiln.png --ui-state kiln --size 2560x1440 --ui-scale 1.35
-	$(SHOT) $(SHOTS)/steam_line.png --ui-state steam-line --size 2560x1440 --ui-scale 1.35
-	$(SHOT) $(SHOTS)/smelter.png --ui-state smelter --size 1600x900 --zoom 7 --center 62,1001
-	$(SHOT) $(SHOTS)/automation.png --ui-state automation --size 1600x900 --center 150,1008
-	$(SHOT) $(SHOTS)/cave.png --world gen --ui-state cave --no-ui --size 1280x560 --center 300,1355
-	for f in world_wide world_gen kiln steam_line; do $(SMALL) $(SHOTS)/$$f.png --out docs/screenshots/$$f.jpg >/dev/null; done
-	for f in smelter automation cave; do $(JPEG) $(SHOTS)/$$f.png --out docs/screenshots/$$f.jpg >/dev/null; done
+test: check
+	$(OUT)/check
 
-# The shots are in tools/trailer/record.sh, the cuts and captions in tools/trailer/make.sh.
-trailer: build
-	tools/trailer/record.sh
-	tools/trailer/make.sh
-	cp out/trailer/timtech-trailer.mp4 docs/media/timtech-trailer.mp4
-	cp out/trailer/timtech-preview.webp docs/media/timtech-trailer-preview.webp
+balance: check
+	$(OUT)/check --balance
 
-# Removes:
-#  - target/release (the Makefile uses target/fast)
-#  - incremental caches (cargo makes them again when needed)
-#  - files in target/*/deps that were not changed in $(DAYS) days (old versions)
-#  - unpacked crate sources in ~/.cargo (cargo unpacks them again when needed)
-clean-old:
-	@du -sh target 2>/dev/null || true
-	rm -rf target/release
-	rm -rf target/*/incremental
-	find target/*/deps -type f -mtime +$(DAYS) -delete 2>/dev/null || true
-	rm -rf $(HOME)/.cargo/registry/src
-	@du -sh target 2>/dev/null || true
+bench: all
+	$(BINARY) --bench
+
+screenshots: all
+	mkdir -p $(OUT)/shots
+	$(BINARY) --gallery $(OUT)/shots
+
+app: all
+	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources/assets/sprites"
+	cp $(BINARY) "$(APP)/Contents/MacOS/TimTech"
+	cp tools/Info.plist "$(APP)/Contents/"
+	cp -R assets/fonts "$(APP)/Contents/Resources/assets/"
+	cp assets/sprites/robot.png "$(APP)/Contents/Resources/assets/sprites/"
+	cp assets/TimTech.icns "$(APP)/Contents/Resources/"
+	codesign --force --sign - "$(APP)"
+
+verify: all test
+	$(BINARY) --selftest
+	$(BINARY) --size 1100x700 --selftest
+	$(BINARY) --hidden --play --frames 60
+	$(BINARY) --hidden --lab 9 --frames 30
+
+sanitize:
+	UBSAN_OPTIONS=halt_on_error=1 $(MAKE) OUT=build/sanitize OPT="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" LDFLAGS="-fsanitize=address,undefined" verify
 
 clean:
-	cargo clean
+	rm -f $(OUT)/*.o $(OUT)/*.d $(OUT)/timtech $(OUT)/check
+
+-include $(OBJS:.o=.d) $(CHECKS:.o=.d)
+
+.PHONY: icon
+icon: $(OUT)/app-icon
+	mkdir -p $(OUT)/TimTech.iconset
+	$(OUT)/app-icon $(OUT)/TimTech.iconset
+	iconutil -c icns $(OUT)/TimTech.iconset -o assets/TimTech.icns
+
+$(OUT)/app-icon: tools/app-icon.c $(OUT)/draw.o $(OUT)/sprites.o $(ENGINE)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LINKFLAGS) $^ $(LDLIBS) -o $@

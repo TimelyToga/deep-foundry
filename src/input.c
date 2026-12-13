@@ -1,0 +1,290 @@
+#include "app.h"
+
+enum Action {
+    LEFT,RIGHT,UP,DOWN,JET,INVENTORY,CRAFTING,BUILDINGS,TECHNOLOGY,FIELD_GUIDE,
+    MAP,SITES,BRUSH,ROTATE,COPY_TYPE,ANALYZE,DISMANTLE,PATTERNS,PAUSE_SIM,STEP_SIM,
+    TOOL_LESS,TOOL_MORE,VIEW,RECALL,SWITCH_GRID,ORBITAL,ASSISTANCE,SLOWER,FASTER,DISPATCH_KEY
+};
+static const struct {const char *name;SDL_Scancode key;} defaults[]={
+    {"Move left",SDL_SCANCODE_A},{"Move right",SDL_SCANCODE_D},{"Thrust up",SDL_SCANCODE_W},
+    {"Descend",SDL_SCANCODE_S},{"Jetpack",SDL_SCANCODE_SPACE},
+    {"Inventory",SDL_SCANCODE_E},{"Craft",SDL_SCANCODE_C},{"Build",SDL_SCANCODE_B},
+    {"Research",SDL_SCANCODE_T},{"Guide",SDL_SCANCODE_G},{"Survey",SDL_SCANCODE_M},
+    {"Fleet",SDL_SCANCODE_N},{"Materials",SDL_SCANCODE_X},{"Rotate",SDL_SCANCODE_R},
+    {"Pick tool",SDL_SCANCODE_Q},{"Scan",SDL_SCANCODE_F},{"Remove",SDL_SCANCODE_DELETE},
+    {"Blueprints",SDL_SCANCODE_L},{"Pause time",SDL_SCANCODE_P},{"Single tick",SDL_SCANCODE_PERIOD},
+    {"Smaller brush",SDL_SCANCODE_LEFTBRACKET},{"Larger brush",SDL_SCANCODE_RIGHTBRACKET},
+    {"Overlay",SDL_SCANCODE_TAB},{"Return to Hub",SDL_SCANCODE_HOME},{"Grid",SDL_SCANCODE_H},
+    {"Orbital link",SDL_SCANCODE_O},{"Controls",SDL_SCANCODE_F1},
+    {"Slower",SDL_SCANCODE_MINUS},{"Faster",SDL_SCANCODE_EQUALS},{"Dispatch",SDL_SCANCODE_J}
+};
+_Static_assert(COUNT(defaults)<=32,"Not enough key bindings");
+int settings_key_count(void){return COUNT(defaults);}
+void reset_keys(App *a){for(int i=0;i<COUNT(defaults);i++)a->prefs.keys[i]=defaults[i].key;}
+const char *action_name(int action){return defaults[action].name;}
+const char *key_name(App *a,int code){return SDL_GetScancodeName(a->prefs.keys[code]);}
+static bool pressed(App *a,int code){return key(a,a->prefs.keys[code]);}
+static bool holding(App *a,int code){return held(a,a->prefs.keys[code]);}
+void begin_input(App *a){
+    Input *in=&a->in;
+    in->lc=in->rc=in->mc=in->lu=in->ru=in->mu=false;
+    in->ui=in->consumed=false;in->scroll=0;in->px=in->mx;in->py=in->my;
+    in->typed[0]=0;memset(in->pressed,0,sizeof(in->pressed));
+    a->title[0]=a->hint[0]=0;
+}
+static void modifiers(Input *in,int mod){
+    in->ctrl=!!(mod&(KMOD_GUI|KMOD_CTRL));
+    in->shift=!!(mod&KMOD_SHIFT);
+    in->alt=!!(mod&KMOD_ALT);
+}
+void handle_input(App *a,const SDL_Event *e){
+    Input *in=&a->in;
+    switch(e->type){
+    case SDL_QUIT:save_and_exit(a);break;
+    case SDL_WINDOWEVENT:
+        if(e->window.event==SDL_WINDOWEVENT_FOCUS_LOST){
+            memset(in,0,sizeof(*in));a->dragging=false;
+            if(a->page==RUNNING&&!a->hidden)push_page(a,PAUSE);
+        }
+        break;
+    case SDL_MOUSEMOTION:in->mx=e->motion.x;in->my=e->motion.y;break;
+    case SDL_MOUSEWHEEL:{
+        int dy=e->wheel.y;
+        if(!dy&&fabs(e->wheel.preciseY)>.05)dy=e->wheel.preciseY>0?1:-1;
+        in->scroll+=e->wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-dy:dy;
+        in->scroll=bound(in->scroll,-5,5);
+        break;}
+    case SDL_MOUSEBUTTONDOWN:
+    case SDL_MOUSEBUTTONUP:{
+        bool down=e->type==SDL_MOUSEBUTTONDOWN;
+        in->mx=e->button.x;in->my=e->button.y;
+        if(e->button.button==SDL_BUTTON_LEFT){in->left=down;in->lc|=down;in->lu|=!down;}
+        if(e->button.button==SDL_BUTTON_RIGHT){in->right=down;in->rc|=down;in->ru|=!down;}
+        if(e->button.button==SDL_BUTTON_MIDDLE){in->middle=down;in->mc|=down;in->mu|=!down;}
+        break;}
+    case SDL_KEYUP:case SDL_KEYDOWN:{
+        int k=e->key.keysym.scancode;
+        if(k>0&&k<SDL_NUM_SCANCODES){
+            in->down[k]=e->type==SDL_KEYDOWN;
+            if(in->down[k]&&(!e->key.repeat||k==SDL_SCANCODE_BACKSPACE))in->pressed[k]=true;
+        }
+        modifiers(in,e->key.keysym.mod);break;}
+    case SDL_TEXTINPUT:{
+        size_t n=strlen(in->typed);
+        for(const char *s=e->text.text;*s&&n<sizeof(in->typed)-1;s++)if(*s>=32&&*s<=126)in->typed[n++]=*s;
+        in->typed[n]=0;break;}
+    }
+}
+static void edit_string(App *a,char *s,int lim,bool digits){
+    int n=(int)strlen(s);
+    if(key(a,SDL_SCANCODE_BACKSPACE)&&n)n=a->in.ctrl?0:n-1;
+    for(const char *p=a->in.typed;*p&&n<lim-1;p++)if(!digits||(*p>='0'&&*p<='9'))s[n++]=*p;
+    s[n]=0;
+    if(a->in.typed[0]||key(a,SDL_SCANCODE_BACKSPACE))a->scroll=0;
+    if(key(a,SDL_SCANCODE_ESCAPE)||key(a,SDL_SCANCODE_RETURN))a->editing=false;
+}
+static void toggle(App *a,Panel p){
+    open_panel(a,a->panel==p?CLOSED:p);
+}
+static void inspect(App *a,bool copy){
+    Game *g=a->g;
+    Building *b=building_at(g,a->wx,a->wy);
+    if(b){
+        if(copy){select_tool(a,BUILD,b->kind);a->dir=b->dir;}
+        else{open_panel(a,STATION);a->selected=(int)(b-g->s.buildings);}
+        return;
+    }
+    Id id=matter(&g->w,a->wx,a->wy);
+    if(!id){if(copy)select_tool(a,DRILL,0);else notice(g,MUTED,"Aim at matter to scan it");return;}
+    if(!check_range(a,a->wx,a->wy)&&!unlocked(g,T_SONAR)){notice(g,GOLD,"Out of scanner range");return;}
+    discover(g,id);
+    if(copy)select_tool(a,PAINT,id);else pick_item(a,id);
+}
+static void shortcut(App *a){
+    if(key(a,SDL_SCANCODE_Z)){edit_undo(a,a->in.shift);return;}
+    if(key(a,SDL_SCANCODE_Y)){edit_undo(a,true);return;}
+    if(key(a,SDL_SCANCODE_C)){select_tool(a,SELECT,0);return;}
+    if(key(a,SDL_SCANCODE_V)){select_tool(a,PASTE,0);return;}
+    if(key(a,SDL_SCANCODE_S)){
+        if(save_slot(a,a->slot))chime(a->g,SND_SAVE);
+        return;
+    }
+    if(key(a,SDL_SCANCODE_F))a->editing=a->panel==PACK||a->panel==PALETTE||a->panel==CONSTRUCT||a->panel==STATION||a->panel==FABRICATE||a->panel==FLEET||(a->panel==DISPATCHER&&!a->tab&&a->sub);
+}
+void controls(App *a){
+    Input *in=&a->in;
+    Game *g=a->g;
+    if(a->editing){
+        if(a->page==CHOOSE)edit_string(a,a->seed_edit,11,true);
+        else edit_string(a,a->search,sizeof(a->search),false);
+        if(!in->lc)return;
+    }
+    if(a->bind>=0&&a->page==SETTINGS){
+        for(int k=1;k<SDL_NUM_SCANCODES;k++)if(key(a,k)){
+            if(k!=SDL_SCANCODE_ESCAPE){
+                for(int j=0;j<COUNT(defaults);j++)if(a->prefs.keys[j]==(SDL_Scancode)k)a->prefs.keys[j]=a->prefs.keys[a->bind];
+                a->prefs.keys[a->bind]=(SDL_Scancode)k;
+            }
+            a->bind=-1;break;
+        }
+        return;
+    }
+    if(key(a,SDL_SCANCODE_ESCAPE)){
+        if(a->page!=RUNNING){leave_menu(a);return;}
+        if(a->ui_off){a->ui_off=false;return;}
+        if(a->panel!=CLOSED)open_panel(a,CLOSED);
+        else if(a->dragging||a->tool==BUILD||a->tool==SELECT||a->tool==PASTE||a->tool==REMOVE)
+            select_tool(a,g->s.p.sandbox?PAINT:DRILL,a->material);
+        else if(a->cam.detached&&!g->s.p.sandbox){a->cam.detached=false;a->cam.x=g->s.bot.x;a->cam.y=g->s.bot.y-14;}
+        else push_page(a,PAUSE);
+        return;
+    }
+    if(a->page!=RUNNING)return;
+    if(in->ctrl){shortcut(a);return;}
+    if(key(a,SDL_SCANCODE_F2))a->ui_off=!a->ui_off;
+    if(key(a,SDL_SCANCODE_F3))a->prefs.fps=!a->prefs.fps;
+    if(key(a,SDL_SCANCODE_F5)){if(save_slot(a,a->slot))chime(g,SND_SAVE);return;}
+    if(key(a,SDL_SCANCODE_F9)){read_slots(a);a->slot_action=0;push_page(a,SAVES);return;}
+    if(key(a,SDL_SCANCODE_F11))a->prefs.fullscreen=!a->prefs.fullscreen;
+    if(pressed(a,INVENTORY))toggle(a,PACK);
+    else if(pressed(a,CRAFTING))toggle(a,FABRICATE);
+    else if(pressed(a,BUILDINGS))toggle(a,CONSTRUCT);
+    else if(pressed(a,TECHNOLOGY))toggle(a,RESEARCH);
+    else if(pressed(a,FIELD_GUIDE))toggle(a,GUIDE);
+    else if(pressed(a,MAP))toggle(a,SURVEY);
+    else if(pressed(a,SITES))toggle(a,FLEET);
+    else if(pressed(a,ASSISTANCE))toggle(a,HELP);
+    else if(pressed(a,BRUSH))toggle(a,g->s.p.sandbox?PALETTE:PACK);
+    else if(pressed(a,PATTERNS))toggle(a,SCHEMATICS);
+    else if(pressed(a,ORBITAL))toggle(a,ORBIT);
+    else if(pressed(a,DISPATCH_KEY))toggle(a,DISPATCHER);
+    if(pressed(a,PAUSE_SIM))a->paused=!a->paused;
+    if(pressed(a,STEP_SIM)){a->paused=true;a->step=true;}
+    if(pressed(a,FASTER))a->speed=min_i(3,a->speed+1);
+    if(pressed(a,SLOWER))a->speed=max_i(0,a->speed-1);
+    if(a->panel!=CLOSED)return;
+    for(int i=0;i<POINTS;i++)if(key(a,SDL_SCANCODE_1+i)){
+        Shortcut s=a->bar[i];select_tool(a,s.tool,s.id);return;
+    }
+    if(pressed(a,ROTATE))a->dir=(a->dir+1)&3;
+    if(pressed(a,COPY_TYPE))inspect(a,true);
+    if(pressed(a,ANALYZE))inspect(a,false);
+    if(pressed(a,DISMANTLE)||key(a,SDL_SCANCODE_BACKSPACE))select_tool(a,REMOVE,0);
+    if(pressed(a,TOOL_LESS))a->radius=max_i(0,a->radius-1);
+    if(pressed(a,TOOL_MORE))a->radius=min_i(brush_limit(a),a->radius+1);
+    if(pressed(a,SWITCH_GRID))a->grid=!a->grid;
+    if(pressed(a,VIEW))a->overlay=(a->overlay+1)%OVERLAYS;
+    if(pressed(a,RECALL)){
+        if(g->s.p.sandbox)focus_camera(a,0,0);
+        else if(travel(g,38,0)){a->cam.detached=false;a->cam.x=24;a->cam.y=-13;}
+    }
+    if(in->scroll&&in->shift)a->radius=bound(a->radius+in->scroll,0,brush_limit(a));
+    else if(in->scroll){
+        int z=bound(a->cam.zoom+(in->scroll>0?1:-1),1,9);
+        if(z!=a->cam.zoom){
+            if(a->cam.detached||g->s.p.sandbox){
+                double dx=in->mx-a->screen.w*.5,dy=in->my-a->screen.h*.5;
+                a->cam.x+=dx/a->cam.zoom-dx/z;a->cam.y+=dy/a->cam.zoom-dy/z;
+            }
+            a->cam.zoom=z;
+        }
+    }
+}
+static void viewport(App *a){
+    Camera *c=&a->cam;int z=c->zoom;
+    c->x=clamp(c->x,-LIMIT+8192,LIMIT-8192);
+    c->y=clamp(c->y,-LIMIT+8192,LIMIT-8192);
+    c->left=(Pos)round(c->x-a->screen.w*.5/z);
+    c->top=(Pos)round(c->y-a->screen.h*.5/z);
+    a->wx=cursor_x(a);a->wy=cursor_y(a);
+}
+static void advance(App *a,double dt){
+    Game *g=a->g;
+    bool free=a->panel==CLOSED&&!a->editing&&!a->in.ctrl;
+    int ax=free?((holding(a,RIGHT)||held(a,SDL_SCANCODE_RIGHT))-(holding(a,LEFT)||held(a,SDL_SCANCODE_LEFT))):0;
+    bool up=free&&(holding(a,UP)||holding(a,JET)||held(a,SDL_SCANCODE_UP));
+    int ay=free?((holding(a,DOWN)||held(a,SDL_SCANCODE_DOWN))-up):0;
+    bool sandbox=g->s.p.sandbox;
+    if(a->in.middle&&free){
+        a->cam.detached=true;
+        a->cam.x-=((double)a->in.mx-a->in.px)/a->cam.zoom;
+        a->cam.y-=((double)a->in.my-a->in.py)/a->cam.zoom;
+    }
+    if(sandbox){
+        double travel=(a->in.shift?1040:360)*dt/a->cam.zoom;
+        a->cam.x+=ax*travel;a->cam.y+=ay*travel;
+        g->s.bot.x=a->cam.x;g->s.bot.y=a->cam.y;
+    }else{
+        if((ax||ay)&&a->cam.detached){
+            a->cam.detached=false;a->cam.x=g->s.bot.x-14;a->cam.y=g->s.bot.y-13;
+        }
+        if(a->cam.detached&&!unlocked(g,T_SONAR)){
+            a->cam.x=clamp(a->cam.x,g->s.bot.x-190,g->s.bot.x+190);
+            a->cam.y=clamp(a->cam.y,g->s.bot.y-140,g->s.bot.y+140);
+        }
+    }
+    int z=a->cam.zoom;
+    g->focus_rx=max_i(288,a->screen.w/(2*z)+64);
+    g->focus_ry=max_i(196,a->screen.h/(2*z)+64);
+    g->remote_view=a->cam.detached;
+    g->auto_cell=a->prefs.auto_cell;
+    g->view_x=(Pos)a->cam.x;g->view_y=(Pos)a->cam.y;
+    static const double speed[]={.25,1.,2.,4.};
+    if(!a->paused)a->accum+=dt*30*speed[a->speed];else a->accum=a->step?1:0;
+    a->step=false;
+    int n=0;
+    while(a->accum>=1&&n++<8){
+        tick_game(g,sandbox?0:ax,sandbox?0:ay,!sandbox&&up);
+        fleet_tick(a);
+        a->accum-=1;
+    }
+    if(a->accum>8)a->accum=0;
+    if(!a->cam.detached&&!sandbox){
+        Robot *b=&g->s.bot;
+        double tx=b->x-14,ty=b->y-13;
+        if(a->cam.zoom>4)tx+=10;
+        double t=1-exp(-dt*(a->prefs.reduced?24:11));
+        a->cam.x+=clamp(tx-a->cam.x,-480,480)*t;a->cam.y+=clamp(ty-a->cam.y,-480,480)*t;
+    }
+    if(g->victory){g->victory=0;open_panel(a,CLOSED);push_page(a,ENDING);}
+    if(g->new_tier){
+        a->transition=220;a->seen_stage=rank_of(g);g->new_tier=0;
+        for(int j=0;j<112;j++)effect(g,0,-40,cosf(j*1.91f)*(1+j%4),sinf(j*1.91f)*(1+j%4)-1,46,GOLD,0);
+    }
+    if(a->prefs.auto_save&&g->s.p.elapsed>=a->last_saved+2700&&!a->dragging&&a->folder[0]){
+        if(!save_slot(a,a->slot))a->last_saved=g->s.p.elapsed;
+    }
+}
+void frame(App *a,double dt){
+    dt=clamp(dt,0,.125);
+    a->time+=dt;a->frames++;
+    if(a->notify>0)a->notify--;
+    if(a->alert>0)a->alert--;
+    if(a->transition>0)a->transition--;
+    viewport(a);controls(a);
+    if(a->page==RUNNING)advance(a,dt);
+    viewport(a);
+    paint_world(a);
+    if(a->page==RUNNING){
+        bool open=a->panel!=CLOSED;
+        if(!a->ui_off&&!open)preview_tool(a);
+        if(open)panels(a);
+        else if(!a->ui_off)hud(a);
+        if(!open&&a->page==RUNNING&&a->panel==CLOSED&&!a->in.consumed&&(!a->in.ui||a->dragging))
+            world_tools(a);
+    }else menu(a);
+    tooltip(a);
+    if(a->alert)center(&a->screen,(Rect){0,a->screen.h-64,a->screen.w,32},BOLD,21,RED,"Could not read or write this save. Previous data kept.");
+    if(!a->headless){
+        Game *g=a->g;
+        float area=0;
+        for(int i=0;i<g->s.used&&area<1;i++){
+            Building *b=&g->s.buildings[i];
+            if(b->kind&&b->status==WORKING&&fabs(b->x-a->cam.x)<184&&fabs(b->y-a->cam.y)<112)area+=.08f;
+        }
+        float dx=(float)clamp(a->cam.y/1800.,0,1),jet=g->s.bot.flight?1.f:0;
+        bool in_water=mat[matter(&g->w,(Pos)g->s.bot.x,(Pos)g->s.bot.y-6)].state==LIQUID;
+        sound_mix(a->prefs.volume,a->prefs.music,a->prefs.sfx,dx,1-sky_daylight(g->w.tick),area,
+                  jet,g->s.bot.tool?1.f:0,in_water?.8f:0);
+    }
+}

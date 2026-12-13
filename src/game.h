@@ -1,0 +1,179 @@
+#pragma once
+#include "catalog.h"
+
+enum { MAX_BUILDINGS=65536, SITE_BUCKETS=131072, STOCK=12, MAX_TASKS=48, MAX_FX=2048, MAX_MARKS=12, LOG_N=6 };
+enum Status { IDLE, WORKING, NO_INPUT, FULL, NO_POWER, PAUSED, NEED_ROOM, OVERHEAT, WRONG_MATERIAL };
+enum { BATCH=999 };
+typedef struct {
+    Pos x,y; // WORLD CELL coords of top left. Multiples of TILE.
+    int kind,dir; // 0 right, 1 down, 2 left, 3 up. kind 0 = unused.
+    int level; // overclock setting 0..3
+    int recipe; // -1 unset (automatic)
+    Id filter;
+    bool disabled,ghost;
+    Stack slots[STOCK]; // local storage. Pullers can take completed products.
+    Stack cargo;
+    int progress, target, fuel, energy, signal, counter;
+    int status, network, fraction; // satisfaction 0..100
+    uint64_t made;
+} Building;
+enum {MAX_TARGETS=24, PROJECTS=8};
+typedef struct {
+    int recipe,target; // Final recipe and number of units to maintain
+    int paused;
+} Order;
+typedef struct {
+    const char *name,*task,*reward;
+    int goal,extra;
+    Stack cost[2];
+} Project;
+extern const Project projects[PROJECTS];
+typedef struct {
+    int amount[ITEM_COUNT];
+    bool seen[ITEM_COUNT],tech[TECH_COUNT];
+    uint64_t harvested[ITEM_COUNT],made[ITEM_COUNT];
+    uint64_t line_made[ITEM_COUNT],drilled,delivered,folded,conveyed;
+    Order orders[MAX_TARGETS];
+    int order_count,dispatch_next,shipments_left,fold_charge;
+    uint64_t shipments;
+    int tier, research, research_left, mastered;
+    bool sandbox, won;
+    uint64_t elapsed;
+    int dives, discovered;
+    int furthest;
+    int orbital[4]; // orbital infrastructure paid for after the signal
+    uint64_t cargo_sent;
+    int launch, launch_left, transport_cooldown, drill_charge;
+    int scenario; // -1 open world, 0..7 labs, 8 campus, 9 mining field
+    int64_t cam_x,cam_y;
+    int cam_zoom;
+    int hot_type[10],hot_id[10];
+} Progress;
+typedef struct {
+    double x,y,vx,vy; // Feet center
+    float hp,jet,shield;
+    int facing,damage,flight,tool,grounded;
+    double gait;
+} Robot;
+typedef struct {
+    int recipe, remaining; // requested recipe and its unfinished batches
+    int ticks, station; // current batch, -1 for handwork or waiting for a station
+    int power, step, count;
+    struct { int recipe, batches, keep_out, keep_by; } steps[1024];
+    int held[ITEM_COUNT]; // paid ingredients and completed parts still needed
+} Job;
+typedef struct {Pos x,y; bool active;} Mark;
+typedef struct {
+    Progress p;
+    Robot bot;
+    Building buildings[MAX_BUILDINGS];
+    int used;
+    Job jobs[MAX_TASKS];
+    int job_count;
+    Mark marks[MAX_MARKS];
+    int target_item, target_tech;
+    uint64_t achievements;
+} State;
+typedef struct { int generated, demand, battery, capacity, percent; } Network;
+typedef struct {
+    double x,y;
+    float vx,vy,life,total;
+    Color color;
+    int kind;
+} Fx;
+typedef struct {char text[144]; int ticks; Color color;} Log;
+typedef struct {
+    World w;
+    State s;
+    Network networks[MAX_BUILDINGS+1];
+    int network_count;
+    struct Factory *factory;
+    int site_head[SITE_BUCKETS],site_next[MAX_BUILDINGS],placed[B_COUNT],free_hint;
+    int full_warning, logistics_tick;
+    Pos view_x,view_y;
+    bool remote_view,auto_cell;
+    bool power_dirty;
+    Fx fx[MAX_FX];
+    int fx_head;
+    Log log[LOG_N];
+    bool silent;
+    int victory, new_tier, last_sound;
+    int focus_rx,focus_ry;
+    int order_status[MAX_TARGETS];
+} Game;
+extern const int dx[4],dy[4];
+enum {D_IDLE,D_HOLD,D_STOCKED,D_RUNNING,D_BUSY,D_STATION,D_MISSING,D_FUEL,D_ASSEMBLER,D_FULL,D_OFF};
+static inline bool project_done(const Game *g,int i){return !!(g->s.achievements&(UINT64_C(1)<<i));}
+int order_limit(Game *g);
+int shipment_size(Game *g);
+int order_pending(Game *g,Id item);
+const char *order_set(Game *g,int recipe,int target);
+void order_clear(Game *g,int index);
+void tick_dispatch(Game *g);
+bool dispatch_valid(Game *g);
+int project_amount(Game *g,int i);
+int project_extra(Game *g,int i);
+bool commission(Game *g,int project);
+extern const char *status_name[];
+static inline int inventory(Game *g,Id id){return g->s.p.amount[id];}
+static inline bool unlocked(Game *g,int t){return !t||g->s.p.tech[t]||g->s.p.sandbox;}
+static inline int rank_of(Game *g){return g->s.p.sandbox?TIERS-1:g->s.p.tier;}
+static inline Pos snap(Pos p){return div_floor(p,TILE)*TILE;}
+static inline Id mined(Id i){return i==M_COAL_SEAM?M_COAL:i;}
+void notice(Game *g,Color color,const char *fmt,...) __attribute__((format(printf,3,4)));
+void effect(Game *g,double x,double y,float vx,float vy,int ticks,Color color,int kind);
+void chime(Game *g,int event);
+void discover(Game *g,Id id);
+void gain(Game *g,Id id,int n);
+void crafted(Game *g,Id id,int n);
+bool afford(Game *g,const Stack *items,int len,int times);
+void pay(Game *g,const Stack *items,int len,int times);
+Building *building_at(Game *g,Pos x,Pos y);
+void rebuild_sites(Game *g);
+void factory_free(Game *g);
+int storage_capacity(Game *g,Id id);
+int free_space(Game *g,Id id);
+int reach(Game *g);
+bool travel(Game *g,Pos x,Pos y);
+float sky_daylight(uint32_t tick);
+Building *first_machine(Game *g,int kind);
+const char *can_build(Game *g,int kind,Pos x,Pos y); // NULL = valid
+Building *place(Game *g,int kind,Pos x,Pos y,int dir,bool allow_ghost);
+bool may_remove(Game *g,Building **sites,int count);
+bool remove_building(Game *g,Building *b);
+bool upgrade_machine(Game *g,Building *b);
+void game_init(Game *g,uint32_t seed,int terrain,bool sandbox);
+void game_free(Game *g);
+void tick_game(Game *g,int ax,int ay,bool thrust);
+bool launch_module(Game *g,int module);
+int launch_cost(Game *g,int module,Stack out[4]);
+int dig(Game *g,Pos x,Pos y,int radius);
+int cut_with_drill(Game *g,Pos x,Pos y,int radius,bool boost);
+bool spray(Game *g,Pos x,Pos y,int radius,Id id);
+void warp(Game *g,Pos x,Pos y);
+int research_cost(Game *g,int tech);
+bool can_research(Game *g,int tech);
+bool research(Game *g,int tech);
+bool deliver(Game *g);
+const char *queue_job(Game *g,int recipe,int n);
+void cancel_job(Game *g,int idx);
+bool valid_job(const Game *g,const Job *job);
+int recipe_for(Game *g,Id output,bool available);
+int craftable(Game *g,int recipe);
+bool reserved(Game *g,Building *b);
+void tick_factory(Game *g);
+int stock_count(const Building *b,Id id);
+int stock_add(Building *b,Id id,int n); // quantity actually stored
+int stock_take(Building *b,Id id,int n); // quantity removed
+int watts_used(const Building *b);
+int recipe_ticks(Game *g,Building *b,int recipe);
+int room_check(Game *g,Building *b,int *temp);
+void fire_room(Game *g,Building *b);
+void starter_line(Game *g,Pos x,Pos y);
+bool save_game(Game *g,const char *path);
+bool load_game(Game *g,const char *path);
+void tick_production(Game *g);
+const char *plan_job(Game *g,int recipe,int n);
+bool can_plan(Game *g,int recipe,int n);
+bool station_accepts(Game *g,Building *b,Id id);
+void mining_field(Game *g,Pos x,Pos y);

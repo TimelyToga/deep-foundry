@@ -1,0 +1,428 @@
+#define _POSIX_C_SOURCE 200809L
+#include "game.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <zlib.h>
+
+/* The format is deliberately versioned and checksummed. It stores simulation
+ * objects as fixed-size records. The layout signature rejects saves made by
+ * an incompatible build before any record is used. */
+enum {
+  SAVE_VERSION = 1,
+  SAVE_MAX_CHUNKS = 100000,
+  SAVE_MAX_BYTES = 512 * 1024 * 1024
+};
+static const unsigned char magic[8] = {'T', 'I', 'M', 'S', 'T', 'A', 'R', 0};
+typedef struct {
+  uint32_t version, endian, cell_size, bool_size, material_count, item_count,
+      tech_count;
+  uint32_t progress_size, robot_size, building_size, job_size, mark_size;
+  uint32_t used, job_count, terrain, gravity, tick, frame, pollution;
+  uint32_t observed_size, chunk_count;
+  uint64_t changed, transitions;
+  uint32_t seed;
+} SaveHeader;
+
+typedef struct {
+  FILE *f;
+  uLong crc;
+  uint64_t bytes;
+  bool ok;
+} Stream;
+static bool transfer(Stream *s, void *p, size_t n, bool writing) {
+  if (!s->ok || n > UINT_MAX ||
+      s->bytes + n > SAVE_MAX_BYTES - sizeof(uint32_t)) {
+    s->ok = false;
+    return false;
+  }
+  size_t k = writing ? fwrite(p, 1, n, s->f) : fread(p, 1, n, s->f);
+  if (k != n) {
+    s->ok = false;
+    return false;
+  }
+  s->crc = crc32(s->crc, (const Bytef *)p, (uInt)n);
+  s->bytes += n;
+  return true;
+}
+static bool record(Stream *s, void *p, size_t n, bool wr) {
+  return transfer(s, p, n, wr);
+}
+static bool bool_valid(const bool *p) {
+  unsigned char v = 0;
+  memcpy(&v, p, sizeof(bool));
+  return v <= 1;
+}
+static bool bool_array_valid(const bool *p, size_t n) {
+  for (size_t i = 0; i < n; i++)
+    if (!bool_valid(p + i))
+      return false;
+  return true;
+}
+static bool valid_item(Id id) { return id > 0 && id < ITEM_COUNT; }
+static bool valid_stack(Stack s) {
+  return (!s.id && !s.n) || (valid_item(s.id) && s.n >= 0 && s.n <= 100000000);
+}
+static bool validate_game(Game *g) {
+  if (!g || g->w.terrain < PLANET || g->w.terrain > EMPTY || g->w.gravity < -1 ||
+      g->w.gravity > 2 || g->s.used < 0 || g->s.used > MAX_BUILDINGS ||
+      g->s.job_count < 0 || g->s.job_count > MAX_TASKS || g->s.p.tier < 0 ||
+      g->s.p.tier >= TIERS || g->s.p.research < 0 ||
+      g->s.p.research >= TECH_COUNT || g->s.p.mastered < 0 ||
+      g->s.p.mastered >= TECH_COUNT || g->s.target_item < 0 ||
+      g->s.target_item >= ITEM_COUNT || g->s.target_tech < 0 ||
+      g->s.target_tech >= TECH_COUNT || !isfinite(g->s.bot.x) ||
+      !isfinite(g->s.bot.y) || fabs(g->s.bot.y)>LIMIT-4096 || fabs(g->s.bot.x)>LIMIT-4096 || !isfinite(g->s.bot.vx) ||
+      !isfinite(g->s.bot.vy) || !isfinite(g->s.bot.gait) ||
+      !isfinite(g->s.bot.hp) || !isfinite(g->s.bot.jet) ||
+      !isfinite(g->s.bot.shield) || g->s.bot.hp < 0 || g->s.bot.hp > 1000 ||
+      g->s.bot.jet < 0 || g->s.bot.jet > 1000 || g->s.bot.shield < 0 ||
+      g->s.bot.shield > 1000 || g->s.bot.facing < 0 || g->s.bot.facing > 1 ||
+      g->s.bot.flight < 0 || g->s.bot.flight > 100 || g->s.bot.grounded < 0 ||
+      g->s.bot.grounded > 1 || g->s.p.discovered < 0 ||
+      g->s.p.discovered > MAT_COUNT || g->network_count < 0 ||
+      g->network_count > MAX_BUILDINGS + 1)
+    return false;
+  const Progress *p = &g->s.p;
+  if (p->drill_charge < 0 || p->drill_charge > 128 ||
+      p->launch < 0 || p->launch > 4 || p->launch_left < 0 ||
+      p->launch_left > 120*30 || (!!p->launch != !!p->launch_left) ||
+      p->transport_cooldown < 0 || p->transport_cooldown > 900 ||
+      p->cam_x <= -LIMIT || p->cam_x >= LIMIT || p->cam_y <= -LIMIT ||
+      p->cam_y >= LIMIT || p->scenario < -1 || p->scenario > 9)
+    return false;
+  for (int i = 0; i < 4; ++i)
+    if (p->orbital[i] < 0 || p->orbital[i] > 16 ||
+        (p->launch == i + 1 && p->orbital[i] >= 16))
+      return false;
+  if (!bool_valid(&g->s.p.sandbox) || !bool_valid(&g->s.p.won) ||
+      !bool_array_valid(g->s.p.seen, ITEM_COUNT) ||
+      !bool_array_valid(g->s.p.tech, TECH_COUNT))
+    return false;
+  if (!dispatch_valid(g)) return false;
+  for (int i = 0; i < ITEM_COUNT; i++)
+    if (g->s.p.amount[i] < 0 || g->s.p.amount[i] > 100000000)
+      return false;
+  for (int i = 0; i < g->s.used; i++) {
+    const Building *b = &g->s.buildings[i];
+    if (!bool_valid(&b->disabled) || !bool_valid(&b->ghost) || b->kind < 0 ||
+        b->kind >= B_COUNT || b->dir < 0 || b->dir > 3 || b->level < 0 ||
+        b->level > 3 || b->recipe < -1 || b->recipe >= recipe_count ||
+        b->filter >= ITEM_COUNT || b->progress < 0 || b->target < 0 ||
+        b->fuel < 0 || b->energy < 0 || b->counter < 0 || b->status < 0 ||
+        b->status > WRONG_MATERIAL || b->fraction < 0 || b->fraction > 100 ||
+        b->network < 0 || b->network > MAX_BUILDINGS || b->signal < 0 ||
+        b->signal > 1000000 || b->x <= -LIMIT || b->x >= LIMIT ||
+        b->y <= -LIMIT || b->y >= LIMIT || b->x%TILE || b->y%TILE || !valid_stack(b->cargo))
+      return false;
+    for (int j = 0; j < STOCK; j++)
+      if (!valid_stack(b->slots[j]))
+        return false;
+  }
+  for (int i = 0; i < g->s.job_count; i++) {
+    const Job *j = &g->s.jobs[i];
+    if (!valid_job(g,j))
+      return false;
+  }
+  for (int i = 0; i < MAX_MARKS; i++)
+    if (!bool_valid(&g->s.marks[i].active) ||
+        (g->s.marks[i].active &&
+         (g->s.marks[i].x <= -LIMIT || g->s.marks[i].x >= LIMIT ||
+          g->s.marks[i].y <= -LIMIT || g->s.marks[i].y >= LIMIT)))
+      return false;
+  return true;
+}
+
+static Chunk *lookup(World *w, Pos x, Pos y) {
+  uint64_t a = (uint64_t)x * 0x9e3779b185ebca87ull,
+           b = (uint64_t)y * 0xc2b2ae3d27d4eb4full;
+  uint64_t h = a ^ (b + (a << 6) + (a >> 2));
+  h ^= h >> 30;
+  h *= 0xbf58476d1ce4e5b9ull;
+  h ^= h >> 27;
+  h *= 0x94d049bb133111ebull;
+  h ^= h >> 31;
+  for (Chunk *c = w->table[(uint32_t)h & (HASH_SIZE - 1)]; c; c = c->hash_next)
+    if (c->x == x && c->y == y)
+      return c;
+  return NULL;
+}
+
+bool save_game(Game *g, const char *path) {
+  if (!path || !*path || strlen(path) > 3500 || !validate_game(g)) {
+    fprintf(stderr, "Save refused: game state is invalid.\n");
+    return false;
+  }
+  World *w = &g->w;
+  uint32_t chunks = 0;
+  for (int i = 0; i < HASH_SIZE; i++)
+    for (Chunk *c = w->table[i]; c; c = c->hash_next)
+      if (c->dirty || c->awake || c->pending)
+        if (++chunks > SAVE_MAX_CHUNKS) {
+          fprintf(stderr, "Save refused: more than %d changed chunks.\n",
+                  SAVE_MAX_CHUNKS);
+          return false;
+        }
+  SaveHeader h = {0};
+  h.version = SAVE_VERSION;
+  h.endian = 0x01020304;
+  h.cell_size = sizeof(Cell);
+  h.bool_size = sizeof(bool);
+  h.material_count = MAT_COUNT;
+  h.item_count = ITEM_COUNT;
+  h.tech_count = TECH_COUNT;
+  h.progress_size = sizeof(Progress);
+  h.robot_size = sizeof(Robot);
+  h.building_size = sizeof(Building);
+  h.job_size = sizeof(Job);
+  h.mark_size = sizeof(Mark);
+  h.used = (uint32_t)g->s.used;
+  h.job_count = (uint32_t)g->s.job_count;
+  h.terrain = (uint32_t)w->terrain;
+  h.gravity = (uint32_t)w->gravity;
+  h.tick = w->tick;
+  h.frame = w->frame;
+  h.pollution = (uint32_t)w->pollution;
+  h.observed_size = MAT_COUNT;
+  h.chunk_count = chunks;
+  h.changed = w->changed;
+  h.transitions = w->transitions;
+  h.seed = w->seed;
+  char temp[4096];
+  int z = snprintf(temp, sizeof(temp), "%s.tmp.XXXXXX", path);
+  if (z < 0 || (size_t)z >= sizeof(temp)) {
+    fprintf(stderr, "Save path is too long.\n");
+    return false;
+  }
+  int fd = mkstemp(temp);
+  if (fd < 0) {
+    fprintf(stderr, "Cannot create save beside %s: %s\n", path,
+            strerror(errno));
+    return false;
+  }
+  FILE *f = fdopen(fd, "wb");
+  if (!f) {
+    fprintf(stderr, "Cannot open temporary save: %s\n", strerror(errno));
+    close(fd);
+    unlink(temp);
+    return false;
+  }
+  Stream s = {.f = f, .crc = crc32(0L, Z_NULL, 0), .ok = true};
+  transfer(&s, (void *)magic, sizeof(magic), true);
+  record(&s, &h, sizeof(h), true);
+  record(&s, &g->s.p, sizeof(g->s.p), true);
+  record(&s, &g->s.bot, sizeof(g->s.bot), true);
+  record(&s, &g->s.used, sizeof(g->s.used), true);
+  record(&s, g->s.buildings, (size_t)g->s.used * sizeof(Building), true);
+  record(&s, &g->s.job_count, sizeof(g->s.job_count), true);
+  record(&s, g->s.jobs, (size_t)g->s.job_count * sizeof(Job), true);
+  record(&s, g->s.marks, sizeof(g->s.marks), true);
+  record(&s, &g->s.target_item, sizeof(g->s.target_item), true);
+  record(&s, &g->s.target_tech, sizeof(g->s.target_tech), true);
+  record(&s, &g->s.achievements, sizeof(g->s.achievements), true);
+  record(&s, w->observed, sizeof(w->observed), true);
+  for (int i = 0; s.ok && i < HASH_SIZE; i++)
+    for (Chunk *c = w->table[i]; s.ok && c; c = c->hash_next) {
+      if (!(c->dirty || c->awake || c->pending))
+        continue;
+      uLong bound = compressBound(sizeof(Cell) * AREA);
+      unsigned char *packed = malloc(bound);
+      if (!packed) {
+        s.ok = false;
+        break;
+      }
+      uint32_t length = 0;
+      if (!world_pack(w, c, packed, &length) || length > bound) {
+        free(packed);
+        s.ok = false;
+        break;
+      }
+      uint32_t checksum = (uint32_t)crc32(0L, packed, length);
+      uint64_t active = c->awake, pending = c->pending;
+      record(&s, &c->x, sizeof(c->x), true);
+      record(&s, &c->y, sizeof(c->y), true);
+      record(&s, &active, sizeof(active), true);
+      record(&s, &pending, sizeof(pending), true);
+      record(&s, &length, sizeof(length), true);
+      record(&s, &checksum, sizeof(checksum), true);
+      if (s.ok)
+        transfer(&s, packed, length, true);
+      free(packed);
+    }
+  uint32_t final_crc = (uint32_t)s.crc;
+  bool ok = s.ok &&
+            fwrite(&final_crc, 1, sizeof(final_crc), f) == sizeof(final_crc) &&
+            fflush(f) == 0 && fsync(fileno(f)) == 0;
+  if (fclose(f) != 0)
+    ok = false;
+  if (ok && rename(temp, path) != 0) {
+    fprintf(stderr, "Cannot replace save %s: %s\n", path, strerror(errno));
+    ok = false;
+  }
+  if (!ok) {
+    fprintf(stderr,
+            "Could not complete save %s. The previous save is unchanged.\n",
+            path);
+    unlink(temp);
+    return false;
+  }
+  return true;
+}
+
+bool load_game(Game *g, const char *path) {
+  if (!g || !path || !*path || strlen(path) > 3500)
+    return false;
+  FILE *f = fopen(path, "rb");
+  if (!f) {
+    fprintf(stderr, "Cannot open save %s: %s\n", path, strerror(errno));
+    return false;
+  }
+  struct stat st;
+  if (fstat(fileno(f), &st) != 0 || st.st_size < 0 ||
+      st.st_size > SAVE_MAX_BYTES) {
+    fprintf(stderr, "Save has an invalid or excessive file size.\n");
+    fclose(f);
+    return false;
+  }
+  Game *tmp = calloc(1, sizeof(*tmp));
+  if (!tmp) {
+    fclose(f);
+    return false;
+  }
+  Stream s = {.f = f, .crc = crc32(0L, Z_NULL, 0), .ok = true};
+  unsigned char got_magic[8] = {0};
+  SaveHeader h = {0};
+  transfer(&s, got_magic, sizeof(got_magic), false);
+  record(&s, &h, sizeof(h), false);
+  if (!s.ok || memcmp(got_magic, magic, sizeof(magic)) ||
+      h.version != SAVE_VERSION || h.endian != 0x01020304 ||
+      h.cell_size != sizeof(Cell) || h.bool_size != sizeof(bool) ||
+      h.material_count != MAT_COUNT || h.item_count != ITEM_COUNT ||
+      h.tech_count != TECH_COUNT || h.progress_size != sizeof(Progress) ||
+      h.robot_size != sizeof(Robot) || h.building_size != sizeof(Building) ||
+      h.job_size != sizeof(Job) || h.mark_size != sizeof(Mark) ||
+      h.used > MAX_BUILDINGS || h.job_count > MAX_TASKS || h.terrain > EMPTY ||
+      (int32_t)h.gravity < -1 || (int32_t)h.gravity > 2 || h.observed_size != MAT_COUNT ||
+      h.chunk_count > SAVE_MAX_CHUNKS) {
+    fprintf(stderr, "Save is incompatible or has an invalid header.\n");
+    goto fail;
+  }
+  world_init(&tmp->w, h.seed, (int)h.terrain);
+  tmp->w.gravity = (int32_t)h.gravity;
+  tmp->w.tick = h.tick;
+  tmp->w.frame = h.frame ? h.frame : 1;
+  tmp->w.pollution = (int32_t)h.pollution;
+  tmp->w.changed = h.changed;
+  tmp->w.transitions = h.transitions;
+  record(&s, &tmp->s.p, sizeof(tmp->s.p), false);
+  record(&s, &tmp->s.bot, sizeof(tmp->s.bot), false);
+  int used = 0, jobs = 0;
+  record(&s, &used, sizeof(used), false);
+  if (used < 0 || used > MAX_BUILDINGS || used != (int)h.used) {
+    fprintf(stderr, "Save building count does not match its header.\n");
+    goto fail;
+  }
+  tmp->s.used = used;
+  record(&s, tmp->s.buildings, (size_t)used * sizeof(Building), false);
+  record(&s, &jobs, sizeof(jobs), false);
+  if (jobs < 0 || jobs > MAX_TASKS || jobs != (int)h.job_count) {
+    fprintf(stderr, "Save job count does not match its header.\n");
+    goto fail;
+  }
+  tmp->s.job_count = jobs;
+  record(&s, tmp->s.jobs, (size_t)jobs * sizeof(Job), false);
+  record(&s, tmp->s.marks, sizeof(tmp->s.marks), false);
+  record(&s, &tmp->s.target_item, sizeof(tmp->s.target_item), false);
+  record(&s, &tmp->s.target_tech, sizeof(tmp->s.target_tech), false);
+  record(&s, &tmp->s.achievements, sizeof(tmp->s.achievements), false);
+  record(&s, tmp->w.observed, sizeof(tmp->w.observed), false);
+  if (s.ok)
+    for (int i = 0; i < MAT_COUNT; i++)
+      if (tmp->w.observed[i] > 1) {
+        s.ok = false;
+        break;
+      }
+  for (uint32_t i = 0; s.ok && i < h.chunk_count; i++) {
+    Pos x, y;
+    uint64_t awake, pending;
+    uint32_t length, checksum;
+    record(&s, &x, sizeof(x), false);
+    record(&s, &y, sizeof(y), false);
+    record(&s, &awake, sizeof(awake), false);
+    record(&s, &pending, sizeof(pending), false);
+    record(&s, &length, sizeof(length), false);
+    record(&s, &checksum, sizeof(checksum), false);
+    if (!s.ok)
+      break;
+    if (length == 0 || length > compressBound(sizeof(Cell) * AREA) ||
+        length > (uint32_t)(st.st_size)) {
+      s.ok = false;
+      break;
+    }
+    unsigned char *packed = malloc(length);
+    if (!packed) {
+      s.ok = false;
+      break;
+    }
+    transfer(&s, packed, length, false);
+    if (s.ok && (uint32_t)crc32(0L, packed, length) != checksum)
+      s.ok = false;
+    if (s.ok) {
+      ++tmp->w.frame;
+      if (!world_unpack(&tmp->w, x, y, awake, packed, length))
+        s.ok = false;
+    }
+    if (s.ok) {
+      Chunk *c = lookup(&tmp->w, x, y);
+      if (!c)
+        s.ok = false;
+      else
+        c->pending = pending;
+      world_trim(&tmp->w, 128);
+    }
+    free(packed);
+  }
+  uint32_t stored_crc = 0;
+  if (s.ok &&
+      fread(&stored_crc, 1, sizeof(stored_crc), f) != sizeof(stored_crc))
+    s.ok = false;
+  if (s.ok && (uint32_t)s.crc != stored_crc)
+    s.ok = false;
+  if (s.ok && (fgetc(f) != EOF || ferror(f)))
+    s.ok = false;
+  fclose(f);
+  f = NULL;
+  if (!s.ok) {
+    fprintf(
+        stderr,
+        "Save is truncated, corrupt, or contains an invalid world chunk.\n");
+    goto fail_closed;
+  }
+  if (!validate_game(tmp)) {
+    fprintf(stderr, "Save contains invalid game state.\n");
+    goto fail_closed;
+  }
+  tmp->w.creative=tmp->s.p.sandbox;
+  tmp->network_count = 0;
+  tmp->power_dirty = true;
+  tmp->fx_head = 0;
+  tmp->silent=g->silent;
+  tmp->focus_rx=340;tmp->focus_ry=213;
+  rebuild_sites(tmp);
+  game_free(g);
+  *g = *tmp;
+  free(tmp);
+  return true;
+fail:
+  fclose(f);
+fail_closed:
+  world_free(&tmp->w);
+  free(tmp);
+  return false;
+}

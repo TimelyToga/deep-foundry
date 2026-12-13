@@ -1,0 +1,249 @@
+#include "app.h"
+
+static const char *status[]={"Checking","Paused","Stocked","On order","Station busy","Build station",
+    "Need inputs","Refuel","Need assembler","Storage full","No power"};
+static const char *steps[]={
+    "Load copper ore in a crate. Send it into an automatic crusher with a belt. The First crusher blueprint has the full layout.",
+    "Face two bores into a seam. Use steam at first. Belts and lifts extract their cargo from the opposite side.",
+    "Belts count items as they leave the tile. Place a buffer bank within six tiles of a generator to keep lines running at dusk.",
+    "Supply a pressure reactor with the ingredients shown in Fabrication. Dedicate an output to the waste stream.",
+    "Power a construction depot and run a belt into it. It transfers finished goods into your pack while space remains.",
+    "Build two powered fold gates. Give them the same filter and put a receiving crate in front of the far gate.",
+    "Deploy the sixteen-bore mine and upgrade each cutter. Extend its power grid and set ore filters from Fleet.",
+    "Build orbital modules after the last Hub repair. Use the extra drill range to sink longer shafts under the mine."
+};
+static const int kinds[]={B_CRUSHER,B_DRILL,B_BELT,B_CHEM,B_DEPOT,B_WARP,B_DRILL,B_FUSION};
+static int find_order(App *a,int recipe){
+    Progress *p=&a->g->s.p;
+    if(recipe<0)return -1;
+    for(int j=0;j<p->order_count;j++)
+        if(recipes[p->orders[j].recipe].out.id==recipes[recipe].out.id)return j;
+    return -1;
+}
+void pick_order(App *a,int recipe,int units){
+    if(recipe<0||recipe>=recipe_count||!recipes[recipe].machine)return;
+    open_panel(a,DISPATCHER);
+    a->tab=0;a->sub=1;a->recipe=recipe;a->qty=units;
+    snprintf(a->search,sizeof a->search,"%s",name_of(recipes[recipe].out.id));
+}
+static void view_target(App *a,int index){
+    Progress *p=&a->g->s.p;
+    a->sub=0;a->recipe=-1;a->editing=false;a->search[0]=0;
+    if(index>=0&&index<p->order_count){
+        a->recipe=p->orders[index].recipe;a->qty=p->orders[index].target;
+    }
+}
+static void project_list(App *a,Rect l,Rect r){
+    Canvas *c=&a->screen;Game *g=a->g;
+    int k=bound(a->detail,0,PROJECTS-1),row=l.h/PROJECTS;
+    for(int i=0;i<PROJECTS;i++){
+        const Project *p=&projects[i];
+        Rect q={l.x,l.y+i*row,l.w,row-5};
+        bool won=project_done(g,i),current=i<=rank_of(g);
+        bool met=project_amount(g,i)>=p->goal&&project_extra(g,i)>=p->extra;
+        Color col=won?GREEN:!current?DIM:met?GOLD:CYAN;
+        int y=q.y+(q.h-37)/2;
+        panel_box(c,q,i==k?mix(UI_SHEET,col,26):over(a,q)?UI_HOVER:UI_DARK,i==k?col:UI_EDGE);
+        machine_art(c,kinds[i],l.x+12,y,36,0,0,a->time,won,0);
+        fit(c,q.x+62,y,q.w-185,BOLD,19,current?WHITE:MUTED,p->name);
+        right_text(c,q.x+q.w-15,y+2,BOLD,16,col,won?"Complete":current?met?"Ready":"Active":ages[i]);
+        bar(c,(Rect){q.x+62,y+28,q.w-78,4},won?1.f:(float)project_amount(g,i)/p->goal,col);
+        if(click(a,q))a->detail=k=i;
+    }
+    const Project *p=&projects[k];
+    bool won=project_done(g,k),current=k<=rank_of(g),met=project_amount(g,k)>=p->goal&&project_extra(g,k)>=p->extra;
+    int x=r.x,y=r.y,w=r.w,bottom=y+r.h;
+    textf(c,x,y,BOLD,15,GOLD,"PROJECT %02d   /   %s",k+1,ages[k]);
+    text(c,x,y+21,BOLD,29,WHITE,p->name);
+    wrap(c,x,y+67,w,REG,18,WHITE,p->task);
+    char progress[108];
+    int n=project_amount(g,k);
+    snprintf(progress,sizeof progress,"%d / %d",n,p->goal);
+    if(p->extra)snprintf(progress,sizeof progress,"%d / %d       Sites %d / %d",n,p->goal,project_extra(g,k),p->extra);
+    fit(c,x,y+113,w,MONO,16,CYAN,progress);
+    bar(c,(Rect){x,y+137,w,5},(float)n/p->goal,CYAN);
+    wrap(c,x,y+153,w,REG,17,MUTED,steps[k]);
+    int rewards=bottom-211;
+    text(c,x,rewards,BOLD,15,GREEN,won?"ONLINE":"UPGRADE");
+    wrap(c,x,rewards+20,w,BOLD,18,WHITE,p->reward);
+    for(int i=0;i<2&&!won;i++){
+        stack_row(a,(Rect){x,rewards+69+i*34,w,33},p->cost[i],true);
+        if(a->panel!=DISPATCHER)return;
+    }
+    Rect go={x,bottom-45,w-147,45};
+    if(action(a,go,g->s.p.sandbox?"Expeditions only":won?"Commissioned":!current?"Reach this age first":met?"Pay and commission":"In progress",
+        GOLD,!g->s.p.sandbox&&!won&&current&&met&&afford(g,p->cost,2,1)))commission(g,k);
+    if(button(a,(Rect){x+w-139,bottom-45,139,45},k==7?"Orbital link":k==3?"Recipe":"Blueprints",CYAN,false)){
+        if(k==3){int recipe=recipe_for(g,P_COOLANT,false);if(recipe>=0)pick_recipe(a,recipe);else pick_tech(a,T_FLUIDS);}
+        else open_panel(a,k==7?ORBIT:SCHEMATICS);
+    }
+}
+
+static void product_list(App *a,Rect r){
+    Game *g=a->g;Progress *p=&g->s.p;Canvas *c=&a->screen;
+    bool picker=a->sub==1;
+    int ids[MAX_RECIPES],n=0;
+    if(picker){
+        Rect search={r.x,r.y,r.w-96,38};
+        search_field(a,search,"Find an unlocked station recipe");
+        if(button(a,(Rect){r.x+r.w-90,r.y,90,38},"Orders",MUTED,false)){
+            view_target(a,0);a->scroll=0;return;
+        }
+        for(int i=0;i<recipe_count;i++){
+            Recipe *q=&recipes[i];
+            if(q->machine&&unlocked(g,q->tech)&&unlocked(g,machines[q->machine].tech)&&
+               (matches(name_of(q->out.id),a->search)||matches(machines[q->machine].name,a->search)))ids[n++]=i;
+        }
+    }else{
+        textf(c,r.x,r.y+7,BOLD,19,WHITE,"%d / %d stock targets",p->order_count,order_limit(g));
+        if(button(a,(Rect){r.x+r.w-148,r.y,148,38},"+ New target",CYAN,false)){
+            a->sub=1;a->recipe=-1;a->scroll=0;a->editing=true;return;
+        }
+        for(int i=0;i<p->order_count;i++)ids[n++]=p->orders[i].recipe;
+    }
+    r.y+=49;r.h-=49;
+    if(!n){
+        wrap(c,r.x,r.y+22,r.w,REG,19,MUTED,!picker?"Select New target to keep an item in stock.":!order_limit(g)?
+            "Unlock station recipes and research A moving line to automate your pack.":"No matching station recipe.");
+        return;
+    }
+    int rows=max_i(1,r.h/60);
+    scroll_bar(a,r,n,rows,&a->scroll);
+    for(int i=a->scroll;i<min_i(n,a->scroll+rows);i++){
+        int ri=ids[i];
+        Recipe *recipe=&recipes[ri];
+        Id id=recipe->out.id;
+        Rect row={r.x,r.y+60*(i-a->scroll),r.w-11,54};
+        bool active=a->recipe==ri;
+        panel_box(c,row,active?0x203b49:over(a,row)?UI_HOVER:UI_DARK,active?CYAN:UI_EDGE);
+        icon(c,id,row.x+10,row.y+9,36);
+        int x=row.x+57,right=row.x+row.w-12;
+        fit(c,x,row.y+5,row.w-190,BOLD,18,WHITE,name_of(id));
+        if(picker){
+            fit(c,x,row.y+28,row.w-156,REG,16,MUTED,machines[recipe->machine].name);
+            char sz[32];snprintf(sz,sizeof sz,"x %d",recipe->out.n);
+            right_text(c,right,row.y+9,BOLD,18,GOLD,sz);
+            right_text(c,right,row.y+30,BOLD,14,DIM,find_order(a,ri)<0?"":"Target set");
+        }else{
+            Order *o=&p->orders[i];
+            int state=o->paused?D_HOLD:g->order_status[i];
+            Color col=state==D_HOLD?DIM:state==D_RUNNING?CYAN:state==D_STOCKED?GREEN:state==D_IDLE?MUTED:GOLD;
+            right_text(c,right,row.y+7,BOLD,16,col,status[state]);
+            char sz[62];snprintf(sz,sizeof sz,"%d / %d",inventory(g,id),o->target);
+            right_text(c,right,row.y+30,MONO,14,MUTED,sz);
+            bar(c,(Rect){x,row.y+34,row.w-226,5},(float)inventory(g,id)/o->target,col);
+        }
+        if(click(a,row)){
+            a->recipe=ri;
+            int k=find_order(a,ri);
+            a->qty=k>=0?p->orders[k].target:recipe->out.n*4;
+        }
+    }
+}
+
+static void target_detail(App *a,Rect r){
+    Game *g=a->g;Canvas *c=&a->screen;Progress *p=&g->s.p;
+    int x=r.x,y=r.y,w=r.w,bottom=y+r.h,ri=a->recipe;
+    bool network=unlocked(g,T_NETWORK),drones=unlocked(g,T_DRONES);
+    if(ri<0||ri>=recipe_count||!order_limit(g)){
+        text(c,x,y,BOLD,26,WHITE,"Keep a reserve");
+        int yy=y+55;
+        static const int techs_needed[]={T_LOGISTICS,T_NETWORK,T_DRONES,T_QUANTUM};
+        static const char *notes[]={
+            "Two targets. An active steam assembler schedules work at your stations. Each order consumes one steam.",
+            "Six targets. A cell pack replaces steam and powers 32 orders. Each order can now contain eight batches.",
+            "Twelve targets. Drones can also queue missing ingredients. One cell pack covers 128 orders.",
+            "Twenty-four targets. One cell pack covers 512 orders."
+        };
+        for(int i=0;i<4;i++){
+            int t=techs_needed[i];
+            Rect link={x,yy,w,29};
+            if(over(a,link))box(c,x,yy,w,29,UI_HOVER);
+            textf(c,x+4,yy+2,BOLD,18,unlocked(g,t)?CYAN:GOLD,"%s   >",techs[t].name);
+            if(click(a,link)){pick_tech(a,t);return;}
+            yy+=31+wrap(c,x+4,yy+31,w-8,REG,17,MUTED,notes[i])+11;
+        }
+        if(button(a,(Rect){x,bottom-42,w,42},"View steam assembler",CYAN,false))pick_building(a,B_ASSEMBLER);
+        return;
+    }
+    Recipe *q=&recipes[ri];
+    Id id=q->out.id;int k=find_order(a,ri);
+    icon(c,id,x+2,y+2,50);
+    fit(c,x+64,y,w-70,BOLD,25,WHITE,name_of(id));
+    textf(c,x+64,y+31,REG,17,MUTED,"%d in storage     %d ordered",inventory(g,id),order_pending(g,id));
+    Rect station={x,y+61,w,36};
+    if(button(a,station,machines[q->machine].name,BLUE,false)){pick_building(a,q->machine);return;}
+    machine_art(c,q->machine,x+9,y+66,26,0,0,a->time,false,0);
+    text(c,x,y+110,BOLD,15,CYAN,"STOCK TARGET");
+    int cap=storage_capacity(g,id),batch=q->out.n;
+    a->qty=bound(a->qty,1,cap);
+    Rect sel={x,y+133,w,36};
+    int increment=batch*(a->in.shift?10:1);
+    if(button(a,(Rect){sel.x,sel.y,46,36},"-",WHITE,false))a->qty=max_i(1,a->qty-increment);
+
+    char buf[160];
+    snprintf(buf,sizeof buf,"%d",a->qty);
+    center(c,(Rect){sel.x+47,sel.y,112,36},MONO,19,GOLD,buf);
+    if(button(a,(Rect){sel.x+160,sel.y,46,36},"+",WHITE,false))a->qty=min_i(cap,a->qty+increment);
+    if(button(a,(Rect){sel.x+212,sel.y,64,36},"x 2",WHITE,false))a->qty=min_i(cap,a->qty*2);
+    if(button(a,(Rect){sel.x+282,sel.y,64,36},"Half",WHITE,false))a->qty=max_i(1,a->qty/2);
+    if(button(a,(Rect){sel.x+352,sel.y,w-352,36},"Max",WHITE,false))a->qty=max_i(batch,cap/batch*batch);
+    if(over(a,sel))tip(a,"Target in units","Adjust by one batch. Shift adjusts by ten. Production stops when stored and queued stock reach this target.");
+    textf(c,x,y+182,BOLD,15,MUTED,"INPUTS FOR %d UNITS",batch);
+    for(int i=0;i<4;i++){
+        stack_row(a,(Rect){x,y+205+30*i,w,29},q->in[i],true);
+        if(a->panel!=DISPATCHER)return;
+    }
+    int info=bottom-128;
+    if(!first_machine(g,B_ASSEMBLER)){
+        if(button(a,(Rect){x,info,w,33},"Build or enable a steam assembler",GOLD,false)){pick_building(a,B_ASSEMBLER);return;}
+    }else{
+        if(p->sandbox)snprintf(buf,sizeof buf,"Sandbox   /   No dispatch fee");
+        else if(network)snprintf(buf,sizeof buf,"Shipments left   %d    /    %d per cell pack",p->shipments_left,shipment_size(g));
+        else snprintf(buf,sizeof buf,"One steam per order    /    %d stored",inventory(g,M_STEAM));
+        fit(c,x,info,w,BOLD,17,CYAN,buf);
+    }
+    fit(c,x,info+36,w,REG,17,MUTED,drones?"Drones can craft missing ingredients from stored supplies.":"Keep inputs in your pack. The station works at its normal speed.");
+    Rect accept={x,bottom-45,w,45};
+    if(k>=0){
+        accept.w=w-200;
+        Order *o=&p->orders[k];
+        if(button(a,(Rect){x+w-192,bottom-45,90,45},o->paused?"Resume":"Pause",BLUE,false)){
+            o->paused=!o->paused;g->order_status[k]=o->paused?D_HOLD:D_IDLE;
+        }
+        if(button(a,(Rect){x+w-95,bottom-45,95,45},"Remove",RED,false)){
+            order_clear(g,k);view_target(a,0);a->scroll=0;
+            notice(g,GOLD,"Target removed. Existing jobs will finish.");return;
+        }
+    }
+    if(action(a,accept,k>=0?"Update target":"Set target",GOLD,k>=0||p->order_count<order_limit(g))){
+        const char *error=order_set(g,ri,a->qty);
+        if(error)notice(g,RED,"%s",error);
+        else{
+            view_target(a,find_order(a,ri));notice(g,CYAN,"Maintaining %d %s",a->qty,name_of(id));
+            a->scroll=max_i(0,find_order(a,ri)-2);
+        }
+    }
+}
+
+void dispatch_panel(App *a,Rect area){
+    Canvas *c=&a->screen;Game *g=a->g;
+    const char *names[]={"Stock orders","Factory projects"};
+    int tab=tab_buttons(a,(Rect){area.x,area.y,385,38},names,2,a->tab);
+    if(tab!=a->tab){
+        a->tab=tab;a->scroll=0;a->editing=false;
+        if(tab)a->detail=rank_of(g);
+        else{view_target(a,0);if(!g->s.p.order_count)a->sub=1;}
+    }
+    char sum[116];int done=0;
+    for(int i=0;i<PROJECTS;i++)done+=project_done(g,i);
+    if(a->tab)snprintf(sum,sizeof sum,"%d / 8 commissioned    /    Only automatic lines count",done);
+    else snprintf(sum,sizeof sum,"%llu shipments    /    %d orders in progress",
+        (unsigned long long)g->s.p.shipments,g->s.job_count);
+    right_text(c,area.x+area.w,area.y+11,BOLD,16,MUTED,sum);
+    int w=(area.w-40)/2,y=area.y+57,h=area.h-57;
+    Rect l={area.x,y,w,h},r={area.x+area.w-w,y,w,h};
+    box(c,area.x+w+19,y,1,h,UI_EDGE);
+    if(a->tab)project_list(a,l,r);
+    else {product_list(a,l);target_detail(a,r);}
+}

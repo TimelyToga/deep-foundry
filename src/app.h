@@ -1,0 +1,162 @@
+#pragma once
+#include "game.h"
+#include "draw.h"
+#include "sound.h"
+#include "labs.h"
+#include <SDL.h>
+
+// Game simulation never depends on UI state, input hardware or frame timing.
+typedef enum { START, CHOOSE, EXPERIMENTS, RUNNING, PAUSE, SAVES, SETTINGS, ENDING, CONFIRM } Page;
+typedef enum { CLOSED, PACK, FABRICATE, CONSTRUCT, PALETTE, RESEARCH, GUIDE, STATION, SURVEY, HELP, FLEET, SCHEMATICS, ORBIT, DISPATCHER } Panel;
+typedef enum { DRILL, PAINT, BUILD, REMOVE, SCAN, HEAT, CHILL, WIND, SELECT, PASTE, TOOL_COUNT } Tool;
+enum { ROUND, SEGMENT, FILL_RECT, OUTLINE, FLOOD, SHAPES };
+enum { NORMAL, TEMP, ELECTRIC, GEOLOGY, BLOCKS, OVERLAYS };
+enum { POINTS=10, LAB_AUTO=6, SLOTS=7 };
+enum { UI_BG=0x0d1828,UI_EDGE=0x394959,UI_SHEET=0x152335,UI_DARK=0x0a1422,UI_HOVER=0x263e50,
+    WHITE=0xf3f6f5,MUTED=0xa4b5c7,DIM=0x8194a8,GOLD=0xffc373,CYAN=0x65ebe0,RED=0xff8d77,
+    BLUE=0x91befa, GREEN=0x95ecaa, LILAC=0xc4adff };
+typedef struct {int tool,id;} Shortcut;
+typedef struct {
+    int mx,my,px,py,scroll;
+    bool left,right,middle,lc,rc,mc,lu,ru,mu;
+    bool ctrl,shift,alt,ui,consumed;
+    bool down[SDL_NUM_SCANCODES],pressed[SDL_NUM_SCANCODES];
+    char typed[64];
+} Input;
+typedef struct {
+    int zoom; // integer pixels per cell
+    double x,y;
+    Pos left,top; // cell at the top left
+    bool detached;
+    int shake;
+} Camera;
+typedef struct {
+    float volume,music,sfx;
+    bool fullscreen,vsync,fps,reduced,auto_save,tips,grid,auto_cell;
+    int zoom;
+    SDL_Scancode keys[32];
+} Settings;
+typedef struct {
+    uint32_t seed;
+    int tier,kind;
+    uint64_t played;
+    char name[64];
+    bool present;
+} Slot;
+typedef struct App {
+    Game *g;
+    Canvas screen,view;
+    Input in;
+    Camera cam;
+    Settings prefs;
+    Page page,back;
+    Panel panel,previous;
+    Tool tool;
+    int shape,radius,material,kind,dir,overlay;
+    bool grid,paused,step,quit,hidden,headless,ui_off,started,moved;
+    int speed,lab,slot,choose,hotkey,bind,confirm,slot_action;
+    int last_slot,selection,mode,settings_tab,boot;
+    uint64_t last_saved;
+    bool pending_save, resume_started;
+    double time,fps,accum,ms;
+    uint32_t seed;
+    Slot slots[SLOTS];
+    char assets[2048],folder[2048];
+    char hint[228],title[112],search[96],seed_edit[16];
+    int tooltip_x,tooltip_y;
+    int tab,scroll,detail,sub,selected,focus,filter,modal,age,recipe,qty;
+    bool editing;
+    Pos wx,wy,mouse_x,mouse_y,last_x,last_y,drag_x,drag_y;
+    bool dragging,erasing;
+    Shortcut bar[POINTS];
+    int brush_ticks,transition,seen_stage,mark,notify,flash,alert,help_scroll;
+    uint64_t frames;
+    struct Editor *editor;
+    struct Painter *painter;
+    struct Fleet *fleet;
+    struct Industry *industry;
+} App;
+static inline bool key(App *a,int k){return k>0&&k<SDL_NUM_SCANCODES&&a->in.pressed[k];}
+static inline bool held(App *a,int k){return k>0&&k<SDL_NUM_SCANCODES&&a->in.down[k];}
+static inline bool over(App *a,Rect r){return inside(r,a->in.mx,a->in.my);}
+static inline Pos cursor_x(App *a){return a->cam.left+a->in.mx/a->cam.zoom;}
+static inline Pos cursor_y(App *a){return a->cam.top+a->in.my/a->cam.zoom;}
+static inline int sx(App *a,Pos x){return (int)((x-a->cam.left)*a->cam.zoom);}
+static inline int sy(App *a,Pos y){return (int)((y-a->cam.top)*a->cam.zoom);}
+
+void setup(App *a,const char *assets,const char *folder,int w,int h);
+void teardown(App *a);
+void resize_screen(App *a,int w,int h);
+void new_game(App *a,uint32_t seed,bool sandbox,int terrain,int lab);
+void open_panel(App *a,Panel panel);
+void pick_item(App *a,Id id);
+void pick_recipe(App *a,int recipe);
+void pick_tech(App *a,int tech);
+void pick_building(App *a,int kind);
+void select_tool(App *a,int tool,int id);
+void assign_shortcut(App *a,int slot,int tool,int id);
+void industry_reset(App *a);
+void industry_destroy(App *a);
+void focus_camera(App *a,Pos x,Pos y);
+bool save_slot(App *a,int slot);
+bool load_slot(App *a,int slot);
+void read_slots(App *a);
+void write_config(App *a);
+void frame(App *a,double dt);
+void begin_input(App *a);
+void handle_input(App *a,const SDL_Event *event);
+void paint_world(App *a);
+void painter_destroy(App *a);
+void hud(App *a);
+void menu(App *a);
+void panels(App *a);
+void controls(App *a);
+void world_tools(App *a);
+void preview_tool(App *a);
+void editor_destroy(App *a);
+void edit_undo(App *a,bool redo);
+void schematic_panel(App *a,Rect area);
+void fleet_panel(App *a,Rect area);
+void survey_panel(App *a,Rect area);
+void orbit_sky(App *a);
+void orbit_panel(App *a,Rect area);
+void dispatch_panel(App *a,Rect area);
+void pick_order(App *a,int recipe,int units);
+void fleet_tick(App *a);
+void fleet_destroy(App *a);
+void guide_panel(App *a,Rect area);
+void research_panel(App *a,Rect area);
+void station_panel(App *a,Rect area);
+void industry_panel(App *a,Rect area);
+void guide_hint(App *a,char *label,int llen,char *hint,int hlen,Point *target);
+
+// Shared UI drawing. All text origins are top left.
+void panel_box(Canvas *c,Rect r,Color fill,Color rim);
+void label(Canvas *c,int x,int y,int w,const char *s,Color color);
+void center(Canvas *c,Rect r,int face,int size,Color color,const char *s);
+void right_text(Canvas *c,int right,int y,int face,int size,Color color,const char *str);
+void bar(Canvas *c,Rect r,float pct,Color color);
+bool click(App *a,Rect r);
+bool button(App *a,Rect r,const char *s,Color tint,bool selected);
+bool action(App *a,Rect r,const char *s,Color color,bool enabled);
+void tip(App *a,const char *title,const char *fmt,...) __attribute__((format(printf,3,4)));
+void tooltip(App *a);
+void scroll_bar(App *a,Rect r,int total,int visible,int *offset);
+void search_field(App *a,Rect r,const char *placeholder);
+bool matches(const char *str,const char *query);
+void count_text(char *s,int size,int n);
+void stack_row(App *a,Rect r,Stack stack,bool links);
+int tab_buttons(App *a,Rect area,const char **names,int n,int tab);
+bool check_range(App *a,Pos x,Pos y);
+int brush_limit(App *a);
+void push_page(App *a,Page page);
+void leave_menu(App *a);
+void restart_lab(App *a);
+void exit_to_title(App *a);
+void save_and_exit(App *a);
+void reset_keys(App *a);
+const char *key_name(App *a,int keycode);
+const char *action_name(int action);
+int settings_key_count(void);
+const char *tool_name(int t);
+void tool_icon(Canvas *c,int tool,int x,int y,int size,Color color);
