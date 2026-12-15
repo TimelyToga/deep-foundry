@@ -8,11 +8,11 @@
 typedef struct {
     Game *g;
     bool solar_only, automatic, bench, program, industry;
-    int gold, gold_fuel, setup;
+    int gold, gold_fuel, setup, platform;
     int mine_programs, mine_studies, mined_studies, study_lots, study_cells, study_packs;
     uint32_t gold_start, gold_end;
     int goals, accelerated, normal_ticks, powered_ticks, steam_fees, probes, mine_dock;
-    int sets[MAN_SITE + 1], reviews, stacks, chains;
+    int sets[MAN_SITE + 1], reviews, stacks, local;
     int requests[MAN_SITE + 1], topups, shipments, fees, auto_batches, auto_steps;
     int discards, drill_packs;
     int mining, coordinated, managed_cells, managed_lots, managed_packs;
@@ -232,6 +232,11 @@ static bool extract(Trip *t, int slot, Id id, int crew, int n, int *local_energy
     const char *reason = wing_order(g, slot, id, crew, t->automatic ? n - old : n, t->automatic);
     CHECK(!reason, "cannot assign %s: %s", name_of(id), reason);
     CHECK(inventory(g, P_DRONE) == fleet - crew && wings_valid(g), "fleet payment");
+    // Finishing the ring by hand can exhaust a forest or seam already
+    // worked by Dispatch. Give these crews the same paid travel budget.
+    bool mobile = !local_energy && dawn_stars(g) && ground_region(g, slot);
+    int moves = 0;
+    if (mobile) CHECK(!wing_roam(g, slot, 16), "authorize ground moves");
     uint32_t start = g->w.tick;
     bool saw_load = false;
     int local = local_energy ? wing_depot(g, slot) : -1;
@@ -241,10 +246,13 @@ static bool extract(Trip *t, int slot, Id id, int crew, int n, int *local_energy
         if (local_energy) CHECK(local >= 0 && (!flying || g->wing_dock[slot] == local), "local crew");
         CHECK(status != W_EMPTY && status != W_FUEL && g->w.tick - start < 54000, "mining %s: %s (%d/%d)",
               name_of(id), wing_states[status], inventory(g, id), n);
+        int previous = g->s.p.ground_moves[slot];
         if (running) {
             if (!dispatch_tick(t)) return false;
         } else
             wait_ticks(t, 1);
+        // Automatic recall clears the unused allowance without charging it.
+        if (mobile && wing->drones) moves += previous - g->s.p.ground_moves[slot];
         if (local_energy) {
             Building *b = &g->s.buildings[local];
             Network net = g->networks[b->network];
@@ -277,6 +285,8 @@ static bool extract(Trip *t, int slot, Id id, int crew, int n, int *local_energy
               g->s.p.harvested[id] - before == (uint64_t)(n - old) &&
               charge + sent * wing_pack(g) - wing->charge == n - old,
           "drone cargo or charge for %s", name_of(id));
+    sent += moves;
+    if (moves) printf("Mining %s required %d paid moves.\n", name_of(id), moves);
     if (t->automatic) {
         CHECK(!wing->drones && !g->s.p.wing_lot[slot] && wings_valid(g), "automatic recall");
     } else {
@@ -302,6 +312,7 @@ static bool drones(Trip *t, Id id, int count) {
     Game *g = t->g;
     Point mark = {0, depths[mat[id].hardness] + 128};
     terrain_source(id, &mark);
+    if (dawn_stars(g)) mark = ground_origin(g, id, mark);
     // At least 128 cells per order, so repeated small jobs can draw from stock.
     int n = max_i(count, inventory(g, id) + 128);
     int slot = guide_mine(g, mark, id, true);
@@ -320,6 +331,9 @@ static int route(Game *g, Id id) {
             if (p->machine && !first_machine(g, p->machine)) continue;
             if (p->in[0].id == M_RESIN_WOOD || p->in[0].id == M_SAWDUST) continue;
             if (id == M_BRINE && p->in[0].id != M_WATER) continue;
+            // A single Galena seam must supply both cell packs and shields
+            // before the crew can mine remotely. Wash it for double yield.
+            if (id == M_PB && p->in[0].id != M_PB_PURE) continue;
             // After the broadcast use aluminum plates and lithium packs for the shipyard.
             if (belt_unlocked(g) &&
                 ((id == P_PLATE && p->in[0].id != M_AL) || (id == P_BATTERY && p->in[0].id != M_LI)))
@@ -349,14 +363,13 @@ static int account_job(Trip *t, const Job *job) {
     return total;
 }
 
-// Review and pay for a real bench set, or select Craft chain for one item.
-// An unpaid site can install automatically on the tick after its parts arrive.
-static bool manual_job(Trip *t, const SupplyBill *bill, const BenchOrder *set, Building *site, int recipe,
-                       int amount) {
+// The bench may group hand recipes. Each actual machine is visited
+// separately, even when this script has to prepare several ingredients.
+static bool manual_job(Trip *t, const SupplyBill *bill, const BenchOrder *set, Building *site) {
     Game *g = t->g;
     CHECK(!g->s.job_count, "busy manual queue");
     memcpy(t->expected, g->s.p.amount, sizeof t->expected);
-    const char *why = set ? bench_queue(g, bill, &set->job) : plan_job(g, recipe, amount);
+    const char *why = bench_queue(g, bill, &set->job);
     CHECK(!why, "manual order: %s", why);
     Job *job = &g->s.jobs[0];
     CHECK(g->s.job_count == 1 && valid_job(g, job), "manual job");
@@ -365,12 +378,11 @@ static bool manual_job(Trip *t, const SupplyBill *bill, const BenchOrder *set, B
     ++t->jobs;
     int batches = account_job(t, job);
     t->batches += batches;
-    if (set) {
-        CHECK(set->batches == batches, "set size");
-        ++t->sets[site ? MAN_NONE : g->s.p.manifest_kind];
-        t->stacks += set->stacks;
-    } else if (job->count > 1)
-        ++t->chains;
+    CHECK(set->batches == batches, "set size");
+    for (int i = 0; i < job->count; ++i)
+        CHECK(!recipes[job->steps[i].recipe].machine, "handwork tried to use a machine");
+    ++t->sets[site ? MAN_NONE : g->s.p.manifest_kind];
+    t->stacks += set->stacks;
     uint32_t start = g->w.tick;
     while (g->s.job_count || (site && site->ghost)) {
         if (g->s.job_count && job->station >= 0 && !g->s.buildings[job->station].fraction) ++t->unpowered;
@@ -396,6 +408,62 @@ static bool whole_set(Trip *t, const SupplyBill *bill, BenchOrder *set) {
     return !bench_preview(t->g, bill, set) && set->short_stacks == set->stacks;
 }
 
+// Choose the exact recipe at a site. Account for its input debits before
+// advancing the clock, then take only the completed output slots.
+static bool produce(Trip *t, int recipe, int batches) {
+    Game *g = t->g;
+    const Recipe *p = &recipes[recipe];
+    Building *b = p->machine ? first_machine(g,p->machine) : NULL;
+    CHECK(!p->machine || (b && !reserved(g,b)), "no free %s", machines[p->machine].name);
+    if (b) {
+        CHECK(near(g,b->x+8,b->y+8) || unlocked(g,T_DRONES), "too far from %s at %lld,%lld",
+              machines[b->kind].name,(long long)b->x,(long long)b->y);
+        if (b->recipe == STATION_DISPATCH)
+            CHECK(!station_set(g,b,STATION_INPUTS,false),"unlink %s",machines[b->kind].name);
+        CHECK(!station_set(g,b,recipe,false),"select %s at %s",name_of(p->out.id),machines[b->kind].name);
+    }
+    while (batches > 0) {
+        int count = min_i(batches,BATCH);
+        if (b) {
+            count = min_i(count,station_limit(g,b));
+            int distinct = p->by.n ? 2 : 1;
+            int most = max_i(p->out.n,p->by.n);
+            count = min_i(count,(STOCK-8)/distinct*BATCH/most);
+        }
+        CHECK(count>0, "cannot load %s at %s",name_of(p->out.id),machines[p->machine].name);
+        invoice(t, p->in, COUNT(p->in), count);
+        const char *why = b ? station_load(g,b,count,NULL,true) : queue_handwork(g,recipe,count*p->out.n);
+        CHECK(!why, "%s at %s: %s",name_of(p->out.id),machines[p->machine].name,why);
+        CHECK(paid(t), "incorrect bill for %s", name_of(p->out.id));
+        ++t->jobs;
+        t->batches += count;
+        uint32_t start = g->w.tick;
+        uint64_t goal = b ? b->made + count*p->out.n : 0;
+        while (b ? b->made < goal : g->s.job_count) {
+            if (b && !b->fraction) ++t->unpowered;
+            CHECK(g->w.tick - start < 54000, "stalled on %s", name_of(p->out.id));
+            wait_ticks(t,1);
+        }
+        if (b) {
+            ++t->local;
+            CHECK(!g->s.job_count && b->made == goal, "unexpected queue or production");
+            int taken = 0;
+            CHECK(!station_collect(g,b,&taken) && taken == count*(p->out.n+p->by.n),
+                  "take output for %s", name_of(p->out.id));
+        }
+        t->expected[p->out.id] += p->out.n * count;
+        t->expected[p->by.id] += p->by.n * count;
+        CHECK(paid(t),"local output accounting for %s",name_of(p->out.id));
+        batches -= count;
+    }
+    // The pilot links the empty station to the paid network once researched.
+    if (b) {
+        int mode = order_limit(g) ? STATION_DISPATCH : STATION_INPUTS;
+        CHECK(!station_set(g,b,mode,false),"reset %s",machines[b->kind].name);
+    }
+    return true;
+}
+
 static bool craft(Trip *t, Id id, int count) {
     Game *g = t->g;
     int need = count - inventory(g, id);
@@ -408,36 +476,14 @@ static bool craft(Trip *t, Id id, int count) {
     Recipe *p = &recipes[recipe];
     int yield = id == p->out.id ? p->out.n : p->by.n;
     int batches = (need + yield - 1) / yield;
-    CHECK(!t->bench || batches <= BATCH, "batch selector limit for %s", name_of(id));
-    if (t->bench && can_plan(g, recipe, batches * p->out.n)) {
-        CHECK(manual_job(t, NULL, NULL, NULL, recipe, batches * p->out.n) && inventory(g, id) >= count,
-              "chain for %s", name_of(id));
-        t->active[id] = false;
-        return true;
-    }
     CHECK(supply(t, p->in, COUNT(p->in), batches), "making %s", name_of(id));
-    uint32_t start = g->w.tick;
-    if (p->machine)
-        while (!first_machine(g, p->machine)->fraction) {
-            ++t->unpowered;
-            CHECK(g->w.tick - start < 10800, "no power at %s", machines[p->machine].name);
-            wait_ticks(t, 1);
-        }
-    invoice(t, p->in, COUNT(p->in), batches);
-    const char *why = queue_job(g, recipe, batches * p->out.n);
-    CHECK(!why, "%s order: %s", name_of(id), why);
-    if (!paid(t)) return false;
-    ++t->jobs;
-    t->batches += batches;
-    while (g->s.job_count) {
-        if (p->machine && !first_machine(g, p->machine)->fraction) ++t->unpowered;
-        CHECK(g->w.tick - start < 32400, "stalled on %s", name_of(id));
-        wait_ticks(t, 1);
-    }
+    CHECK(produce(t,recipe,batches), "production failed on %s", name_of(id));
     t->active[id] = false;
-    t->expected[p->out.id] += p->out.n * batches;
-    t->expected[p->by.id] += p->by.n * batches;
-    CHECK(paid(t) && inventory(g, id) >= count, "output short on %s", name_of(id));
+    // Deliveries of a pack's own inputs cost packs. Top up the difference
+    // after paying those flights. Never assume a reserve survived shipping.
+    if (id==P_BATTERY && inventory(g,id)<count && inventory(g,id)>count-need)
+        return craft(t,id,count);
+    CHECK(inventory(g,id)>=count, "output short on %s (%d/%d)",name_of(id),inventory(g,id),count);
     return true;
 }
 
@@ -448,12 +494,6 @@ static bool supply(Trip *t, const Stack *cost, int n, int times) {
             Id id = cost[i].id;
             t->held[id] += cost[i].n * times;
             if (!craft(t, id, t->held[id])) return false;
-        }
-    // A chain can use parts listed earlier in a bill. Restock those before payment.
-    if (t->bench)
-        for (int i = 0; i < n; ++i) {
-            Id id = cost[i].id;
-            if (id && !craft(t, id, t->held[id])) return false;
         }
     for (int i = 0; i < n; ++i) t->held[cost[i].id] -= cost[i].n * times;
     CHECK(afford(g, cost, n, times), "missing inputs");
@@ -536,6 +576,12 @@ static bool coordinate(Trip *t, int kind, int id) {
         credit += p->wings[i].charge;
     }
     p->manifest_mine = t->mining;
+    // Timber runs out during settlement. The second fleet can also exhaust
+    // the first Heliopause seam. Enable the normal paid travel allowance
+    // for these orders. A crew spends one spare pack per actual relocation.
+    if (((kind == MAN_HABITAT || kind == MAN_DAWN) && id==PYRA) ||
+        ((kind == MAN_SHIP || kind == MAN_HELIOS) && ship_rank(g,id)>0))
+        p->manifest_moves = 16;
     CHECK(manifest_valid(g), "unsupported mining mode");
     ++t->coordinated;
     uint32_t start = g->w.tick, idle = 0;
@@ -622,7 +668,7 @@ static bool prepare(Trip *t, int kind, int id, const Stack *cost, int n) {
         BenchOrder set;
         CHECK(select_manifest(g, kind, id) && manifest_bill(g, kind, id, &bill), "review milestone");
         if (whole_set(t, &bill, &set)) {
-            CHECK(manual_job(t, &bill, &set, NULL, 0, 0) && afford(g, cost, n, 1), "milestone set");
+            CHECK(manual_job(t, &bill, &set, NULL) && afford(g, cost, n, 1), "milestone set");
             return true;
         }
     }
@@ -671,7 +717,7 @@ static bool construct(Trip *t, int kind, int x, int y) {
             BenchOrder set;
             supply_bill(g, &bill);
             if (whole_set(t, &bill, &set)) {
-                CHECK(manual_job(t, &bill, &set, site, 0, 0), "building set for %s", m->name);
+                CHECK(manual_job(t, &bill, &set, site), "building set for %s", m->name);
                 wait_ticks(t, 3);
                 return true;
             }
@@ -758,6 +804,11 @@ static bool equip(Trip *t, int tech) {
         if (tech == T_FUSION && !fuel(t, B_FUSION, M_DEUTERIUM, 40)) return false;
     }
     if (t->program && tech == T_ELECTRIC && !build(t, B_COMPUTER)) return false;
+    if (order_limit(g)) for (int i=0;i<g->s.used;i++) {
+        Building *b=&g->s.buildings[i];
+        if (!processor(b->kind) || b->kind==B_LAB || accepts_orders(b)) continue;
+        CHECK(!station_set(g,b,STATION_DISPATCH,false), "link %s",machines[b->kind].name);
+    }
     if (tech == T_SOLAR)
         for (int i = 0; i < 6; i++)
             if (!build(t, B_SOLAR)) return false;
@@ -821,9 +872,12 @@ static bool sky(Trip *t) {
     for (int i = 0; i < 130 && g->s.bot.y > -501; i++) {
         step(t, 0, true);
     }
-    CHECK(g->s.bot.y < -500 && near(g, 38, -477), "ascend");
+    // The recall pad can be wet. Land above the actual safe recall
+    // position, including when a nearby ledge was selected.
+    t->platform=(int)floor(g->s.bot.x);
+    CHECK(g->s.bot.y < -500 && near(g, t->platform, -477), "ascend");
     int stone = inventory(g, M_STONE);
-    CHECK(spray(g, 38, -477, 3, M_STONE) && inventory(g, M_STONE) < stone, "build stone platform");
+    CHECK(spray(g, t->platform, -477, 3, M_STONE) && inventory(g, M_STONE) < stone, "build stone platform");
     wait_ticks(t, 60);
     CHECK(g->s.bot.grounded && fabs(g->s.bot.y + 480) < 2, "sky landing");
     return true;
@@ -831,7 +885,7 @@ static bool sky(Trip *t) {
 
 static bool home(Trip *t) {
     Game *g = t->g;
-    if (!cut(t, 38, -477, 4)) return false;
+    if (!cut(t, t->platform, -477, 4)) return false;
     CHECK(travel(g, 38, 0), "recall");
     ++t->recalls;
     wait_ticks(t, 12);
@@ -850,14 +904,8 @@ static bool midnight(Trip *t) {
     int r = recipe_for(g, M_ICE, true);
     CHECK(r >= 0 && recipes[r].machine == B_CRYO, "night ice order unavailable");
     Recipe *p = &recipes[r];
-    invoice(t, p->in, COUNT(p->in), 1);
-    CHECK(!queue_job(g, r, p->out.n) && paid(t), "night ice payment");
     uint32_t start = g->w.tick;
-    while (g->s.job_count) {
-        CHECK(g->w.tick - start < 2400 && !sky_daylight(g->w.tick), "night ice stalled");
-        wait_ticks(t, 1);
-    }
-    t->expected[M_ICE] += p->out.n;
+    CHECK(produce(t,r,1) && !sky_daylight(g->w.tick) && g->w.tick-start < 2400, "night ice");
     CHECK(paid(t) && t->recalls == g->s.p.dives, "night ice or robot");
     printf("After arrival, the cryogenic column made %d ice in %u ticks at midnight.\n", p->out.n,
            g->w.tick - start);
@@ -898,12 +946,22 @@ static bool play(Trip *t) {
                                                                   : "solar with backup");
     puts("Age                    Ticks     Min   Cuts   Manual   Drone cells");
     int last_dive = t->program ? 4 : 5;
+    // Move the five paid starter machines with the player when the
+    // workshop relocates above the weather. Early remote access is locked.
+    const int starter[] = {B_KILN,B_SMELTER,B_PRESS,B_CRUSHER,B_LAB};
     for (int tier = 0; tier < TIERS; tier++) {
         int cuts = t->cuts, jobs = t->jobs, ore = t->wing_cells;
         uint32_t start = g->w.tick;
         CHECK(rank_of(g) == tier && mine(t, tier), "mining in %s", ages[tier]);
         if (tier > 0 && tier <= last_dive && !sky(t)) return false;
+        if(tier==1)for(int i=0;i<COUNT(starter);i++)
+            CHECK(build(t,starter[i]), "reinstall %s",machines[starter[i]].name);
         CHECK(study(t, tier) && g->s.p.dives == t->recalls, "in %s", ages[tier]);
+        if(!tier)for(int i=0;i<COUNT(starter);i++){
+            Building *b=first_machine(g,starter[i]);
+            CHECK(b&&near(g,b->x+8,b->y+8)&&remove_building(g,b), "pack %s",machines[starter[i]].name);
+        }
+        if (tier == 1 && t->industry && !pack_rig(t)) return false;
         if (tier > 0 && tier < last_dive && !home(t)) return false;
         printf("%-18s %9u %7.2f %6d %8d %13d\n", ages[tier], g->w.tick - start, (g->w.tick - start) / 1800.,
                t->cuts - cuts, t->jobs - jobs, t->wing_cells - ore);
@@ -1071,11 +1129,10 @@ static bool complete_crown(Trip *t) {
     if (t->bench) {
         int accepted = 0;
         for (int kind = MAN_NONE; kind <= MAN_CROWN; ++kind) {
-            CHECK(t->sets[kind], "missing set kind %d", kind);
             accepted += t->sets[kind];
         }
-        CHECK(t->chains && t->stacks > accepted && t->reviews >= accepted && accepted + t->chains <= t->jobs,
-              "bench coverage");
+        CHECK(t->local && t->stacks >= accepted && t->reviews >= accepted && accepted + t->local <= t->jobs,
+              "handwork and local station accounting");
     }
     if (t->mining)
         CHECK(t->coordinated > 0 && t->managed_packs > 0 && t->managed_lots > 0 && !t->topups,
@@ -1172,9 +1229,9 @@ int test_journey(void) {
                trip.coordinated * mining);
     if (ok && bench) {
         printf("%d set reviews. Bench orders for %d plans, %d studies, %d Hub, %d module and %d Crown bills, "
-               "covering %d stacks. %d separate multi-step chains.\n",
+               "covering %d stacks. %d local machine loads.\n",
                trip.reviews, trip.sets[MAN_NONE], trip.sets[MAN_STUDY], trip.sets[MAN_HUB],
-               trip.sets[MAN_MODULE], trip.sets[MAN_CROWN], trip.stacks, trip.chains);
+               trip.sets[MAN_MODULE], trip.sets[MAN_CROWN], trip.stacks, trip.local);
     }
     if (ok && stars) {
         printf("Additional sets for %d ships, %d colonies, %d habitats. Additional Order once requests "

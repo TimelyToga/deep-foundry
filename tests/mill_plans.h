@@ -52,7 +52,7 @@ static int mill_plans_input(App *a){
             Building *b=&g->s.buildings[i];
             VERIFY(b->x==expected[i].x&&b->y==expected[i].y&&b->kind==expected[i].kind);
             VERIFY(!b->ghost&&!b->dir&&b->level==(b->kind==B_FUSION?0:3));
-            VERIFY(!b->disabled&&!b->filter&&b->recipe==-1&&!b->fuel&&!b->energy&&!b->cargo.n);
+            VERIFY(!b->disabled&&!b->filter&&b->recipe==(processor(b->kind)?STATION_DISPATCH:STATION_INPUTS)&&!b->fuel&&!b->energy&&!b->cargo.n);
             for(int j=0;j<STOCK;j++)VERIFY(!b->slots[j].n);
         }
         for(int i=1;i<ITEM_COUNT;i++)VERIFY(inventory(g,i)==(i==M_WOOD?32:0));

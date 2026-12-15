@@ -25,7 +25,9 @@ static void supply(Game *g, const Stack *bill, int n) {
 }
 static Building *build(Game *g, int kind, int x) {
     supply(g, machines[kind].cost, 3);
-    return place(g, kind, x * TILE, 0, 0, false);
+    Building *b = place(g, kind, x * TILE, 0, 0, false);
+    if (b && processor(kind)) b->recipe = STATION_DISPATCH;
+    return b;
 }
 static void play(Game *g, int ticks) {
     while (ticks--) tick_game(g, 0, 0, false);
@@ -61,6 +63,10 @@ static bool orders(Game *g) {
     CHECK(g->order_status[0] == D_STATION);
     Building *furnace = build(g, B_SMELTER, 1);
     CHECK(furnace);
+    CHECK(!station_set(g,furnace,STATION_INPUTS,false));
+    play(g, 15);
+    CHECK(g->order_status[0]==D_LINK && !g->s.job_count && !p->shipments);
+    CHECK(!station_set(g,furnace,STATION_DISPATCH,false));
     furnace->disabled = true;
     play(g, 15);
     CHECK(g->order_status[0] == D_OFF);
@@ -354,6 +360,7 @@ static bool orbital(Game *g) {
     Building *mill = build(g, B_CRUSHER, 0);
     int grit = recipe_for(g, M_CU_GRIT, false);
     CHECK(mill && grit >= 0 && launch_module(g, 3));
+    CHECK(!station_set(g,mill,STATION_INPUTS,false));
     play(g, 359);
     CHECK(recipe_ticks(g, mill, grit) == 24);
     play(g, 1);
@@ -401,7 +408,8 @@ static bool orbital(Game *g) {
     // At midnight the array can run the drawbench only after a mirror
     // arrives. Production uses the new power on the next factory tick.
     Building *draw = build(g, B_WIREMILL, -1);
-    CHECK(draw && build(g, B_SOLAR, 1) && stock_add(draw, M_CU, 2) == 2);
+    CHECK(draw && !station_set(g,draw,STATION_INPUTS,false));
+    CHECK(build(g, B_SOLAR, 1) && stock_add(draw, M_CU, 2) == 2);
     g->w.tick = 5400;
     CHECK(launch_cost(g, 0, bill) == 180);
     supply(g, bill, 4);
@@ -413,10 +421,33 @@ static bool orbital(Game *g) {
     return true;
 }
 
+// Late colonies must be able to order each hand product from an actual
+// machine. A byproduct alone cannot serve a Dispatch stock target.
+static bool machine_routes(Game *g) {
+    start(g,TIERS-1);
+    bool hand[ITEM_COUNT]={0},line[ITEM_COUNT]={0};
+    for(int i=0;i<recipe_count;i++){
+        const Recipe *r=&recipes[i];
+        Id item=r->out.id;
+        if(!r->machine){hand[item]=true;continue;}
+        if(line[item])continue;
+        CHECK(processor(r->machine)&&r->ticks>0&&r->in[0].n>0);
+        CHECK(!order_set(g,i,1));
+        CHECK(g->s.p.order_count==1&&g->s.p.orders[0].recipe==i);
+        order_clear(g,0);
+        line[item]=true;
+    }
+    for(int i=1;i<ITEM_COUNT;i++)if(hand[i]&&!line[i]){
+        fprintf(stderr,"Hand product without a machine recipe: %s\n",name_of(i));
+        return false;
+    }
+    return true;
+}
+
 int test_dispatch(void) {
     Game *g = calloc(1, sizeof *g);
     if (!g) return 1;
-    bool ok = orders(g) && capacity(g) && automatic(g) && drones(g) && waste(g) && protected_steam(g) && freight(g) && orbital(g);
+    bool ok = machine_routes(g) && orders(g) && capacity(g) && automatic(g) && drones(g) && waste(g) && protected_steam(g) && freight(g) && orbital(g);
     game_free(g);
     free(g);
     return !ok;

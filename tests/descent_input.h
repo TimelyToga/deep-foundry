@@ -5,8 +5,7 @@ static int descent_input(App *a){
     Progress *p=&g->s.p;
     int w=bound(a->screen.w-92,984,1184)-44,h=bound(a->screen.h-80,616,812)-119;
     int x=(a->screen.w-w)/2,y=(a->screen.h-h-119)/2+74,right=x+w;
-    int chapter=(h<525?45:53)+10,body=h-chapter;
-    int entry=y+chapter+bound(body*31/100,128,178)+bound(body*39/100,154,222)+30;
+    int entry=y+19;
     int middle=h-bound(h/5,105,122)-56,bottom=y+46+middle;
     int go=bottom-bound(middle/4,84,114)-40;
     int left=x+w*37/100+12,lights=left+90,jets=right-90;
@@ -16,7 +15,7 @@ static int descent_input(App *a){
     tap(a,SDL_SCANCODE_ESCAPE);
     VERIFY(a->panel==CLOSED);
     tap(a,SDL_SCANCODE_G);
-    tap_at(a,x+w*54/100-40,entry);
+    tap_at(a,right-40,entry);
     VERIFY(a->panel==GUIDE&&a->sub==8&&!g->rubble_trip);
     int wood=inventory(g,M_WOOD);
     tap_at(a,lights,go);
@@ -41,7 +40,7 @@ static int descent_input(App *a){
     simulate(a,research_cost(g,T_HARVEST));
     VERIFY(unlocked(g,T_HARVEST)&&!p->research);
     tap(a,SDL_SCANCODE_G);
-    tap_at(a,x+w*54/100-40,entry);
+    tap_at(a,right-40,entry);
     tap_at(a,jets,go);
     VERIFY(a->panel==RESEARCH&&a->detail==T_JETS&&!p->research&&inventory(g,P_TUBE)==tubes);
     workshop_action(a);

@@ -179,14 +179,17 @@ static int issue_order(Game *g,Order o,int held,int held_steam,bool study){
     }
     if(!staffed)return D_ASSEMBLER;
     if(!g->placed[r->machine])return D_STATION;
-    bool idle=false,online=false;
+    bool idle=false,online=false,linked=false;
     for(int j=0;j<g->s.used&&!idle;j++){
         Building *b=&g->s.buildings[j];
-        if(b->kind==r->machine&&!b->ghost&&!b->disabled&&b->fraction>0){
+        if(b->kind!=r->machine||b->ghost||b->recipe!=STATION_DISPATCH)continue;
+        linked=true;
+        if(!b->disabled&&b->fraction>0){
             online=true;
-            if(!reserved(g,b))idle=true;
+            if(accepts_orders(b)&&!reserved(g,b))idle=true;
         }
     }
+    if(!linked)return D_LINK;
     if(!online)return D_OFF;
     if(!idle)return D_BUSY;
     bool automatic=unlocked(g,T_NETWORK),chain=unlocked(g,T_DRONES);

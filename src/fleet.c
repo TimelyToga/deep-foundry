@@ -184,6 +184,8 @@ static const char *condition(App *a,Building *b){
     if(b->disabled)return "Paused";
     if(b->status==PAUSED)return "Switch off";
     if(b->kind==B_SOLAR)return solar_condition(a->g,b);
+    if(b->recipe==STATION_DISPATCH&&b->status==IDLE)return "Linked to Dispatch";
+    if(station_ready(b)&&b->status==NO_INPUT)return "Output ready";
     if(b->kind==B_DRILL){
         if(b->status==WRONG_MATERIAL)return "Hard layer / frame";
         if(b->status==NO_INPUT){
@@ -492,7 +494,7 @@ static void trajectory(App *a,Rect r,Id id,Order o,int status){
     fit(&a->screen,r.x,r.y,w-6,BOLD,18,color,buf);
     if(o.target){
         const char *reason[]={"Checking","Paused","Stocked","On order","Station busy","Need station",
-            "Need inputs","Need fuel","Need assembler","Storage full","No power"};
+            "Need inputs","Need fuel","Need assembler","Storage full","No power","Link station"};
         snprintf(buf,sizeof buf,"Target %d   /   %s",o.target,reason[status]);
     }
     else snprintf(buf,sizeof buf,"%d free spaces",free_space(g,id));

@@ -151,15 +151,44 @@ static void choose_world(App *a){
 static void labs_menu(App *a){
     Canvas *c=&a->screen;Rect r=menu_shell(a,988,min_i(710,c->h-50),"Laboratory");
     int x=r.x,y=r.y;
-    const char *pages[]={"Matter & factories","Circuits & fields","Workshop","Mechanisms"};
+    const char *pages[]={"Matter & factories","Circuits & fields","Workshop","Mechanisms","Factory trials"};
     if(key(a,SDL_SCANCODE_TAB))a->lab_page=mod(a->lab_page+(a->in.shift?-1:1),COUNT(pages));
     for(int i=0;i<COUNT(pages);i++){
-        if(button(a,(Rect){x+i*174,y,166,32},pages[i],i==3?GREEN:i==2?GOLD:i?LILAC:CYAN,a->lab_page==i)){
+        if(button(a,(Rect){x+i*166,y,159,32},pages[i],i==4?CYAN:i==3?GREEN:i==2?GOLD:i?LILAC:CYAN,a->lab_page==i)){
             a->lab_page=i;a->selection=0;
         }
     }
-    fit(c,x+704,y+5,r.w-712,REG,16,MUTED,"Tab   /   Arrows   /   Enter to play");
+    fit(c,x+836,y+5,r.w-836,REG,16,MUTED,"Tab  /  Enter");
     y+=43;
+    if(a->lab_page==FIRST_PROCESS/10){
+        a->selection=bound(a->selection,0,PROCESS_COUNT-1);
+        if(key(a,SDL_SCANCODE_UP))a->selection=mod(a->selection-1,PROCESS_COUNT);
+        if(key(a,SDL_SCANCODE_DOWN))a->selection=(a->selection+1)%PROCESS_COUNT;
+        int h=(r.h-85)/PROCESS_COUNT;
+        for(int j=0;j<PROCESS_COUNT;j++){
+            int i=FIRST_PROCESS+j;
+            const ProcessLab *p=processes+j;
+            Rect row={x,y+j*h,r.w,h-7};
+            if(over(a,row)&&(a->in.mx!=a->in.px||a->in.my!=a->in.py))a->selection=j;
+            bool on=a->selection==j;
+            panel_box(c,row,on?UI_HOVER:UI_SHEET,on?CYAN:UI_EDGE);
+            int ph=min_i(89,row.h-8),u=x+ph*2+18,cy=row.y+row.h/2;
+            lab_card(a,i,(Rect){x+5,cy-ph/2,ph*2,ph});
+            textf(c,u,cy-28,MONO,16,GOLD,"%02d",i+1);
+            fit(c,u+33,cy-31,r.w-2*ph-248,BOLD,22,on?CYAN:WHITE,p->name);
+            wrap(c,u,cy-2,x+r.w-u-204,REG,16,MUTED,p->task);
+            icon(c,p->product,x+r.w-179,cy-19,38);
+            char goal[80];snprintf(goal,sizeof goal,"%d in crate",p->goal);
+            text(c,x+r.w-132,cy-21,MONO,15,CYAN,goal);
+            fit(c,x+r.w-132,cy+2,122,BOLD,16,WHITE,name_of(p->product));
+            if(click(a,row)||(on&&key(a,SDL_SCANCODE_RETURN)&&!a->in.consumed)){
+                if(a->started&&a->prefs.auto_save&&!save_slot(a,a->slot))return;
+                new_game(a,2177,true,EMPTY,i);return;
+            }
+        }
+        fit(c,x,r.y+r.h-26,r.w,REG,17,MUTED,"Sandbox supplies are included. Find these layouts in Plans to build them with your own materials in a campaign.");
+        return;
+    }
     if(key(a,SDL_SCANCODE_LEFT)||key(a,SDL_SCANCODE_RIGHT))a->selection^=1;
     if(key(a,SDL_SCANCODE_UP))a->selection=(a->selection+8)%10;
     if(key(a,SDL_SCANCODE_DOWN))a->selection=(a->selection+2)%10;
@@ -227,11 +256,73 @@ static void slider(App *a,Rect r,const char *name,float *value){
     box(&a->screen,x+(int)(*value*w)-3,y-4,7,14,WHITE);
     textf(&a->screen,x+w+16,r.y+6,MONO,16,MUTED,"%3d%%",(int)round(*value*100));
 }
+static void listen(App *a,int track,int seconds){
+    if(!sound_select(a->assets,track,seconds)){a->theme_error=true;return;}
+    a->theme=track;
+    a->theme_error=false;
+}
+
+// The cue buttons line up with the five excerpts in the comparison film.
+// They seek inside the same recording so returning to play keeps the music.
+static void themes(App *a,Rect area){
+    static const struct { const char *name,*notes;int icon,cue;Color ink; } tracks[]={
+        {"Adaptive score","Changes with depth, daylight and nearby machines.",-B_SOLAR,0,CYAN},
+        {"A Roof on Nacre","Quiet piano and strings at the landing site.",M_LEAF,28,0x80dfec},
+        {"Copper Twins","Two metallic rhythms over a warm bass line.",-B_ASSEMBLER,75,0xffb276},
+        {"Below the Blue Seam","A low flute and drops of water in a cave.",M_CRYSTAL,78,0x99b5ff},
+        {"Rain Harp","Plucked strings and wood percussion in six-eight.",M_CORAL,20,0x90f6c8},
+        {"Helios, First Light","Brass and arpeggios as the shipyard comes into view.",-B_FUSION,85,0xffda93}
+    };
+    _Static_assert(COUNT(tracks)==THEME_COUNT+1,"Every theme needs a title");
+    Canvas *c=&a->screen;int x=area.x,y=area.y+54,w=area.w;
+    slider(a,(Rect){x,y,w,37},"Music volume",&a->prefs.music);
+    y+=48;
+    int pitch=(area.y+area.h-y-39)/COUNT(tracks);
+    Playing playing=sound_playing();
+    for(int i=0;i<COUNT(tracks);i++){
+        int cy=y+i*pitch+(pitch-5)/2;
+        Rect card={x,y+i*pitch,w,pitch-5};
+        bool on=a->theme==i;
+        Color ink=tracks[i].ink;
+        panel_box(c,card,on?mix(UI_DARK,ink,30):over(a,card)?UI_HOVER:UI_SHEET,on?ink:UI_EDGE);
+        int size=min_i(46,card.h-9),icon_id=tracks[i].icon;
+        if(icon_id<0)machine_art(c,-icon_id,x+15,cy-size/2,size,0,0,a->time,on&&!a->prefs.reduced,0);
+        else icon(c,icon_id,x+15,cy-size/2,size);
+        int u=x+size+31;
+        fit(c,u,cy-26,w-405,BOLD,21,on?ink:WHITE,tracks[i].name);
+        fit(c,u,cy+2,w-405,REG,16,MUTED,tracks[i].notes);
+        Rect cue={x+w-133,cy-18,120,36};
+        Rect play={x+w-232,cy-18,i?93:219,36};
+        if(on&&i&&playing.id==i&&playing.duration){
+            int secs=playing.elapsed;
+            char time[24];snprintf(time,sizeof time,"%d:%02d",secs/60,secs%60);
+            right_text(c,play.x-15,cy-11,MONO,16,ink,time);
+            bar(c,(Rect){card.x+2,card.y+card.h-4,card.w-4,3},(float)secs/playing.duration,ink);
+        }
+        if(i){
+            char label[40];int seconds=tracks[i].cue;
+            snprintf(label,sizeof label,"Jump to %d:%02d",seconds/60,seconds%60);
+            if(button(a,cue,label,ink,false)){listen(a,i,seconds);return;}
+        }
+        const char *label=i?(on?"Restart":"Play"):(on?"Playing":"Use adaptive score");
+        if(button(a,play,label,ink,on)||click(a,card)){
+            if(i||!on)listen(a,i,0);
+            return;
+        }
+    }
+    const char *hint=a->theme_error?"Could not load that recording. The previous selection is still active.":
+        !a->prefs.volume?"Master volume is muted. Change it on Display & audio.":
+        !a->prefs.music?"Music volume is muted.":
+        "Jump to a highlight or play from the start. Your choice repeats in game and is saved on exit.";
+    fit(c,x,area.y+area.h-30,w,REG,17,a->theme_error?GOLD:MUTED,hint);
+}
 static void settings(App *a){
     Canvas *c=&a->screen;
     Rect r=menu_shell(a,868,min_i(690,c->h-44),"Settings");
-    const char *tabs[]={"Display & audio","Key bindings"};
-    a->settings_tab=tab_buttons(a,(Rect){r.x,r.y,r.w,37},tabs,2,a->settings_tab);
+    const char *tabs[]={"Display & audio","Key bindings","Soundtrack"};
+    int available=a->has_music?3:2;
+    a->settings_tab=tab_buttons(a,(Rect){r.x,r.y,r.w,37},tabs,available,min_i(available-1,a->settings_tab));
+    if(a->settings_tab==2){themes(a,r);return;}
     int y=r.y+59,x=r.x;
     if(a->settings_tab==0){
         slider(a,(Rect){x,y,r.w,37},"Master volume",&a->prefs.volume);

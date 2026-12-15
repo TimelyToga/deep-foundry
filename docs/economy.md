@@ -15,13 +15,21 @@ One route uses 13 of the 32 starting wood and the following materials. It leaves
 | 3 cassiterite | Blue seam near −28, 22 |
 
 1. Research **Warm clay**. Make 24 fired bricks by hand. Spend eight on a clay kiln.
-2. In the kiln, make six charcoal from wood and water. Fire four glass and shape two of them into four glass vials.
+2. Click the kiln. Make six charcoal from wood and water. Fire four glass and shape two of them into four glass vials. Take the output after each recipe and keep the ash.
 3. Research **Field science**. Make six field notes and two casting molds by hand.
-4. Research **Green seams** and place a ceramic furnace. Smelt eight copper and four tin, then mix eight bronze.
-5. Research **Pattern casting**. Make six bronze gears and six copper wire by hand. Research **Stamp mill**.
-6. Deliver four gears, eight bricks, six wire and two notes to the Hub. Place the research bench. Keep it active for the remaining ages.
+4. Research **Green seams** and place a ceramic furnace. Click the furnace. Smelt eight copper and four tin, keep the slag, then mix eight bronze.
+5. Research **Pattern casting**. Make six bronze gears by hand. Research **Stamp mill**. Fire two slag, one ash and one glass at the kiln to make six Phosphor.
+6. Open **G → Hub log**. Deliver four gears, eight bricks, four Phosphor and two notes to the Hub. Place the research bench. Keep it active for the remaining ages.
 
 The optional **Tunnel lights** and **Courier thrusters** upgrades make the trip underground easier. Gather extra supplies for them. A field crate costs 12 wood and increases carrying capacity.
+
+## Use local materials
+
+The second repair uses Sun jelly. Mix Phosphor with Amber resin in a shallow pool or make it at the press. Use a filtered pump to collect the product before water turns your Phosphor into Liquid light.
+
+For the third repair, make Flux gel. You can let Sun jelly touch electrum dust. The gel is also useful for wet circuits, and cooling it makes Echo glass. The fourth repair needs Glass coral. Grow it in a pond with plankton and salt, or feed the ingredients into a sluice. See [the five factory trials](experiments.md) for working examples.
+
+All 329 primary products have a machine route. The swing press separates Amberwood into Heartwood and resin. The sluice turns silt and water into mud. A pressure reactor makes Slaked lime from water and quicklime, and recovers steam. For Viridia, the sluice grows four Canopy seeds from two Glow moss, two Loam and two Water. Collect the spare spores to grow more moss.
 
 ## Choosing an ore line
 

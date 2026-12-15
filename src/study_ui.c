@@ -17,6 +17,7 @@ void study_view(App *a,int tech){
     const Studies *s=&a->g->s.p.studies;
     open_panel(a,RESEARCH);
     a->sub=7;
+    a->age=rank_of(a->g);
     choose_goal(a,s->running?s->goal:tech>0&&tech<TECH_COUNT?tech:STUDY_HUB+a->age);
 }
 
@@ -117,8 +118,8 @@ static void dashboard(App *a,Rect r,int left,int right,const char *block){
         state=hold;
     }else if(running&&!busy&&!t&&speed&&has_lab(g)&&g->study_recipe>=0&&g->study_recipe<recipe_count){
         const Recipe *recipe=&recipes[g->study_recipe];
-        if(g->study_status==D_STATION||g->study_status==D_OFF){
-            snprintf(hold,sizeof hold,"%s %s",g->study_status==D_STATION?"Build":"Enable or power",machines[recipe->machine].name);
+        if(g->study_status==D_STATION||g->study_status==D_OFF||g->study_status==D_LINK){
+            snprintf(hold,sizeof hold,"%s %s",g->study_status==D_STATION?"Build":g->study_status==D_LINK?"Link Dispatch on":"Enable or power",machines[recipe->machine].name);
             state=hold;
         }else if(g->study_status==D_MISSING||g->study_status==D_RUNNING){
             snprintf(hold,sizeof hold,"%s   /   %s",state,name_of(recipe->out.id));
@@ -415,7 +416,7 @@ static void controls_row(App *a,Rect r,const char *block){
     fit(c,x,cy+2,w,REG,16,MUTED,craft?freight:"Reserves stay in stock.");
     Rect link={right-354,cy-19,140,40},run={right-202,cy-21,202,44};
     if(!running&&a->age>rank_of(g)){
-        if(button(a,link,"Hub delivery",GOLD,false))open_panel(a,GUIDE);
+        if(button(a,link,"Hub delivery",GOLD,false))hub_log(a);
     }else if(!running&&!unlocked(g,T_ELECTRIC)){
         if(button(a,link,"Learn electricity",GOLD,false))pick_tech(a,T_ELECTRIC);
     }else if(mine_status(g)){
@@ -424,11 +425,11 @@ static void controls_row(App *a,Rect r,const char *block){
         bool packs=unlocked(g,T_NETWORK);
         if(button(a,link,packs?"Get cell packs":"Get steam",GOLD,false))pick_item(a,packs?P_BATTERY:M_STEAM);
     }else if(running&&craft&&!g->s.p.research&&g->study_recipe>=0&&g->study_recipe<recipe_count&&
-            (g->study_status==D_MISSING||g->study_status==D_OFF||g->study_status==D_STATION)){
+            (g->study_status==D_MISSING||g->study_status==D_OFF||g->study_status==D_STATION||g->study_status==D_LINK)){
         int kind=recipes[g->study_recipe].machine;
         if(g->study_status==D_MISSING){
             if(button(a,link,"View recipe",GOLD,false))pick_recipe(a,g->study_recipe);
-        }else if(button(a,link,g->study_status==D_OFF?"View station":"Build station",GOLD,false))visit(a,kind,station(g,kind));
+        }else if(button(a,link,g->study_status==D_STATION?"Build station":"View station",GOLD,false))visit(a,kind,station(g,kind));
     }else if(mine&&g->placed[B_ASSEMBLER]&&g->study_status!=D_ASSEMBLER){
         int site=station(g,B_DEPOT);
         if(button(a,link,site<0?"Build depot":"View depot",site<0?GOLD:CYAN,false))visit(a,B_DEPOT,site);
@@ -437,7 +438,7 @@ static void controls_row(App *a,Rect r,const char *block){
         if(button(a,link,site<0?"Build assembler":"View assembler",site<0?GOLD:CYAN,false))visit(a,B_ASSEMBLER,site);
     }else if(unlocked(g,T_CELLS)&&!g->s.p.sandbox){
         if(button(a,link,"Fuel reserve",MUTED,false))choose_wing(a,-1,0);
-    }else if(button(a,link,"Hub guide",MUTED,false))open_panel(a,GUIDE);
+    }else if(button(a,link,"Hub guide",MUTED,false))hub_log(a);
     if(running){
         if(over(a,run))tip(a,"Stop program","A paid study continues by hand. Existing craft jobs and mining orders finish normally.");
         if(action(a,run,"Stop program",RED,true))studies_stop(g);

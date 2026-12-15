@@ -7,7 +7,7 @@ typedef struct {
     Game *g;
     const SupplyBill *bill;
     Sourcing *out;
-    bool forecast;
+    bool forecast,automated,needs_link[B_COUNT];
     int stock[ITEM_COUNT],row[ITEM_COUNT],visits;
     bool visiting[ITEM_COUNT],raw[ITEM_COUNT],reachable[ITEM_COUNT];
     Point sites[ITEM_COUNT];
@@ -71,7 +71,7 @@ static void index_routes(Estimate *e){
     }
 }
 
-static int route(Estimate *e,Id id,int n){
+static int route(Estimate *e,Id id,int n,bool root){
     int best=-1,score=-1;
     for(int by=0;by<2;by++)for(int link=e->first[by][id];link;link=e->next[by][link-1]){
         if(link==e->bill->order_recipe)continue;
@@ -93,6 +93,11 @@ static int route(Estimate *e,Id id,int n){
         // For ties prefer primary station products and then catalog order.
         int rank=locked(e,r)?0:!online(e,r)?1:direct?4:possible?3:2;
         int value=rank*4+(!by)*2+(r->machine!=B_NONE);
+        // Dispatch can use hand steps and byproducts inside a chain, but
+        // its requested product must be the main output of a linked station.
+        // A ready hand recipe cannot satisfy a standing automatic request.
+        bool serviceable=(!root||(!by&&r->machine))&&(!r->machine||e->bill->linked[r->machine]);
+        if(e->automated&&rank>=2&&serviceable)value+=12;
         if(value>score){best=i;score=value;}
     }
     return best;
@@ -140,13 +145,20 @@ static void expand(Estimate *e,Id id,int n,int depth){
     // As in plan_job, exclude the selected recipe, but allow a different
     // recipe for the same item (e.g. boiler steam to refine light oil).
     e->visiting[id]=!pinned;
-    int i=pinned?choice-1:route(e,id,n);
+    int i=pinned?choice-1:route(e,id,n,depth==0);
     if(i<0)report(e,id,n,SRC_UNKNOWN,-1);
     else{
         const Recipe *r=&recipes[i];
         if(locked(e,r))report(e,id,n,SRC_TECH,i);
         else if(!online(e,r))report(e,id,n,SRC_STATION,i);
         else{
+            int k=r->machine;
+            if(k&&e->automated&&!e->bill->linked[k]&&!e->needs_link[k]&&
+               (!depth||unlocked(e->g,T_DRONES)||e->bill->study)){
+                if(!e->out->links)e->out->link_machine=k;
+                e->out->links++;
+                e->needs_link[k]=true;
+            }
             // Dispatch accepts only a station's primary product. Its recursive
             // planner can still use handwork and byproducts for ingredients.
             if(!e->forecast&&!depth&&(!r->machine||r->out.id!=id))report(e,id,n,SRC_HAND,i);
@@ -221,7 +233,8 @@ static void ordered(Estimate *e,SourceRow *r){
 
 static void estimate(Game *g,const SupplyBill *bill,Sourcing *out,bool forecast){
     memset(out,0,sizeof *out);
-    Estimate e={.g=g,.bill=bill,.out=out,.forecast=forecast};
+    Estimate e={.g=g,.bill=bill,.out=out,.forecast=forecast,
+                .automated=!forecast&&supply_automated(g,bill)};
     const Progress *p=&g->s.p;
     int keep[ITEM_COUNT]={0},missing[ITEM_COUNT]={0};
     keep[P_BATTERY]=p->reserve_packs;

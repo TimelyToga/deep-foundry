@@ -156,6 +156,10 @@ void define_matter(void){
     R(CRYSTAL_SEED,BRINE,CRYSTAL,CRYSTAL_SEED,0,3);
     R(CRYSTAL_SEED,LUMEN,CRYSTAL,CRYSTAL,0,2);
     R(CRYSTAL_SEED,DIRTY,AMETHYST,CRYSTAL_SEED,0,3);
+    add(M_SLAG,M_ASH,M_PHOSPHOR,M_GRAVEL,-58,3,240);
+    R(PHOTON_GEL,ELECTRUM_DUST,ELECTRUM_GEL,ELECTRUM_GEL,12,3);
+    R(ELECTRUM_GEL,CRYO,ECHO,CRYO_ICE,-116,1);
+    R(SPORE,DIRTY,MOSS,MOSS,0,9);
     R(PHOSPHOR,WATER,LUMEN,LUMEN,0,4); R(PHOSPHOR,RESIN,PHOTON_GEL,PHOTON_GEL,0,4);
     R(FE_DUST,LUBE,FERRO,FERRO,0,1); R(MAGNET,FE_DUST,MAGNET,FERRO,1,100);
     R(SPARK,BRINE,HYDROGEN,OXYGEN,3,3); R(SPARK,NEON,ION,NEON,0,2);
@@ -193,6 +197,15 @@ const char *behavior(Id id){
     case M_PLANKTON:return "Colonizes water in light. Feed salt to build a coral reef.";
     case M_CORAL:return "Builds reefs by capturing passing plankton.";
     case M_BIOGEL:return "Feeds living colonies and sprouts seeds. Heat sterilizes it.";
+    case M_SLAG:return "Fire with ash and glass in the clay kiln. Loose slag touching ash at 240 C also gives phosphor and gravel.";
+    case M_PHOSPHOR:return "Relights the Hub. Mix with water for liquid light or amber resin for sun jelly.";
+    case M_LUMEN:return "Carries current. Crystal seeds absorb this light and solidify it.";
+    case M_PHOTON_GEL:return "Mix with electrum dust to make flux gel. Heat releases a beam. Cold locks the light in sunstone.";
+    case M_ELECTRUM_GEL:return "A conductive ink for wet circuits. Freeze below -24 C for echo glass.";
+    case M_NECTAR:return "Feeds glow moss to form hive amber. Mix with starlight plankton for culture gel.";
+    case M_HIVE:return "Living insulation. Use in photonic chips, solar sails or memory matrices.";
+    case M_STARDUST:return "Contact with culture gel creates a memory shard and hive amber.";
+    case M_MOSS:return "Touch water for spores and plankton. Add nectar instead to grow hive amber.";
     case M_CRYSTAL_SEED:return "Grows cyan in brine and violet in tailwater.";
     case M_CELL:return "Sends pulses to all four sides. Choose a period from 16 to 64 ticks in Circuits.";
     case M_WIRE:return "Carries a charge one pixel per tick. Insulate returning loops.";
@@ -248,7 +261,7 @@ const char *behavior(Id id){
         if(id==m.base-2)return "Leach with acid to obtain fine metal dust.";
         if(id==m.base-1)return "Loose grains conduct heat and current. Melt them to pour a cast.";
         if(id==m.base+1){
-            if(m.temp>=mat[M_SAND].melt)return "May melt sand. Use firebrick for the mold. Quench once the surface levels.";
+            if(m.temp>=mat[M_SAND].melt)return "May melt sand. Use dense firebrick for the mold. Quench once the surface levels.";
             return "Pour into a sand mold. Quench with water once level, or mix two melts.";
         }
         if(id==m.base+2)return "Rises and condenses into droplets on a cold ceiling.";

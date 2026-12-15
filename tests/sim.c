@@ -375,10 +375,38 @@ static bool replay(World *w) {
     CHECK(equal);
     return true;
 }
+static bool light_chemistry(World *w) {
+    // Each two-cell chamber straddles a chunk boundary. Only ordinary
+    // contact reactions can create the products.
+    struct { Id a,b,out,by; int ta,tb; } rows[] = {
+        {M_SLAG,M_ASH,M_SLAG,M_ASH,21,21},
+        {M_SLAG,M_ASH,M_PHOSPHOR,M_GRAVEL,470,470},
+        {M_PHOTON_GEL,M_ELECTRUM_DUST,M_ELECTRUM_GEL,M_ELECTRUM_GEL,21,21},
+        {M_ELECTRUM_GEL,M_CRYO,M_ECHO,M_CRYO_ICE,19,-120},
+        {M_SPORE,M_DIRTY,M_MOSS,M_MOSS,21,21}
+    };
+    for(int i=0;i<COUNT(rows);i++){
+        int y=i*6;
+        rect_cells(w,-2,y-1,4,3,M_INSULATOR);
+        Cell a=cell(rows[i].a),b=cell(rows[i].b);
+        a.t=rows[i].ta;b.t=rows[i].tb;
+        put(w,-1,y,a);put(w,0,y,b);
+    }
+    step(w,240);
+    for(int i=0;i<COUNT(rows);i++){
+        Id a=matter(w,-1,i*6),b=matter(w,0,i*6);
+        if(!((a==rows[i].out&&b==rows[i].by)||(b==rows[i].out&&a==rows[i].by))){
+            fprintf(stderr,"Chamber %d has %s and %s\n",i,mat[a].name,mat[b].name);
+            return false;
+        }
+    }
+    puts("Heat threshold, flux gel, echo glass and glow moss contact reactions passed.");
+    return true;
+}
 int test_sim(void) {
     bool (*tests[])(World *) = {wires,         optics,    gravity,     piles,   water,
                                 communicating, layers,    filters,     fields,  heat,
-                                life,          actuators, transitions, distant, replay, deep_seam, wood_recovery};
+                                life,          actuators, transitions, distant, replay, deep_seam, wood_recovery, light_chemistry};
     int failures = 0;
     for (int i = 0; i < COUNT(tests); i++) {
         World world;

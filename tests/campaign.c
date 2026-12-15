@@ -168,14 +168,27 @@ static bool obtain(Run *r, Id id, int count) {
     int yield = id == p->out.id ? p->out.n : p->by.n;
     int batches = (need + yield - 1) / yield;
     REQUIRE(supply(r, p->in, COUNT(p->in), batches), "making %d %s", need, name_of(id));
-    const char *error = queue_job(g, i, batches * p->out.n);
+    Building *b = p->machine ? first_machine(g,p->machine) : NULL;
+    if (b) {
+        g->s.bot.x = b->x + 8;
+        g->s.bot.y = b->y + 16;
+        REQUIRE(!station_set(g,b,i,false), "select %s",name_of(id));
+    }
+    const char *error = b ? station_load(g,b,batches,NULL,true) : queue_handwork(g, i, batches * p->out.n);
     REQUIRE(!error, "%d %s: %s", need, name_of(id), error);
     REQUIRE(paid(r), "payment for %s", name_of(id));
     int start = r->sum.work;
-    while (g->s.job_count) {
-        tick_production(g);
+    uint64_t goal = b ? b->made + batches*p->out.n : 0;
+    while (b ? b->made < goal : g->s.job_count>0) {
+        if (b) tick_factory(g);
+        else tick_production(g);
         r->sum.work++;
         REQUIRE(r->sum.work - start <= 2 * p->ticks * batches + 30, "stalled on %s", name_of(id));
+    }
+    if (b) {
+        int taken=0;
+        REQUIRE(!station_collect(g,b,&taken) && taken==batches*(p->out.n+p->by.n),
+                "take output for %s",name_of(id));
     }
     REQUIRE(inventory(g, id) >= count, "short output for %s", name_of(id));
     REQUIRE(inventory(g, p->out.id) == r->expected[p->out.id] + batches * p->out.n, "batch yield for %s",

@@ -510,14 +510,17 @@ static bool scene(App *a,const char *name){
         if(!lift_scene(a,name))return false;
     }else if(!strncmp(name,"traffic",7)||!strncmp(name,"flotilla",8)){
         if(!traffic_scene(a,name))return false;
-    }else if(!strcmp(name,"title")||!strcmp(name,"choose")||!strcmp(name,"settings")||!strcmp(name,"labs")||!strcmp(name,"annex")||!strcmp(name,"workshop")||!strcmp(name,"mechanisms")){
+    }else if(!strcmp(name,"title")||!strcmp(name,"choose")||!strcmp(name,"settings")||!strcmp(name,"soundtrack")||!strcmp(name,"labs")||!strcmp(name,"annex")||!strcmp(name,"workshop")||!strcmp(name,"mechanisms")||!strcmp(name,"trials")){
         if(a->page!=START)exit_to_title(a);
         if(!strcmp(name,"choose")){
             push_page(a,CHOOSE);a->mode=0;snprintf(a->seed_edit,sizeof a->seed_edit,"%u",seed);
         }
-        if(!strcmp(name,"settings"))push_page(a,SETTINGS);
-        if(!strcmp(name,"labs")||!strcmp(name,"annex")||!strcmp(name,"workshop")||!strcmp(name,"mechanisms")){
-            push_page(a,EXPERIMENTS);a->lab_page=!strcmp(name,"mechanisms")?3:!strcmp(name,"workshop")?2:!strcmp(name,"annex");
+        if(!strcmp(name,"settings")||!strcmp(name,"soundtrack")){
+            push_page(a,SETTINGS);a->settings_tab=!strcmp(name,"soundtrack")?2:0;
+            if(a->settings_tab==2&&!a->has_music)return false;
+        }
+        if(!strcmp(name,"labs")||!strcmp(name,"annex")||!strcmp(name,"workshop")||!strcmp(name,"mechanisms")||!strcmp(name,"trials")){
+            push_page(a,EXPERIMENTS);a->lab_page=!strcmp(name,"trials")?4:!strcmp(name,"mechanisms")?3:!strcmp(name,"workshop")?2:!strcmp(name,"annex");
         }
     }else if(!strcmp(name,"scope")||!strcmp(name,"traces")||!strcmp(name,"casting")||!strcmp(name,"monitor")){
         int index=!strcmp(name,"scope")?22:!strcmp(name,"traces")?23:!strcmp(name,"casting")?2:26;
@@ -866,7 +869,7 @@ static bool scene(App *a,const char *name){
             rect_cells(&g->w,sx,-16,TILE,TILE,M_AIR);
             if(!place(g,k,sx,-16,0,i>=2))return false;
         }
-        gain(g,M_BRONZE,14);gain(g,M_CLAY,4);gain(g,P_BRICK_MOLD,4);gain(g,P_TUBE,3);
+        gain(g,M_BRONZE,14);gain(g,M_CLAY,8);gain(g,P_BRICK_MOLD,4);gain(g,P_TUBE,3);
         open_panel(a,SUPPLIES);a->modal=1;
     }else if(!strcmp(name,"fieldsite")){
         new_game(a,123,false,EMPTY,-1);
@@ -905,7 +908,28 @@ static bool scene(App *a,const char *name){
         if(!strcmp(name,"deep")){focus_camera(a,220,1890);a->cam.zoom=2;}
         else if(!strcmp(name,"core")){focus_camera(a,220,3050);a->cam.zoom=2;}
         else if(!strcmp(name,"islands")){focus_camera(a,-336,-366);a->cam.zoom=2;}
-        else if(!strcmp(name,"guide"))open_panel(a,GUIDE);
+        else if(!strcmp(name,"guide")||!strcmp(name,"lineguide")||!strcmp(name,"assemblyguide")||!strcmp(name,"glassguide")||
+                !strcmp(name,"ashguide")||!strcmp(name,"gelguide")||!strcmp(name,"reefguide")||!strcmp(name,"memoryguide")||!strcmp(name,"amberguide")||!strcmp(name,"ashplan")){
+            open_panel(a,GUIDE);
+            if(!strcmp(name,"lineguide"))a->guide_note=5;
+            if(!strcmp(name,"assemblyguide"))a->guide_note=8;
+            if(!strcmp(name,"glassguide"))a->guide_note=1;
+            if(!strcmp(name,"ashguide"))a->guide_note=4;
+            if(!strcmp(name,"gelguide"))a->guide_note=9;
+            if(!strcmp(name,"reefguide"))a->guide_note=10;
+            if(!strcmp(name,"memoryguide"))a->guide_note=11;
+            if(!strcmp(name,"amberguide"))a->guide_note=12;
+            if(!strcmp(name,"ashplan"))process_blueprint(a,ASH_LIGHT);
+        }else if(!strcmp(name,"hublog")||!strcmp(name,"tracklog")){
+            hub_log(a);
+            if(!strcmp(name,"tracklog"))a->g->s.target_item=M_CLAY;
+        }else if(!strcmp(name,"machines")||!strcmp(name,"indexglass")||!strcmp(name,"placed")){
+            Game *g=a->g;g->s.p.tech[T_POTTERY]=true;
+            if(!example_machine(g,B_KILN,80))return false;
+            open_panel(a,GUIDE);a->guide_tab=1;
+            if(!strcmp(name,"indexglass"))snprintf(a->search,sizeof a->search,"glass");
+            if(!strcmp(name,"placed"))a->sub=1;
+        }
         else if(!strcmp(name,"steam")||!strcmp(name,"trips")){
             a->g->s.p.tier=1;memset(a->g->s.p.tech,1,T_STUDY+1);
             open_panel(a,GUIDE);
@@ -922,6 +946,30 @@ static bool scene(App *a,const char *name){
             }
         }
         else if(!strcmp(name,"tech"))open_panel(a,RESEARCH);
+        else if(!strcmp(name,"techfind")){open_panel(a,RESEARCH);snprintf(a->search,sizeof a->search,"steam");}
+        else if(!strcmp(name,"techready")){gain(a->g,M_CLAY,24);open_panel(a,RESEARCH);}
+        else if(!strncmp(name,"tech",4)&&name[4]>='0'&&name[4]<='7'){
+            int tier=name[4]-'0';
+            a->g->s.p.tier=tier;
+            memset(a->g->s.p.tech,1,tier*8+1);
+            pick_tech(a,tier*8+(name[5]>='0'&&name[5]<='7'?name[5]-'0':1));
+        }else if(!strcmp(name,"kiln")||!strcmp(name,"firing")||!strcmp(name,"glassrecipe")||!strcmp(name,"locate")){
+            Game *g=a->g;g->s.p.tech[T_POTTERY]=true;
+            Building *b=example_machine(g,B_KILN,80);
+            gain(g,M_SAND,16);gain(g,M_CHAR,5);
+            if(!b)return false;
+            int ri=recipe_for(g,M_GLASS,true);if(ri<0)return false;
+            if(!strcmp(name,"glassrecipe"))pick_recipe(a,ri);
+            else if(!strcmp(name,"locate"))locate_machine(a,ri,1);
+            else{
+                inspect_machine(a,b);
+                b->recipe=ri;
+                if(!strcmp(name,"firing")){
+                    if(station_load(g,b,4,NULL,true))return false;
+                    simulate(a,recipes[ri].ticks*3/2);
+                }
+            }
+        }
         else if(!strcmp(name,"pack"))open_panel(a,PACK);
         else if(!strcmp(name,"craft"))open_panel(a,FABRICATE);
         else if(!strcmp(name,"build"))open_panel(a,CONSTRUCT);
@@ -1030,14 +1078,6 @@ static void cell_tap(App *a,Pos x,Pos y){
     pointer(a,u,v,true);pointer(a,u,v,false);
 }
 #define VERIFY(x) do{if(!(x)){fprintf(stderr,"Input check failed at %s:%d: %s\n",__FILE__,__LINE__,#x);return 1;}}while(0)
-static void guide_action(App *a){
-    int w=bound(a->screen.w-92,984,1184),h=bound(a->screen.h-80,616,812);
-    int header=h-119<525?45:53,content=h-129-header;
-    int card=bound(content*39/100,154,222);
-    int x=(a->screen.w-w)/2+22+(w-44)*54/400;
-    int y=(a->screen.h-h)/2+84+header+bound(content*31/100,128,178)+10+card-24;
-    pointer(a,x,y,true);pointer(a,x,y,false);
-}
 static int circuit_input(App *a){
     Game *g=a->g;
     new_game(a,2177,true,EMPTY,-1);render(a,0);
@@ -1095,6 +1135,7 @@ static void workshop_action(App *a){
 #include "../tests/stencil_input.h"
 #include "../tests/order_inputs.h"
 #include "../tests/crafting_input.h"
+#include "../tests/process_input.h"
 #include "../tests/mining_input.h"
 #include "../tests/night_shift.h"
 #include "../tests/flow_view.h"
@@ -1257,8 +1298,8 @@ static int bench_input(App *a){
     tap_at(a,right-265,bottom-40);render(a,0);
     VERIFY(a->modal&&a->bench_review.count==4&&inventory(g,M_BRONZE)==14&&!g->s.job_count);
     tap_at(a,right-100,bottom-42);
-    VERIFY(!a->modal&&g->s.job_count==1&&inventory(g,M_BRONZE)==4&&inventory(g,P_TUBE)==3);
-    simulate(a,400);
+    VERIFY(!a->modal&&g->s.job_count==1&&inventory(g,M_BRONZE)==2&&inventory(g,P_TUBE)==3);
+    simulate(a,480);
     VERIFY(!g->plans&&!g->s.job_count&&g->placed[B_ASSEMBLER]&&g->placed[B_CRUSHER]&&g->placed[B_SPLITTER]);
     for(int cells=0;cells<2;cells++){
         new_game(a,2177,false,PLANET,-1);
@@ -1278,14 +1319,46 @@ static int bench_input(App *a){
         simulate(a,1);
         int ri=recipe_for(g,M_STEAM,false);
         VERIFY(ri>=0&&!order_set(g,ri,16));simulate(a,80);
+        VERIFY(g->order_status[0]==D_LINK&&!p->shipments&&!g->s.job_count);
+        Building *steam=first_machine(g,B_BOILER);
+        a->paused=true;render(a,0);
+        cell_tap(a,steam->x+8,steam->y+8);
+        VERIFY(a->panel==STATION&&steam->recipe==STATION_INPUTS);
+        tap_at(a,a->screen.w/2+187,(a->screen.h-h)/2+184);
+        VERIFY(steam->recipe==STATION_DISPATCH);
+        tap(a,SDL_SCANCODE_ESCAPE);simulate(a,80);
         VERIFY(g->order_status[0]==D_FUEL);
         a->paused=true;tap(a,SDL_SCANCODE_J);
         VERIFY(a->panel==DISPATCHER&&!a->sub&&a->recipe==ri);
         tap_at(a,right-93,bottom-99);render(a,0);
-        VERIFY(a->modal&&!g->s.job_count&&!p->shipments&&inventory(g,M_WATER)==64);
-        tap_at(a,right-((w-84)/2-124)/2,bottom-75);
-        VERIFY(!a->modal&&g->s.job_count==1&&!p->shipments&&inventory(g,M_WATER)==60);
-        VERIFY(inventory(g,P_BATTERY)==p->reserve_packs);
+        VERIFY(a->panel==FABRICATE&&!a->modal&&!g->s.job_count&&!p->shipments&&inventory(g,M_WATER)==64);
+        VERIFY(recipes[a->recipe].out.id==(cells?P_BATTERY:M_STEAM));
+        // Boot the factory by loading the boiler and, later, the assembler.
+        // Dispatch cannot issue its first order until we take the local output.
+        for(int j=0;j<=cells;j++){
+            Building *b=first_machine(g,types[j]);
+            VERIFY(b&&b->recipe==(j?STATION_INPUTS:STATION_DISPATCH)&&b->made==0);
+            tap(a,SDL_SCANCODE_ESCAPE);
+            cell_tap(a,b->x+8,b->y+8);
+            VERIFY(a->panel==STATION&& &g->s.buildings[a->selected]==b);
+            VERIFY(!station_set(g,b,STATION_INPUTS,false));
+            b->recipe=ri;
+            if(j){
+                b->recipe=0;
+                while(b->recipe<recipe_count&&(recipes[b->recipe].out.id!=P_BATTERY||
+                      recipes[b->recipe].in[0].id!=M_LI))b->recipe++;
+                VERIFY(b->recipe<recipe_count);
+            }
+            render(a,0);tap_at(a,right-91,bottom-54);
+            simulate(a,52);
+            VERIFY(b->made==8&&!p->shipments&&!g->s.job_count);
+            VERIFY(inventory(g,P_BATTERY)==p->reserve_packs&&inventory(g,M_WATER)==60);
+            tap_at(a,(a->screen.w-w)/2+100,bottom-32);
+            VERIFY(!stock_count(b,recipes[b->recipe].out.id));
+            tap_at(a,a->screen.w/2+187,(a->screen.h-h)/2+184);
+            VERIFY(b->recipe==STATION_DISPATCH);
+            if(!j&&cells)pick_recipe(a,ri);
+        }
         simulate(a,300);
         VERIFY(p->shipments&&inventory(g,M_STEAM)>=16&&inventory(g,P_BATTERY)>=p->reserve_packs);
     }
@@ -1376,9 +1449,33 @@ static int logistics_input(App *a){
     puts("Remote plans, paid dismantling rules, ship parts, one-time ore lots, reserves and launch resume passed.");
     return 0;
 }
+static int music_input(App *a){
+    if(!a->has_music)return 0;
+    const int cue[]={0,28,75,78,20,85};
+    int h=min_i(690,a->screen.h-44),left=a->screen.w/2-410;
+    int top=(a->screen.h-h)/2+81;
+    int pitch=(h-103-102-39)/6;
+    push_page(a,SETTINGS);render(a,0);
+    tap_at(a,left+665,top+16);
+    VERIFY(a->settings_tab==2);
+    for(int i=1;i<=THEME_COUNT;i++){
+        int y=top+102+i*pitch+(pitch-5)/2;
+        tap_at(a,left+742,y);
+        VERIFY(a->theme==i&&sound_playing().id==i&&sound_playing().elapsed==cue[i]);
+        if(i==2)craft_proof(a,"music-cue");
+        tap_at(a,left+662,y);
+        VERIFY(a->theme==i&&sound_playing().id==i&&sound_playing().elapsed==0);
+    }
+    tap_at(a,left+645,top+102+pitch/2);
+    VERIFY(!a->theme&&!sound_playing().id&&!a->theme_error);
+    leave_menu(a);a->settings_tab=0;
+    puts("Played and restarted all five music cues. Restored the adaptive score.");
+    return 0;
+}
 static int selftest(App *a){
     Game *g=a->g;
     render(a,0);VERIFY(a->page==START);
+    VERIFY(!music_input(a));
     tap(a,SDL_SCANCODE_RETURN);VERIFY(a->page==CHOOSE);
     tap(a,SDL_SCANCODE_RETURN);VERIFY(a->page==RUNNING&&!g->s.p.sandbox);
     hold_for(a,SDL_SCANCODE_A,29);
@@ -1400,7 +1497,7 @@ static int selftest(App *a){
         tap(a,routes[i].key);VERIFY(a->panel==routes[i].panel);
         tap(a,SDL_SCANCODE_ESCAPE);VERIFY(a->panel==CLOSED&&a->page==RUNNING);
     }
-    tap(a,SDL_SCANCODE_G);guide_action(a);
+    tap(a,SDL_SCANCODE_G);tap(a,SDL_SCANCODE_T);
     VERIFY(a->panel==RESEARCH&&a->detail==T_POTTERY&&!g->s.p.research);
     VERIFY(inventory(g,M_CLAY)==collected);
     workshop_action(a);
@@ -1443,6 +1540,7 @@ static int selftest(App *a){
     VERIFY(!stencil_input(a));
     VERIFY(!order_inputs_input(a));
     VERIFY(!crafting_input(a));
+    VERIFY(!process_input(a));
     VERIFY(!mining_input(a));
     VERIFY(!night_shift_input(a));
     VERIFY(!flow_view_input(a));

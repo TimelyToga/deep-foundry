@@ -43,7 +43,8 @@ static void reset_view(App *a){
     a->grid=a->prefs.grid;a->started=true;a->editing=a->search_focus=a->search_selected=false;a->dragging=false;a->erasing=false;
     a->shape=ROUND;a->dir=0;a->lab=a->g->s.p.scenario;
     a->kit=(Cell){0};
-    a->trip_goal=a->trip_item=a->guided=0;
+    a->trip_goal=a->trip_item=a->station_hint=a->find_recipe=a->find_site=a->find_qty=0;
+    a->last_study=a->guide_tab=a->guide_note=0;a->guide_kind=B_KILN;
     a->steam_control=false;
     memset(a->paint_mode,0,sizeof(a->paint_mode));
     memset(a->paint_turn,0,sizeof(a->paint_turn));
@@ -71,6 +72,12 @@ void new_game(App *a,uint32_t seed,bool sandbox,int terrain,int lab_id){
         a->material=lab_brush(lab_id);
         a->radius=lab_id==38||circuit_modes(a->material)||a->material==M_WIRE||a->material==M_LAMP?0:2;
         assign_shortcut(a,0,PAINT,a->material);
+        if(lab_id>=FIRST_PROCESS){
+            a->cam.zoom=bound(min_i(a->screen.w/309,a->screen.h/197),2,6);
+            if(lab_id==FIRST_PROCESS+ASH_LIGHT){
+                a->kind=B_BELT;a->tool=BUILD;assign_shortcut(a,0,BUILD,B_BELT);
+            }else if(lab_id>=FIRST_PROCESS+WET_LOGIC)a->tool=SCAN;
+        }
     }else if(lab_id==8){
         starter_line(a->g,-112,64);
         a->cam.x=0;a->cam.y=16;
@@ -92,13 +99,17 @@ void restart_lab(App *a){
     if(a->g->s.p.sandbox&&a->lab>=0)new_game(a,a->seed,true,a->g->w.terrain,a->lab);
 }
 void open_panel(App *a,Panel panel){
+    a->find_recipe=a->find_site=a->find_qty=0;
     a->previous=a->panel;
     a->panel=panel;
-    a->guided=0;
+    a->station_hint=0;
     a->editing=a->search_focus=a->search_selected=false;a->dragging=false;a->erasing=false;
     a->search[0]=0;a->scroll=a->tab=a->sub=a->modal=a->focus=a->filter=a->selected=0;
     a->detail=panel==RESEARCH?-1:0;
     a->age=rank_of(a->g);a->recipe=-1;a->qty=1;
+    if(panel==RESEARCH&&a->last_study>0){
+        a->detail=a->last_study-1;a->age=tech_tier(a->detail);
+    }
     if(panel==PACK&&a->previous==CLOSED&&a->tool==DRILL)a->detail=blocked_drill(a->g);
     if(panel==CIRCUITS)a->detail=circuit_modes(a->material)?a->material:M_DIODE;
     if(panel==DISPATCHER){
@@ -128,9 +139,58 @@ void pick_recipe(App *a,int r){open_panel(a,FABRICATE);a->recipe=r;}
 void highlight_station_recipe(App *a,int ri){
     if(a->panel!=STATION||a->selected<0||a->selected>=a->g->s.used||ri<0||ri>=recipe_count)return;
     if(recipes[ri].machine!=a->g->s.buildings[a->selected].kind)return;
-    a->guided=ri+1;
+    a->station_hint=ri+1;
     snprintf(a->search,sizeof a->search,"%s",name_of(recipes[ri].out.id));
 }
+void inspect_machine(App *a,Building *b){
+    int ri=a->find_recipe-1,qty=a->find_qty;
+    open_panel(a,STATION);
+    a->selected=(int)(b-a->g->s.buildings);
+    if(ri>=0&&ri<recipe_count&&recipes[ri].machine==b->kind&&!b->ghost){
+        highlight_station_recipe(a,ri);
+        a->qty=bound(qty,1,BATCH);
+    }
+}
+
+// Show the closest example, but let a world click choose any machine.
+// Never change its recipe, tools, inputs, output, or reservation here.
+void locate_machine(App *a,int ri,int qty){
+    if(ri>=0&&ri<recipe_count)locate_building(a,recipes[ri].machine,ri,qty);
+}
+static void locate_site(App *a,int k,int ri,int qty,bool dispatch){
+    Game *g=a->g;
+    if(k<=0||k>=B_COUNT)return;
+    if(ri<0||ri>=recipe_count||recipes[ri].machine!=k)ri=-1;
+    int best=-1,priority=-1;
+    double near=0;
+    for(int i=0;i<g->s.used;i++){
+        Building *b=g->s.buildings+i;
+        if(b->kind!=k||b->ghost)continue;
+        int priority_here=ri>=0&&b->recipe!=STATION_DISPATCH;
+        if(dispatch){
+            if(b->recipe==STATION_DISPATCH)priority_here=b->disabled||!b->fraction?3:4;
+            else{
+                bool empty=!b->filter&&!b->progress&&!b->cargo.id;
+                for(int j=0;j<STOCK;j++)if(b->slots[j].id)empty=false;
+                priority_here=empty?b->disabled?1:2:0;
+            }
+        }
+        double d=hypot(b->x+8.-g->s.bot.x,b->y+16.-g->s.bot.y);
+        if(priority_here>priority||(priority_here==priority&&d<near)){
+            best=i;near=d;priority=priority_here;
+        }
+    }
+    if(best<0){pick_building(a,k);return;}
+    Building *b=&g->s.buildings[best];
+    open_panel(a,CLOSED);
+    a->find_recipe=ri+1;a->find_site=best+1;a->find_qty=qty;
+    int x=sx(a,b->x+8),y=sy(a,b->y+8);
+    if(x<90||x>a->screen.w-90||y<165||y>a->screen.h-156)
+        focus_camera(a,b->x+8,b->y+8);
+}
+
+void locate_building(App *a,int k,int ri,int qty){locate_site(a,k,ri,qty,false);}
+void locate_dispatch(App *a,int k){locate_site(a,k,-1,1,true);}
 void pick_tech(App *a,int t){open_panel(a,RESEARCH);a->age=t/8;a->detail=t;}
 void select_tool(App *a,int tool,int id){
     if(tool<0||tool>=TOOL_COUNT)return;
@@ -141,10 +201,6 @@ void select_tool(App *a,int tool,int id){
             pick_tech(a,machines[id].tech);return;
         }
         a->kind=id;
-        if(a->panel==CONSTRUCT&&a->guided==id+1){
-            if(id==B_DRILL)a->dir=1;
-            if(id==B_BELT)a->dir=0;
-        }
     }
     if(tool==PAINT&&id>M_FRAME&&id<MAT_COUNT){
         a->material=id;
@@ -284,7 +340,10 @@ bool load_slot(App *a,int idx){
         assign_shortcut(a,i,tool,id);
     }
     a->slot=a->lab>=0?LAB_AUTO:p->sandbox?1:0;a->last_slot=idx;
-    notice(a->g,CYAN,"World restored");return true;
+    if(a->g->legacy_orders)
+        notice(a->g,GOLD,order_limit(a->g)?"Link machines to Dispatch to resume old orders.":"Old orders kept. Cancel in Craft to recover inputs.");
+    else notice(a->g,CYAN,"World restored");
+    return true;
 }
 void push_page(App *a,Page page){
     if(page==EXPERIMENTS)a->lab_page=max_i(0,a->lab)/10;
@@ -324,12 +383,15 @@ void write_config(App *a){
     if(a->headless||!a->folder[0])return;
     char path[4096];snprintf(path,sizeof(path),"%s/options.bin",a->folder);
     FILE *f=fopen(path,"wb");if(!f)return;
-    fwrite("TT04",4,1,f);fwrite(&a->prefs,sizeof(Settings),1,f);fclose(f);
+    fwrite("TT04",4,1,f);fwrite(&a->prefs,sizeof(Settings),1,f);
+    // Optional trailing byte. Older installations still read every control.
+    fputc(a->theme,f);fclose(f);
 }
 void setup(App *a,const char *assets,const char *folder,int w,int h){
     a->g=calloc(1,sizeof(Game));if(!a->g)abort();
     snprintf(a->assets,sizeof(a->assets),"%s",assets);
     snprintf(a->folder,sizeof(a->folder),"%s",folder?folder:"");
+    a->has_music=sound_has_themes(assets);
     a->prefs=(Settings){.volume=.62f,.music=.58f,.sfx=.75f,.vsync=true,.auto_save=true,.tips=true,.zoom=3};
     reset_keys(a);
     if(a->folder[0]){
@@ -354,7 +416,11 @@ void setup(App *a,const char *assets,const char *folder,int w,int h){
                     }
                 }
                 for(int i=0;i<settings_key_count();i++)if(s.keys[i]<=0||s.keys[i]>=SDL_NUM_SCANCODES)valid=false;
-                if(valid)a->prefs=s;
+                if(valid){
+                    a->prefs=s;
+                    int theme=fgetc(f);
+                    if(a->has_music&&theme>0&&theme<=THEME_COUNT)a->theme=theme;
+                }
             }
             fclose(f);
         }
@@ -364,6 +430,7 @@ void setup(App *a,const char *assets,const char *folder,int w,int h){
     read_slots(a);menu_world(a);
 }
 void teardown(App *a){
+    sound_close();
     finish_slot(a,true);
     experiment_destroy(a);
     grid_ui_destroy(a);industry_destroy(a);fleet_destroy(a);editor_destroy(a);painter_destroy(a);dispose(&a->screen);

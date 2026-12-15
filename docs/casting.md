@@ -10,7 +10,7 @@ Open **The Copper Twins** and watch the bottoms of the molds. The left stream sp
 4. For a smooth top, wait for the surface to level before adding water. For a rough cast, put water in the trough before the pour.
 5. After the copper sets, erase the mold. The cast holds its shape.
 
-Hot metal travels farther through a side opening. Within 100 °C of freezing, it spreads more slowly and loses the pressure jet. A narrow feed can freeze before the mold fills. Shield glass insulates the feed. Sand turns to liquid glass at 1,510 °C, so use firebrick for hotter melts.
+Hot metal travels farther through a side opening. Within 100 °C of freezing, it spreads more slowly and loses the pressure jet. A narrow feed can freeze before the mold fills. Shield glass insulates the feed. Sand turns to liquid glass at 1,510 °C, so use dense firebrick for hotter melts.
 
 ## Choose a heated room
 

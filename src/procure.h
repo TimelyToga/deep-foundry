@@ -8,9 +8,13 @@ typedef struct {
     Id ids[ITEM_COUNT];
     int count,plates,locked_plates,fuel;
     int order_recipe; // Dispatch preview only. One-based, zero for automatic selection.
-    bool online[B_COUNT],manifest,study,yard;
+    bool online[B_COUNT],linked[B_COUNT],manifest,study,yard;
 } SupplyBill;
 
+static inline bool supply_automated(const Game *g,const SupplyBill *bill){
+    return bill->order_recipe||bill->study||bill->yard||
+           (bill->manifest?g->s.p.manifest_auto:g->s.p.auto_supply);
+}
 void supply_bill(Game *g,SupplyBill *bill);
 // Add online stations and net queued outputs to an initialized bill.
 void supply_snapshot(Game *g,SupplyBill *bill);

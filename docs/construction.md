@@ -7,7 +7,7 @@ Place a blueprint or a machine plan. Press **U** and select **Plans** to see wha
 - **Queued** counts products that will reach your pack, including spare parts and byproducts from craft chains. The queue keeps what later steps need.
 - **Short** is the amount still missing after pack and queued stock. Hover over a row for exact counts.
 
-Select a row, then **Recipe** to open Fabrication with the shortage rounded up to whole batches. Adjust the amount and choose **Craft** or **Review chain → Queue chain**. **Sources** shows other ways to make the part. For raw materials, track a deposit in the guide or use **Survey** to mark a site.
+Select a row and choose **Recipe** to see the shortfall in whole batches. Use **Craft by hand** for a hand recipe. For a machine recipe choose **Locate**, click the station and load it yourself. **Sources** shows other ways to make the part. Use **Survey** to mark a raw deposit.
 
 ## Prepare machines before choosing sites
 
@@ -19,15 +19,15 @@ For a generator, **Add fuel** includes an initial load for each machine. The ord
 
 Choose **Review parts**. If any stack is larger than your storage capacity, order fewer machines or add storage. In Supplies, use **Order once** for the missing parts. Open **Inputs** to check raw materials and request mining. Place and upgrade the machines when ready. The order supplies components. Each installation spends those components at its site.
 
-## Make a set at the research bench
+## Group hand recipes at the research bench
 
-Place a research bench. In **U**, choose **Plans** or a milestone with missing parts. With automatic orders off, select **Craft set**. The left column shows what you will pay. The right column shows what the job will produce, including surplus parts.
+Place a research bench. In **U**, choose **Plans** or a milestone with missing parts. With automatic orders off, select **Handwork**. Review what leaves your pack on the left and what the job will produce on the right.
 
-![Checking the materials for a set of parts](starfall/workorder.png)
+![Checking the payment for hand recipes](starfall/workorder.png)
 
-Select **Queue set** to pay. The job works through recipes in sequence and uses machine time, power and handwork. The bench keeps parts needed for the delivery out of other steps in the same job. It can make a partial set when you lack materials. **G → Plan trips** estimates the raw materials for your current age.
+Select **Make by hand** to pay. The bench keeps delivery parts separate, can prepare a partial set and uses only hand recipes. Collect any machine-made ingredients first. Use **Inputs** to check the remaining work. **G → Trips** estimates the raw materials for your age after the first Hub repair.
 
-If a Dispatch order runs out of shipping fuel, select it in **J**. Use **Prepare steam** or **Prepare cell packs** to check the ingredients and start one batch. Dispatch can only use packs above your reserve.
+If Dispatch runs out of shipping fuel, select the order in **J**. **Fuel recipe** opens the recipe. Click a local machine to make the fuel and collect its output. Dispatch only spends fuel above your reserve.
 
 ## Prepare one milestone
 
@@ -47,7 +47,7 @@ Orders stop when the full list is in your pack. You can still spend those parts 
 
 Research **Remote construction**, enable a steam assembler and put a cell pack in your pack. Choose **Start auto supply**. The setting stays on for future plans until you stop it.
 
-The assembler orders missing parts from unlocked, working stations. It can include missing ingredients in a craft chain. Each order pays for materials and uses one shipment from the same cell pack as Dispatch. The first cell pack must come from your own stock. Shipping is separate from site clearance.
+The assembler orders missing parts from working stations you [linked to Dispatch](crafting.md#link-a-station-when-you-need-it). It can include missing ingredients in a craft chain. Each order pays for materials and uses one shipment from the same cell pack as Dispatch. The first cell pack must come from your own stock. Shipping is separate from site clearance.
 
 The first eight unbuilt sites get priority. When planning ingredients, the service protects their parts and active Dispatch stock targets. It can use a construction cell pack to pay for shipping if that pack is above the stock target. Installation still spends its normal price. The crew waits for the correct age before it upgrades a machine.
 

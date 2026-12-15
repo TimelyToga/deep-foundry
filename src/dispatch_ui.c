@@ -3,7 +3,7 @@
 #include "relay.h"
 
 static const char *status[]={"Checking","Paused","Stocked","On order","Station busy","Build station",
-    "Need inputs","Refuel","Need assembler","Storage full","No power"};
+    "Need inputs","Refuel","Need assembler","Storage full","No power","Link station"};
 static const char *steps[]={
     "Load copper ore in a crate. Send it into an automatic crusher with a belt. The First crusher blueprint has the full layout.",
     "Face two bores into a seam. Use steam at first. Belts and lifts extract their cargo from the opposite side.",
@@ -46,6 +46,7 @@ void pick_order(App *a,int recipe,int units){
     open_panel(a,DISPATCHER);
     a->tab=0;a->sub=1;a->recipe=recipe;a->qty=units;
     int index=find_order(a,recipe);
+    a->stock_once=index>=0&&a->g->s.p.mine_rules[index].once;
     if(index>=0&&a->g->s.p.orders[index].recipe==recipe&&a->g->s.p.orders[index].target==units){
         a->sub=0;a->editing=false;a->search[0]=0;a->scroll=max_i(0,index-2);
         return;
@@ -176,6 +177,7 @@ static void product_list(App *a,Rect r,bool fuel_queued){
         if(click(a,row)){
             a->modal=0;a->recipe=ri;
             int k=find_order(a,ri);
+            a->stock_once=k>=0&&p->mine_rules[k].once;
             a->qty=k>=0?p->orders[k].target:recipe->out.n*4;
         }
     }
@@ -183,80 +185,13 @@ static void product_list(App *a,Rect r,bool fuel_queued){
 
 
 
-// Prefer one direct batch to spending extra parts on a chain. Recheck the
-// live bill before confirmation, including storage for intermediate outputs.
-static int starter_recipe(Game *g,Id fuel,Job *job,Id *full){
-    for(int pass=0;pass<2;pass++)for(int i=0;i<recipe_count;i++){
-        const Recipe *r=&recipes[i];
-        if(r->out.id!=fuel||!g->placed[r->machine]||!unlocked(g,r->tech)||
-           !unlocked(g,machines[r->machine].tech))continue;
-        if(afford(g,r->in,COUNT(r->in),1)!=(pass==0))continue;
-        if(preview_chain(g,i,r->out.n,job)||job->held[P_BATTERY]>automation_stock(g,P_BATTERY))continue;
-        *full=job_overflow(g,job);
-        if(!*full)return i;
-    }
-    return -1;
-}
-
-static void starter_batch(App *a,Rect r,Id fuel){
-    Canvas *c=&a->screen;Game *g=a->g;
-    int x=r.x,y=r.y,w=r.w,bottom=y+r.h;
-    bool pack=fuel==P_BATTERY;
-    icon(c,fuel,x,y,50);
-    text(c,x+62,y,BOLD,25,WHITE,pack?"Make cell packs":"Make steam");
-    text(c,x+62,y+31,REG,17,CYAN,"One manual batch   /   No shipping fee");
-    // Keep confirmation above Pause and Remove when the panel switches back.
-    Rect back={x,bottom-97,116,45},buy={x+124,bottom-97,w-124,45};
-    if(button(a,back,"Back",BLUE,false)){a->modal=0;return;}
-    Job job;
-    Id full=0;
-    int ri=starter_recipe(g,fuel,&job,&full);
-    if(ri<0){
-        a->selected=-1;
-        char info[148];
-        if(full)snprintf(info,sizeof info,"Make room for %s or build another crate.",name_of(full));
-        else if(g->s.job_count>=MAX_TASKS)snprintf(info,sizeof info,"The fabrication queue is full.");
-        else snprintf(info,sizeof info,"Check %s and the ingredients for one batch.",pack?"the steam assembler":"the boiler");
-        wrap(c,x,y+76,w,REG,19,GOLD,info);
-        bool queue=g->s.job_count>=MAX_TASKS;
-        if(button(a,buy,queue?"View queue":full?"View storage":"View recipes",CYAN,false)){
-            if(queue){open_panel(a,FABRICATE);a->tab=4;}
-            else pick_item(a,full?full:fuel);
-        }
-        return;
-    }
-    const Recipe *q=&recipes[ri];
-    textf(c,x,y+70,BOLD,18,WHITE,"%s   /   %d %s",machines[q->machine].name,
-          job.count,job.count==1?"step":"steps");
-    text(c,x,y+107,BOLD,15,MUTED,"PAY FROM PACK");
-    right_text(c,x+w,y+107,BOLD,15,MUTED,"HELD / COST");
-    Stack cost[ITEM_COUNT];int count=0;
-    // A running factory can change a chain's inputs between drawing and clicking.
-    uint32_t quote=ri;
-    for(Id id=1;id<ITEM_COUNT;id++)if(job.held[id]){
-        cost[count++]=(Stack){id,job.held[id]};
-        quote=scramble(scramble(quote^id)^job.held[id]);
-    }
-    Rect list={x,y+130,w,r.h-240};
-    int rows=list.h/34;
-    scroll_bar(a,list,count,rows,&a->focus);
-    for(int i=a->focus;i<min_i(count,a->focus+rows);i++)
-        stack_row(a,(Rect){x,list.y+(i-a->focus)*34,w-12,33},cost[i],false);
-    char info[128];
-    if(pack&&inventory(g,fuel)+q->out.n<=g->s.p.reserve_packs)
-        snprintf(info,sizeof info,"All %d go to reserve. Dispatch still needs a spare pack.",q->out.n);
-    else if(pack)snprintf(info,sizeof info,"%d reserved   /   %d shipments per spare pack",g->s.p.reserve_packs,shipment_size(g));
-    else snprintf(info,sizeof info,"Dispatch spends one steam per order.");
-    fit(c,x,bottom-34,w,REG,17,CYAN,info);
-    snprintf(info,sizeof info,"Craft %d %s",q->out.n,pack?"cell packs":"steam");
-    int previous=a->selected;
-    a->selected=(int)(quote&INT_MAX);
-    if(action(a,buy,info,GOLD,true)){
-        if(previous!=a->selected){notice(g,GOLD,"Cost changed. Review the new ingredients.");return;}
-        const char *error=plan_job(g,ri,q->out.n);
-        if(error)notice(g,GOLD,"%s",error);
-        else a->modal=0;
-    }
+// A stranded line needs fuel from a real machine. Looking up its
+// recipe is free and cannot manufacture a whole chain on credit.
+static void fuel_recipe(App *a,Id fuel){
+    int ri=recipe_for(a->g,fuel,true);
+    if(ri<0)ri=recipe_for(a->g,fuel,false);
+    if(ri<0)pick_item(a,fuel);
+    else pick_recipe(a,ri);
 }
 
 static void target_detail(App *a,Rect r,bool fuel_queued){
@@ -268,7 +203,7 @@ static void target_detail(App *a,Rect r,bool fuel_queued){
         int yy=y+55;
         static const int techs_needed[]={T_LOGISTICS,T_NETWORK,T_DRONES,T_QUANTUM};
         static const char *notes[]={
-            "Two targets. An active steam assembler schedules work at your stations. Each order consumes one steam.",
+            "Click an empty machine and select Dispatch. An active steam assembler schedules two targets. Each order costs one steam.",
             "Six targets. A cell pack replaces steam and powers 32 orders. Each order can now contain eight batches.",
             "Twelve targets. Drones can also queue missing ingredients. One cell pack covers 128 orders.",
             "Twenty-four targets. One cell pack covers 512 orders."
@@ -290,11 +225,6 @@ static void target_detail(App *a,Rect r,bool fuel_queued){
     bool refuel=!a->sub&&k>=0&&!p->sandbox&&!p->orders[k].paused&&g->order_status[k]==D_FUEL&&
                 !p->shipments_left&&!automation_stock(g,fuel);
     bool pending=refuel&&fuel_queued;
-    if(a->modal){
-        if(refuel&&!pending){starter_batch(a,r,fuel);return;}
-        a->modal=0;
-        return;
-    }
     icon(c,id,x+2,y+2,50);
     fit(c,x+64,y,w-70,BOLD,25,WHITE,name_of(id));
     textf(c,x+64,y+31,REG,17,MUTED,"%d in storage     %d ordered",inventory(g,id),order_pending(g,id));
@@ -303,7 +233,16 @@ static void target_detail(App *a,Rect r,bool fuel_queued){
     bool typing=a->focus==EDIT_TARGET;
     char buf[160];
     Rect station={x,y+61,w-192,36},inputs={x+w-184,y+61,184,36};
-    if(button(a,station,machines[q->machine].name,BLUE,false)){pick_building(a,q->machine);return;}
+    bool linked=false;
+    for(int i=0;i<g->s.used&&!linked;i++){
+        Building *b=&g->s.buildings[i];
+        linked=b->kind==q->machine&&!b->ghost&&b->recipe==STATION_DISPATCH;
+    }
+    if(button(a,station,machines[q->machine].name,linked?CYAN:GOLD,false)){
+        locate_dispatch(a,q->machine);return;
+    }
+    if(over(a,station))tip(a,machines[q->machine].name,"%s",linked?"Locate this machine. At least one is linked.":
+        "Locate or build one. Click the machine and select Dispatch to link it.");
     machine_art(c,q->machine,x+9,y+66,26,0,0,a->time,false,0);
     bool mining=k>=0&&p->mine_rules[k].crew;
     bool same=mining&&p->orders[k].recipe==ri&&p->orders[k].target==a->qty;
@@ -312,14 +251,15 @@ static void target_detail(App *a,Rect r,bool fuel_queued){
     if(button(a,inputs,buf,CYAN,true)){review_stock(a,ri,a->qty);return;}
     if(over(a,inputs))tip(a,"Estimate inputs","See materials and stations needed to reach this target. Opening the estimate leaves orders unchanged.");
     bool live=k>=0&&p->orders[k].recipe==ri&&p->orders[k].target==a->qty;
-    if(live){
-        int *once=&p->mine_rules[k].once;
-        Rect behavior={x,y+102,138,27};
-        if(button(a,behavior,*once?"Pause at target":"Keep stocked",*once?GOLD:CYAN,false))*once=!*once;
-        if(over(a,behavior))tip(a,"When the target is reached","%s",*once?
-            "Pause when all units are in the pack. Click to keep replacing items you use.":
-            "Replace items you use. Click to pause automatically when the target is in your pack.");
-    }else text(c,x,y+110,BOLD,15,CYAN,"STOCK TARGET");
+    if(live)a->stock_once=p->mine_rules[k].once;
+    Rect behavior={x,y+102,138,27};
+    if(button(a,behavior,a->stock_once?"Pause at target":"Keep stocked",a->stock_once?GOLD:CYAN,false)){
+        a->stock_once=!a->stock_once;
+        if(live)p->mine_rules[k].once=a->stock_once;
+    }
+    if(over(a,behavior))tip(a,"When the target is reached","%s",a->stock_once?
+        "Pause when all units are in the pack. Click to keep replacing items you use.":
+        "Replace items you use. Click to pause automatically when the target is in your pack.");
     snprintf(buf,sizeof buf,"%s    /    Max %d",typing?"Enter to apply, Esc to cancel":"Click the number to type",cap);
     int help_width=w-148;
     fit(c,x+w-min_i(help_width,width(REG,15,buf)),y+110,help_width,REG,15,typing?CYAN:MUTED,buf);
@@ -347,12 +287,12 @@ static void target_detail(App *a,Rect r,bool fuel_queued){
     if(!first_machine(g,B_ASSEMBLER)){
         if(button(a,(Rect){x,info,w,33},"Build or enable a steam assembler",GOLD,false)){pick_building(a,B_ASSEMBLER);return;}
     }else if(refuel){
-        const char *label=pending?"View queue":network?"Prepare cell packs":"Prepare steam";
+        const char *label=pending?"View queue":"Fuel recipe";
         const char *why=pending?"Fuel ordered":network?"No spare cell packs":"No steam for shipping";
         fit(c,x,info+7,w-195,BOLD,18,pending?CYAN:GOLD,why);
         if(button(a,(Rect){x+w-186,info,186,34},label,pending?BLUE:GOLD,true)){
             if(pending){open_panel(a,FABRICATE);a->tab=4;}
-            else{a->modal=1;a->focus=0;a->selected=-1;}
+            else fuel_recipe(a,fuel);
             return;
         }
     }else{
@@ -361,8 +301,10 @@ static void target_detail(App *a,Rect r,bool fuel_queued){
         else snprintf(buf,sizeof buf,"One steam per order    /    %d stored",inventory(g,M_STEAM));
         fit(c,x,info,w,BOLD,17,CYAN,buf);
     }
-    const char *hint=refuel?(pending?"Orders resume when spare fuel reaches your pack.":"Review the cost of a manual batch before crafting."):
+    const char *hint=refuel?(pending?"Orders resume when spare fuel reaches your pack.":"Load a batch at the machine, then take the output."):
         drones?"Drones can craft missing ingredients from stored supplies.":"Keep inputs in your pack. The station works at its normal speed.";
+    if(k>=0&&g->order_status[k]==D_BUSY&&!refuel)hint="Waiting for a linked machine to finish its current order.";
+    if(!linked&&!refuel)hint="Click this machine in the world and select Dispatch.";
     if(mining&&!refuel){
         if(!same)hint="Changing the target turns off mining. Existing crews finish.";
         else if(p->orders[k].paused)hint="Paused. Existing crews will finish their runs.";
@@ -389,8 +331,11 @@ static void target_detail(App *a,Rect r,bool fuel_queued){
         const char *error=order_set(g,ri,a->qty);
         if(error)notice(g,RED,"%s",error);
         else{
-            view_target(a,find_order(a,ri));notice(g,CYAN,"Maintaining %d %s",a->qty,name_of(id));
-            a->scroll=max_i(0,find_order(a,ri)-2);
+            int slot=find_order(a,ri);
+            p->mine_rules[slot].once=a->stock_once;
+            view_target(a,slot);
+            notice(g,CYAN,a->stock_once?"Pausing at %d %s":"Maintaining %d %s",a->qty,name_of(id));
+            a->scroll=max_i(0,slot-2);
         }
     }
 }

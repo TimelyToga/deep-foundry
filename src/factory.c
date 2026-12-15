@@ -12,7 +12,7 @@ const int dx[4] = {1, 0, -1, 0}, dy[4] = {0, 1, 0, -1};
 const char *status_name[] = {"Standby", "Running",   "Needs input", "Output full",   "No power",
                              "Paused",  "Room open", "Overheated",  "Wrong material"};
 
-enum { INPUTS = 8, WALL_RADIUS = 32, GRID_REACH = 6 };
+enum { INPUTS = STATION_INPUTS_END, WALL_RADIUS = 32, GRID_REACH = 6 };
 typedef struct {
     int parent, grid, gate;
     bool held, blocked, ready;
@@ -116,6 +116,133 @@ int stock_add(Building *b, Id id, int n) {
     // displace a pending byproduct, or be stolen by the next belt.
     return add(b->slots, processor(b->kind) ? INPUTS : STOCK, id, n);
 }
+static bool in_station_range(Game *g,const Building *b) {
+    return g->s.p.sandbox || unlocked(g,T_DRONES) ||
+           hypot(b->x+8.0-g->s.bot.x,b->y+16.0-g->s.bot.y)<=reach(g);
+}
+
+bool station_ready(const Building *b) {
+    if (!b || b->ghost || !processor(b->kind)) return false;
+    for (int i=INPUTS;i<STOCK;i++) if (b->slots[i].n) return true;
+    return false;
+}
+
+// Never pull from the input side, even if an input and an output have
+// the same material. Leave overflow in place for collection or a belt.
+const char *station_collect(Game *g,Building *b,int *units) {
+    if (units) *units=0;
+    if (!g || !station_ready(b) || building_at(g,b->x,b->y)!=b) return "No finished products.";
+    if (!in_station_range(g,b)) return "Move closer to collect output.";
+    int moved=0;
+    for (int i=INPUTS;i<STOCK;i++) {
+        Stack *s=b->slots+i;
+        if (!s->n) continue;
+        int before=inventory(g,s->id);
+        gain(g,s->id,min_i(s->n,free_space(g,s->id)));
+        int n=inventory(g,s->id)-before;
+        moved+=n;
+        s->n-=n;
+        if (!s->n) *s=(Stack){0};
+    }
+    if (units) *units=moved;
+    return station_ready(b) ? "Pack full. Some output remains here." : NULL;
+}
+
+// Fill the input side up to a target number of complete local batches.
+// Stage all slot writes on a copy. A failed load never strands half a bill,
+// spends materials or changes the recipe. Production runs in process().
+const char *station_load(Game *g, Building *b, int batches, StationLoad *bill, bool commit) {
+    StationLoad load = {0};
+    if (!bill) bill = &load;
+    *bill = (StationLoad){0};
+    if (!g || !b || b->ghost || building_at(g,b->x,b->y) != b || !processor(b->kind) || b->recipe < 0 ||
+        b->recipe >= recipe_count || recipes[b->recipe].machine != b->kind)
+        return "Select a machine recipe.";
+    if (batches < 1 || batches > BATCH) return "Invalid batch count.";
+    const Recipe *r = &recipes[b->recipe];
+    if (!unlocked(g, r->tech) || !unlocked(g, machines[b->kind].tech))
+        return "Research this recipe first.";
+    if (!in_station_range(g,b)) return "Move closer to load this machine.";
+    if (reserved(g,b)) return "A paid order is running. Wait or cancel in Queue.";
+    Building next = *b;
+    bill->loaded = INT_MAX;
+    for (int i = 0; i < COUNT(r->in); i++) {
+        Id id = r->in[i].id;
+        if (!id || count(r->in, i, id)) continue;
+        int units = count(r->in, COUNT(r->in), id);
+        int here = count(b->slots, INPUTS, id);
+        bill->loaded = min_i(bill->loaded, here / units);
+        int n = max_i(0, units * batches - here);
+        if (!n) continue;
+        bill->need[bill->count++] = (Stack){id,n};
+        if (!g->s.p.sandbox && inventory(g,id) < n && !bill->missing) bill->missing = id;
+    }
+    if (!bill->count) return "Already loaded.";
+    if (bill->missing) return "Missing ingredients.";
+    for (int i = 0; i < bill->count; i++) {
+        Stack s = bill->need[i];
+        if (!station_accepts(g,b,s.id)) return "Check the input filter.";
+        if (stock_add(&next,s.id,s.n) != s.n) return "Clear space in the inputs.";
+    }
+    Stack output[STOCK-INPUTS];
+    memcpy(output,b->slots+INPUTS,sizeof output);
+    // A manual load must be able to finish even without an output belt.
+    int out=r->out.n*batches,by=r->by.n*batches;
+    if (add(output,COUNT(output),r->out.id,out)!=out ||
+        (by && add(output,COUNT(output),r->by.id,by)!=by))
+        return batches>1 ? "Use fewer batches or collect output." : "Collect the output first.";
+    if (commit) {
+        if (!g->s.p.sandbox) pay(g,bill->need,bill->count,1);
+        memcpy(b->slots,next.slots,INPUTS*sizeof(Stack));
+    }
+    return NULL;
+}
+
+// A normal click changes the local program. Shift-click also prepays
+// one additional batch. A failed quick load preserves the previous setup.
+const char *station_set(Game *g, Building *b, int recipe, bool load_one) {
+    if (!g || !b || b->ghost || !processor(b->kind) || building_at(g,b->x,b->y)!=b ||
+        recipe < STATION_DISPATCH || recipe >= recipe_count || (load_one && recipe < 0))
+        return "Choose a production machine.";
+    if (recipe >= 0 && (recipes[recipe].machine!=b->kind || !unlocked(g,recipes[recipe].tech)))
+        return "Choose an unlocked recipe for this machine.";
+    if (reserved(g,b)) return "A paid order is running. Wait or cancel in Queue.";
+    if (!in_station_range(g,b)) return "Move closer to configure this machine.";
+    if (b->recipe == STATION_DISPATCH && recipe >= 0)
+        return "Select From inputs to leave Dispatch first.";
+    if (recipe == STATION_DISPATCH) {
+        if (!order_limit(g)) return "Research A moving line first.";
+        if (b->filter) return "Clear the filter before linking Dispatch.";
+        for (int i=0;i<STOCK;i++) if (b->slots[i].id) return "Take all before linking Dispatch.";
+    }
+    int old=b->recipe;
+    bool switching = old!=recipe && !(recipe>=0 && b->counter==recipe+1);
+    if (switching && b->progress && (load_one || !b->disabled))
+        return "Finish the batch or pause before changing recipes.";
+    b->recipe=recipe;
+    if (load_one) {
+        StationLoad bill;
+        station_load(g,b,1,&bill,false);
+        const char *why=station_load(g,b,bill.loaded+1,&bill,true);
+        if (why) { b->recipe=old; return why; }
+    }
+    if (switching) b->progress=b->counter=b->energy=b->target=0;
+    return NULL;
+}
+
+// The feasible range starts just above what the machine already holds.
+int station_limit(Game *g, Building *b) {
+    StationLoad plan;
+    station_load(g,b,1,&plan,false);
+    int lo = min_i(plan.loaded,BATCH), hi = BATCH;
+    while (lo < hi) {
+        int n = (lo + hi + 1) / 2;
+        if (station_load(g,b,n,NULL,false)) hi = n-1;
+        else lo = n;
+    }
+    return lo;
+}
+
 int stock_take(Building *b, Id id, int n) {
     if (!b || !item(id) || n <= 0) return 0;
     int done = take(&b->cargo, 1, id, n);
@@ -261,6 +388,7 @@ static void made(Game *g, Stack s) {
 static void process(Game *g, Building *b) {
     bool room = b->kind >= B_KILN_ROOM;
     if (node(g, b)->held) return;
+    if (b->recipe==STATION_DISPATCH) { b->status=IDLE; return; }
     int i = choose(g, b);
     if (i + 1 != b->counter) {
         b->counter = i + 1;
@@ -577,15 +705,18 @@ bool station_accepts(Game *g, Building *b, Id id) {
     if (k == B_DRILL) return id == M_STEAM;
     if (generator(k)) return burn_time(k, id) > 0;
     if (processor(k)) {
+        if (b->recipe == STATION_DISPATCH) return false;
         Factory *f = g->factory;
-        if (f && f->recipes == recipe_count && !f->accepts[k][id]) return false;
+        // A study can finish after this tick's factory pass. A pinned
+        // recipe must be usable immediately, even if the player pauses.
         if (b->recipe >= 0) {
             if (!eligible(g, b, b->recipe)) return false;
             for (int i = 0; i < 4; i++)
                 if (recipes[b->recipe].in[i].id == id) return true;
             return false;
         }
-        if (f && f->recipes == recipe_count) return true;
+        if (f && f->recipes == recipe_count && f->sandbox == g->s.p.sandbox &&
+            !memcmp(f->tech, g->s.p.tech, sizeof f->tech)) return f->accepts[k][id];
         for (int i = 0; i < recipe_count; i++)
             if (eligible(g, b, i))
                 for (int j = 0; j < 4; j++)

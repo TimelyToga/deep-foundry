@@ -2,7 +2,7 @@
 
 ## Gather for the rest of an age
 
-From **Steam & bloom** onward, open **Guide → Plan trips** for your current age. Select a deposit to track a quantity that fits in your pack. **End trip** returns to the usual Guide steps. Starting a trip does not spend stock or send drones. The main Guide also offers **Trip for** when a larger haul will help. The number on the first button covers the immediate task. In Dispatch, **Age** sets a new one-time mining order to the forecast, up to the space available.
+From **Steam & bloom** onward, open **Guide → Trips** for your current age. Select a deposit to track a quantity that fits in your pack. **End trip** returns to the usual Guide steps. Starting a trip does not spend stock or send drones. The main Guide also offers **Trip for** when a larger haul will help. The number on the first button covers the immediate task. In Dispatch, **Age** sets a new one-time mining order to the forecast, up to the space available.
 
 For example, iron research calls for four Hematite. At the start of Steam, with an empty pack and no new stations, the forecast suggests **52 Hematite**. That includes the four for research and enough ore to make iron and steel for later work. If you gather seven, 45 remain. Washing ore or using another recipe can change the amount.
 
@@ -35,7 +35,7 @@ Open **Supplies → Inputs** for the current construction bill or selected miles
 For example, suppose you need two glass and four glass vials, starting with none of either. A kiln makes four glass per batch. Two go directly to the bill and the other two make the four vials. The glass batch needs three sand and one charcoal. If you have no charcoal, gather three wood and one water to make six. You will have five charcoal left over.
 
 - **Mining locations** start with known landmarks. An automatic Guide crew remembers its last paid move for that material. For hand drilling the Guide can point to a nearby remaining deposit in loaded terrain or suggest scouting. Drones also need research, power, cell packs, a depot in range and a suitable drill grade.
-- **Research and stations** identify where the estimate stops. Unlock the recipe or bring the station online to see the ingredients below that step. **Manual crafting** includes orders for a byproduct that Dispatch cannot request directly.
+- **Research and stations** show where the estimate stops. If the bill asks for a Dispatch link, choose **Locate**, click an empty processor, clear its filter and select **Dispatch**. Check the bill again for links needed by intermediate recipes.
 - **Mining orders** count the undelivered balance of each one-time lot, including its loaded drones. Multiple crews maintaining stock share the largest target. Open-ended crews, paused crews and exhausted mines count only cargo already on board. Orders can stall. Cargo waiting in a powered depot counts once while it transfers to the pack.
 - **Reserves** protect cell packs and active Dispatch targets from ingredient use. Construction also leaves personal packs alone for machines and site clearance. A milestone can use the packs named in its final payment. The estimate does not include the energy cost of future shipments or flights.
 

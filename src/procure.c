@@ -35,6 +35,12 @@ static void queued(Game *g,SupplyBill *bill,int jobs){
     }
 }
 
+static void record_station(SupplyBill *bill,const Building *b){
+    if(!b->kind||b->ghost||b->disabled||!b->fraction)return;
+    bill->online[b->kind]=true;
+    if(accepts_orders(b))bill->linked[b->kind]=true;
+}
+
 void supply_bill(Game *g,SupplyBill *bill){
     memset(bill,0,sizeof *bill);
     if(g->s.p.sandbox||(!g->plans&&!g->upgrades))return;
@@ -55,7 +61,7 @@ void supply_bill(Game *g,SupplyBill *bill){
                 }
                 credit--;
             }
-        }else if(!b->disabled&&b->fraction>0)bill->online[b->kind]=true;
+        }else record_station(bill,b);
         if(g->upgrades){
             int level=target_level(g,b);
             for(int k=b->level;k<level;k++){
@@ -172,11 +178,11 @@ static bool try_product_for(Game *g,const SupplyBill *bill,Id id,int missing,int
         const Recipe *r=&recipes[i];
         if(r->out.id!=id||!r->machine||!unlocked(g,r->tech)||
            !unlocked(g,machines[r->machine].tech))continue;
-        bool direct=bill->online[r->machine]&&afford(g,r->in,COUNT(r->in),1);
+        bool direct=bill->linked[r->machine]&&afford(g,r->in,COUNT(r->in),1);
         if(direct!=(pass==0))continue;
         int status=request(g,bill,i,missing);
         if(status==D_FULL&&missing>r->out.n)status=request(g,bill,i,1);
-        if(best<0||bill->online[r->machine]||status==D_ASSEMBLER){
+        if(best<0||bill->linked[r->machine]||(!bill->linked[recipes[best].machine]&&bill->online[r->machine])||status==D_ASSEMBLER){
             best=i;*choice=i;*result=status;
         }
         if(status==D_RUNNING||status==D_ASSEMBLER||status==D_FUEL)return true;
@@ -353,7 +359,7 @@ bool select_manifest(Game *g,int kind,int id){
 void supply_snapshot(Game *g,SupplyBill *bill){
     for(int i=0;i<g->s.used;i++){
         Building *b=&g->s.buildings[i];
-        if(b->kind&&!b->ghost&&!b->disabled&&b->fraction>0)bill->online[b->kind]=true;
+        record_station(bill,b);
     }
     queued(g,bill,g->s.job_count);
 }
@@ -737,6 +743,7 @@ void yard_parts_tick(Game *g){
         case D_ASSEMBLER:why="Power a steam assembler";break;
         case D_OFF:case D_STATION:why=choice<0?"Build production line":machines[recipes[choice].machine].name;break;
         case D_FULL:why="Make room in storage";break;
+        case D_LINK:why="Link machine to Dispatch";break;
         case D_BUSY:why="Waiting for a station";break;
         default:
             if(source){

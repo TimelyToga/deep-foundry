@@ -31,32 +31,33 @@ static bool assembly(Game *g){
     BenchOrder work,repeat;
     SupplyBill bill;
     REQUIRE(built(g,B_PRESS,3)&&place(g,B_ASSEMBLER,4*TILE,0,0,true));
-    gain(g,M_BRONZE,5);gain(g,P_TUBE,3);gain(g,P_PLATE,2);gain(g,P_BRICK_MOLD,1);
+    gain(g,M_BRONZE,6);gain(g,M_CLAY,3);gain(g,P_TUBE,3);gain(g,P_PLATE,2);gain(g,P_BRICK_MOLD,1);
     supply_bill(g,&bill);
     REQUIRE(bill.need[P_TUBE]==3&&bench_preview(g,&bill,&work));
     REQUIRE(built(g,B_LAB,2));
     supply_bill(g,&bill);
     REQUIRE(!bench_preview(g,&bill,&work)&&work.stacks==2&&work.short_stacks==2);
-    REQUIRE(!g->s.job_count&&inventory(g,M_BRONZE)==5&&inventory(g,P_TUBE)==3);
-    REQUIRE(work.job.held[M_BRONZE]==5&&!work.job.held[P_TUBE]&&work.job.held[P_PLATE]==2);
-    pay(g,(Stack[]){{P_BRICK_MOLD,1}},1,1);
+    REQUIRE(!g->s.job_count&&inventory(g,M_BRONZE)==6&&inventory(g,P_TUBE)==3);
+    REQUIRE(work.job.held[M_BRONZE]==6&&work.job.held[M_CLAY]==3&&!work.job.held[P_TUBE]&&work.job.held[P_PLATE]==2);
+    for(int i=0;i<work.job.count;i++)REQUIRE(!recipes[work.job.steps[i].recipe].machine);
+    pay(g,(Stack[]){{M_CLAY,1}},1,1);
     REQUIRE(bench_queue(g,&bill,&work.job)&&!g->s.job_count);
-    gain(g,P_BRICK_MOLD,1);
+    gain(g,M_CLAY,1);
     REQUIRE(!bench_queue(g,&bill,&work.job)&&g->s.job_count==1);
-    REQUIRE(!inventory(g,M_BRONZE)&&inventory(g,P_TUBE)==3&&order_pending(g,P_TUBE)==4);
-    REQUIRE(order_pending(g,P_BRONZE_GEAR)==5&&order_pending(g,P_PISTON)==2);
+    REQUIRE(!inventory(g,M_BRONZE)&&inventory(g,P_TUBE)==3&&order_pending(g,P_TUBE)==1);
+    REQUIRE(order_pending(g,P_BRONZE_GEAR)==4&&order_pending(g,P_PISTON)==2);
     supply_bill(g,&bill);REQUIRE(bench_preview(g,&bill,&repeat)&&!repeat.job.count);
     REQUIRE(resume(g));
     cancel_job(g,0);
-    REQUIRE(inventory(g,M_BRONZE)==5&&inventory(g,P_BRICK_MOLD)==1&&inventory(g,P_TUBE)==3);
+    REQUIRE(inventory(g,M_BRONZE)==6&&inventory(g,P_BRICK_MOLD)==1&&inventory(g,P_TUBE)==3);
     supply_bill(g,&bill);
     REQUIRE(!bench_queue(g,&bill,&work.job));
     for(int i=0;i<600&&g->s.jobs[0].step<1;i++)tick_game(g,0,0,false);
     REQUIRE(g->s.job_count==1&&g->s.jobs[0].step==1&&resume(g));
     for(int i=0;i<800&&g->plans;i++)tick_game(g,0,0,false);
     REQUIRE(!g->plans&&!g->s.job_count&&g->placed[B_ASSEMBLER]==1);
-    REQUIRE(inventory(g,P_TUBE)==4&&inventory(g,P_BRONZE_GEAR)==2&&!inventory(g,P_PISTON));
-    REQUIRE(!inventory(g,P_PLATE)&&!inventory(g,P_BRICK_MOLD)&&!inventory(g,M_BRONZE));
+    REQUIRE(inventory(g,P_TUBE)==1&&inventory(g,P_BRONZE_GEAR)==1&&!inventory(g,P_PISTON));
+    REQUIRE(!inventory(g,P_PLATE)&&inventory(g,P_BRICK_MOLD)==1&&!inventory(g,M_CLAY)&&!inventory(g,M_BRONZE));
     REQUIRE(!g->s.p.shipments);
     return true;
 }
@@ -78,15 +79,24 @@ static bool bank(Game *g,bool automatic){
     BenchOrder work;
     if(automatic){
         p->tech[T_DRONES]=1;
+        first_machine(g,B_ASSEMBLER)->recipe=STATION_DISPATCH;
         p->auto_supply=1;p->shipments_left=1;
         tick_supply(g);
         REQUIRE(p->shipments==1&&!p->shipments_left);
     }else{
-        REQUIRE(!bench_preview(g,&bill,&work)&&work.batches==2);
-        REQUIRE(!bench_queue(g,&bill,&work.job));
+        REQUIRE(bench_preview(g,&bill,&work)&&!work.job.count);
+        REQUIRE(bench_queue(g,&bill,&work.job)&&!g->s.job_count);
+        Building *b=first_machine(g,B_ASSEMBLER);
+        REQUIRE(b&&inventory(g,M_STEAM)==2);
+        b->recipe=recipe_for(g,P_BATTERY,true);
+        REQUIRE(b->recipe>=0&&!station_load(g,b,2,NULL,true));
+        for(int i=0;i<240&&stock_count(b,P_BATTERY)<8;i++)tick_game(g,0,0,false);
+        REQUIRE(g->plans&&inventory(g,P_BATTERY)==2&&!g->s.job_count);
+        REQUIRE(stock_take(b,P_BATTERY,8)==8);
+        gain(g,P_BATTERY,8);
     }
     supply_bill(g,&bill);
-    REQUIRE(bill.pending[P_BATTERY]==8&&!shortfall(g,&bill,P_BATTERY));
+    REQUIRE(bill.pending[P_BATTERY]==(automatic?8:0)&&!shortfall(g,&bill,P_BATTERY));
     REQUIRE(bench_preview(g,&bill,&work)&&!work.job.count);
     for(int i=0;i<240&&g->plans;i++)tick_game(g,0,0,false);
     REQUIRE(!g->plans&&!g->s.job_count&&g->placed[B_BATTERY]==1);
@@ -102,14 +112,14 @@ static bool deliverable(Game *g){
     BenchOrder work;
     SupplyBill bill;
     REQUIRE(manifest_bill(g,MAN_STUDY,T_JETS,&bill));
-    gain(g,M_BRONZE,2);
+    gain(g,M_BRONZE,2);gain(g,M_CLAY,1);
     REQUIRE(!bench_preview(g,&bill,&work)&&work.short_stacks==2&&work.stacks==1);
     REQUIRE(!bench_queue(g,&bill,&work.job));
     for(int i=0;i<180&&g->s.job_count;i++)tick_game(g,0,0,false);
-    REQUIRE(!g->s.job_count&&inventory(g,P_TUBE)==6&&!inventory(g,M_BRONZE));
+    REQUIRE(!g->s.job_count&&inventory(g,P_TUBE)==3&&!inventory(g,M_BRONZE));
     REQUIRE(!g->s.p.research&&!g->s.p.tech[T_JETS]);
     gain(g,P_WIRE,3);REQUIRE(research(g,T_JETS));
-    REQUIRE(inventory(g,P_TUBE)==4&&!inventory(g,P_WIRE));
+    REQUIRE(inventory(g,P_TUBE)==1&&!inventory(g,P_WIRE));
     return true;
 }
 int test_bench_order(void){

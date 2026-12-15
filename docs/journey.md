@@ -1,4 +1,23 @@
-# One live planet from landing to the Crown
+# One live planet from landing to Helios
+
+## Starfall 1.17
+
+Run `make tutorial` for the actual opening controls at three window sizes. Each run starts a new expedition on seed 2177. The pilot drills eight times, studies five technologies, queues four hand orders and loads and collects seven times at the kiln and furnace. It delivers the first repair and places the research bench. This checks the [player controls](crafting.md) separately from the longer simulation below.
+
+The longer runs use game calls and advance every simulation tick. They pay for inputs, select local recipes and collect both products. They explicitly connect machines to Dispatch when automated orders need them. Neither test models the time a person spends navigating menus. Times below are simulation time at 30 ticks per second.
+
+| Milestone on seed 2177 | `make journey` | `TIMTECH_JOURNEY=queue make journey` |
+|---|---:|---:|
+| Hub signal | 118,062 ticks | 95,478 ticks |
+| First orbital module | 120,942 ticks | 97,512 ticks |
+| Eighth Crown section | 164,154 ticks | 148,336 ticks |
+| Helios ring | Run ends at Crown | 286,336 ticks |
+
+The queue run used the industrial route, including 18 research programs. It installed four powered colonies and four stellar ring kits. At Helios the pilot had 257 drones, 18 cell packs and full health. Mining crews delivered 465,755 units of ore and other materials. The [manual and queued routes to Helios](helios.md#from-a-fresh-landing) both reached full power. See the [separate 64-seed cost check](balance.md) for the material requirements of the eight ages.
+
+## Historical runs through 1.16
+
+The following comparisons used the previous cargo lists and a queue that could use local stations. Use the controls above in 1.17. The older runs remain here for comparison.
 
 All seven runs started with 32 wood on seed 2177. The robot paid for all 63 studies, completed eight Hub repairs and launched a Heliostat swarm. Two runs stopped after testing the heliostat at midnight. The other five continued to all eight asteroid mines and completed the Crown.
 

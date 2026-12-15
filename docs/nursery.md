@@ -15,7 +15,7 @@ Look to the right of the landing pad. Stay near the pad while the chamber runs s
 
 **Still Star.** Fill the eight cups with liquid light first. Each drop of cryogel forms a pair of solids on contact. Time ice stops nearby particles, so the cups are spaced apart.
 
-**Sky Orchard.** Water once. Give the four trees several seconds to grow. Leave the space above each seed open. Even a single cell in its path can stop a trunk early.
+**Sky Orchard.** To automate one planting, link a Sluice table after Closed cycle. A batch of two Glow moss, two Loam and two Water produces four Canopy seeds and two Lumen spores. Save another four Water for the orchard. You can also make seeds by hand from leaves or pine and loam. Water once. Give the four trees several seconds to grow. Leave the space above each seed open. Even a single cell in its path can stop a trunk early.
 
 **Sun Forge.** Prepare both molten metals in the smelter. Pour tin and immediately add copper. Wait about one second for the molten metals to mix before adding water. The steam escapes and the bronze sets. Air can cool the metal too. A replacement glass floor draws heat faster than the original aerogel.
 

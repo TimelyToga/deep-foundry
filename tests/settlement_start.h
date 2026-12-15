@@ -49,6 +49,7 @@ static bool install(Game *g, int offset, int kind, int level) {
     }
     Building *b = place(g, kind, 64 + offset * TILE, -144, 0, false);
     CHECK(b && !b->ghost);
+    if (processor(b->kind)) b->recipe = STATION_DISPATCH;
     gain(g, P_PLATE, level * (level + 1));
     for (int i = 0; i < level; i++) CHECK(upgrade_machine(g, b));
     return true;

@@ -132,7 +132,7 @@ static void edit_string(App *a,char *s,int lim,bool digits){
     if(key(a,SDL_SCANCODE_ESCAPE)||key(a,SDL_SCANCODE_RETURN)||key(a,SDL_SCANCODE_KP_ENTER))a->editing=false;
 }
 static void toggle(App *a,Panel p){
-    navigate_panel(a,a->panel==p?CLOSED:p);
+    open_panel(a,a->panel==p?CLOSED:p);
 }
 static void inspect(App *a,bool copy){
     Game *g=a->g;
@@ -159,7 +159,7 @@ static void inspect(App *a,bool copy){
     Building *b=building_at(g,a->wx,a->wy);
     if(b){
         if(copy){select_tool(a,BUILD,b->kind);a->dir=b->dir;}
-        else{open_panel(a,STATION);a->selected=(int)(b-g->s.buildings);}
+        else inspect_machine(a,b);
         return;
     }
     Cell v=read_cell(&g->w,a->wx,a->wy);
@@ -264,6 +264,10 @@ void controls(App *a){
         if(a->page!=RUNNING){leave_menu(a);return;}
         if(a->ui_off){a->ui_off=false;return;}
         if(a->panel!=CLOSED)leave_panel(a);
+        else if(a->find_site){
+            open_panel(a,CLOSED);
+            if(!g->s.p.sandbox)follow_robot(a);
+        }
         else if(a->dragging||a->tool==BUILD||a->tool==SELECT||a->tool==PASTE||a->tool==REMOVE)
             select_tool(a,g->s.p.sandbox?PAINT:DRILL,a->material);
         else if(a->cam.detached&&!g->s.p.sandbox){follow_robot(a);}
@@ -518,7 +522,7 @@ void frame(App *a,double dt){
     paint_world(a);
     if(a->page==RUNNING){
         bool open=a->panel!=CLOSED;
-        if(!a->ui_off&&!open&&!experiment_placing(a))preview_tool(a);
+        if(!a->ui_off&&!open&&!a->find_site&&!experiment_placing(a))preview_tool(a);
         if(open)panels(a);
         else if(!a->ui_off)hud(a);
         if(a->search_focus&&!a->in.has_search)a->editing=a->search_focus=a->search_selected=false;

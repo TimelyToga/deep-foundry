@@ -1,4 +1,20 @@
-# Run an experiment twice
+# Factory trials
+
+Open **Laboratory → Factory trials**. These five scenes include starter stock. The counter measures actual output reaching the destination crate. You can rebuild any part of a trial.
+
+![Five production challenges in the Laboratory](starfall/trials.png)
+
+| Trial | Your first move | What to check |
+|---|---|---|
+| 41 · Ash to light | Fill the gap after the left crate with a right-facing wooden belt | Slag, ash and glass feed a kiln. Six Phosphor leave per batch. |
+| 42 · Amber spill | Sprinkle Phosphor on the orange resin beside the pump | The pump accepts only Sun jelly. Try water and see what changes. |
+| 43 · Coral nursery | Drop Rock salt into the funnel | A pump brings live plankton to the sluice. Watch the Glass coral leave. |
+| 44 · Wet logic | Click the right assembler, search for Logic board and choose the recipe using Flux gel | One assembler supplies the other through the pipe. |
+| 45 · Living memory | Click the Stellar ring above the pipes and load Heavy water | Two belts separate Memory shards from Hive amber. |
+
+For expedition use, select the matching layout in **L** or open the relevant diagram in **G** and choose its blueprint. Check the research and building costs. You pay for each site and supply its materials, fuel, power and any pond or tank yourself. For example, **G → Handbook → Hub lamp** offers the kiln line from trial 41.
+
+## Run an experiment twice
 
 Open **Laboratory → Workshop → Rain on Demand**. Press **F8** or choose **Scope**. Four probes watch the water sensor, a light pixel, the switch and the outlet. Choose **Set start** to pause. Click **Auto pause off** once to arm channel A. Paint a drop of water into the funnel. Press **P**.
 

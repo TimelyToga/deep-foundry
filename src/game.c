@@ -219,10 +219,12 @@ static bool needs_cut(Id id){
 }
 // A casing can lift a shallow puddle onto its roof. Collect destinations in
 // the preflight so a preview, an unpaid ghost or a full site index moves nothing.
-enum { PUDDLE=3 };
+// Allow three layers of standing water plus scattered drops from a
+// shower. Four complete layers or a deep column still need draining.
+enum { PUDDLE=3, MAX_RAIN=(PUDDLE+1)*TILE-1 };
 typedef struct {
     int n;
-    struct { Cell drop; uint8_t col, height; } rain[PUDDLE*TILE];
+    struct { Cell drop; uint8_t col, height; } rain[MAX_RAIN];
 } Roof;
 static const char *footprint(Game *g,int kind,Pos x,Pos y,Roof *roof){
     roof->n=0;
@@ -236,7 +238,7 @@ static const char *footprint(Game *g,int kind,Pos x,Pos y,Roof *roof){
                 if(!c.id)continue;
                 if(!diggable(c.id,rank_of(g)))return "A harder drill is needed";
                 if(c.id==M_WATER){
-                    if(++drops>PUDDLE)return "Deep water - drain the site first";
+                    if(++drops>2*PUDDLE||roof->n==MAX_RAIN)return "Deep water - drain the site first";
                     Id dst;
                     do{
                         if(++above>2*PUDDLE)return "Deep water - drain the site first";

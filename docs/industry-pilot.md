@@ -1,5 +1,7 @@
 # From the first bore to the second sun
 
+These measurements predate the station controls in 1.17. See the [current journey](journey.md) for the new route and [link processors](crafting.md#link-a-station-when-you-need-it) before running a program.
+
 ![Keeping eight drones after the fifth Hub delivery](starfall/keepcrew.png)
 
 On seed 2177, the industry pilot needed **41 fewer order and setup actions** than the [program pilot](program-run.md). It finished **4.90 simulated minutes later**. The pilot ran the last 16 studies in five programs. It needed no separate study orders in those two ages.

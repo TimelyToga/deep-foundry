@@ -125,6 +125,9 @@ static int run(App *a,Options *o){
     SDL_Texture *texture=resize(a,window,renderer,NULL);
     bool fullscreen=!!(flags&SDL_WINDOW_FULLSCREEN),vsync=a->prefs.vsync;
     if(!o->mute&&!sound_open())fprintf(stderr,"Audio unavailable. %s\n",SDL_GetError());
+    if(!o->mute&&a->theme&&!sound_select(a->assets,a->theme,0)){
+        a->theme=0;a->theme_error=true;
+    }
     SDL_StartTextInput();
     double hz=(double)SDL_GetPerformanceFrequency();
     uint64_t last=SDL_GetPerformanceCounter(),epoch=last;
@@ -186,7 +189,6 @@ static int run(App *a,Options *o){
     }
     if(o->frames)printf("SDL loop passed %llu frames at %d x %d.\n",(unsigned long long)a->frames,a->screen.w,a->screen.h);
     SDL_StopTextInput();
-    sound_close();
     SDL_DestroyTexture(texture);SDL_DestroyRenderer(renderer);SDL_DestroyWindow(window);
     return ret;
 }

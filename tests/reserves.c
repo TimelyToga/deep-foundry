@@ -119,6 +119,7 @@ static bool kiln(Game *g) {
     int ri = 0;
     while (ri < recipe_count && (recipes[ri].machine != B_KILN_ROOM || recipes[ri].out.id != M_BRICK)) ri++;
     CHECK(b && ri < recipe_count);
+    b->recipe = STATION_DISPATCH;
     const Recipe *r = &recipes[ri];
     CHECK(r->by.id == M_ASH && r->by.n > 0);
     for (int i = 0; i < COUNT(r->in); i++) gain(g, r->in[i].id, r->in[i].n);

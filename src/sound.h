@@ -21,6 +21,13 @@ enum SoundEvent {
   SND_EVENT_COUNT
 };
 
+enum { THEME_COUNT = 5 };
+typedef struct { int id, elapsed, duration; } Playing;
+// Zero is the adaptive synthesizer. The optional WAV pack can be missing.
+bool sound_has_themes(const char *assets);
+bool sound_select(const char *assets, int id, int start_seconds);
+Playing sound_playing(void);
+
 bool sound_open(void);
 void sound_close(void);
 // All mix controls range from zero to one.

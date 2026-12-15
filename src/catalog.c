@@ -92,7 +92,7 @@ const Machine machines[B_COUNT] = {
  [B_SENSOR]={"Thermal sensor","Senses a matching item, hot matter or fluid in front. Pulses a wire at the rear every 16 ticks.",T_LOGIC,0,{P(CIRCUIT,1),P(GLASS,1),P(COIL,1)}},
  [B_SWITCH]={"Signal switch","Controls the machine in front. An adjacent sensor or a pulse on a rear wire turns it on.",T_NETWORK,0,{P(RELAY,1),P(CIRCUIT,1),P(PLATE,1)}},
  [B_KILN_ROOM]={"Ceramic kiln room","Enclose the space ahead in brick for bulk firing.",T_POTTERY,0,{M(BRICK,8),M(CLAY,8)}},
- [B_BLAST_ROOM]={"Iron bloomery","Enclose the space ahead in firebrick to smelt in bulk.",T_IRON,0,{M(FIREBRICK,12),P(PLATE,4),P(TUBE,4)}},
+ [B_BLAST_ROOM]={"Iron bloomery","Enclose the space ahead in dense firebrick to smelt in bulk.",T_IRON,0,{M(FIREBRICK,12),P(PLATE,4),P(TUBE,4)}},
  [B_PLASMA_ROOM]={"Plasma crucible","Enclose the space ahead in ceramic for plasma batches.",T_FIELD,0,{M(CERAMIC,16),P(SUPERCONDUCTOR,6),P(CUBE,3)}},
  [B_ELEVATOR]={"Orbital lift","Build on a powered depot grid. Travel between charged lifts and boost the Starport.",T_TELEPORT,64,{P(ANCHOR,2),P(PLASMA,2),P(SUPERCONDUCTOR,6)}},
  [B_COMPUTER]={"Research mainframe","Run a study program with grid power and a research bench.",T_ELECTRIC,32,{P(COIL,3),M(GLASS,6),P(PLATE,4)}},
@@ -109,18 +109,18 @@ const Tech techs[TECH_COUNT]={
  [T_POTTERY]=TECH("Warm clay","Fire bricks by hand. Build a clay kiln for charcoal and glass.",T_FREE,-1,-1,3,M_CLAY,6,0,0,0,0),
  [T_BRONZE]=TECH("Green seams","Smelt green malachite and blue cassiterite. Mix three copper with one tin.",T_POTTERY,-1,-1,5,P_BRICK_MOLD,1,M_CU_ORE,2,M_SN_ORE,1),
  [T_CAST]=TECH("Pattern casting","Cast a pair of gears and build a press to make parts in batches.",T_BRONZE,-1,-1,5,M_BRONZE,2,M_CLAY,2,0,0),
- [T_MILL]=TECH("Stamp mill","Crush ore for better recovery. Save the grit for your first sluice.",T_CAST,-1,-1,6,P_BRONZE_GEAR,1,M_STONE,4,0,0),
+ [T_MILL]=TECH("Stamp mill","Crush ore for better yields. Fire slag, ash and glass into phosphor in the clay kiln.",T_CAST,-1,-1,6,P_BRONZE_GEAR,1,M_STONE,4,0,0),
  [T_STUDY]=TECH("Field science","Seal samples in glass vials. Build a research bench for the next age.",T_POTTERY,-1,-1,4,P_GLASS,1,M_SOIL,3,0,0),
  [T_HARVEST]=TECH("Tunnel lights","Dig faster, carry more and light shafts with moss lanterns.",T_POTTERY,-1,-1,4,M_WOOD,3,M_SAND,4,0,0),
  [T_JETS]=TECH("Courier thrusters","Upgrade your jets for the return trip from deep mines.",T_CAST,-1,-1,6,P_TUBE,2,P_WIRE,3,0,0),
 
  [T_STEAM]=TECH("Boiler works","Heat water with coal in a boiler. Pipe steam to the workshop.",T_CAST,T_STUDY,-1,8,P_KIT0,1,P_TUBE,2,P_PLATE,2),
- [T_LOGISTICS]=TECH("A moving line","Expand storage, split and sort cargo. Assemble parts in bulk.",T_STEAM,-1,-1,9,P_KIT0,2,P_PISTON,1,P_VALVE,2),
+ [T_LOGISTICS]=TECH("A moving line","Link machines to Dispatch for paid stock targets. Expand storage, split and sort cargo.",T_STEAM,-1,-1,9,P_KIT0,2,P_PISTON,1,P_VALVE,2),
  [T_WASH]=TECH("Heavy grains","Wash crushed ore before firing to double the direct yield.",T_MILL,-1,-1,7,P_KIT0,1,M_WATER,4,M_CU_GRIT,2),
  [T_IRON]=TECH("A hot iron bloom","Coke fires the bloomery. Fire limestone to make flux for steel.",T_STEAM,T_WASH,-1,10,P_KIT0,2,M_FE_ORE,4,M_COKE,2),
  [T_STEEL]=TECH("Carbon control","Temper iron with coke and lime. A walled bloomery saves fuel.",T_IRON,-1,-1,12,P_KIT0,2,M_FE,6,M_LIME,2),
  [T_PRESS]=TECH("Power stamping","Form iron plates, brass valves and balanced turbine rotors.",T_IRON,T_LOGISTICS,-1,9,P_KIT0,2,M_FE,4,P_PISTON,2),
- [T_RUBBER]=TECH("Amber resin","Extract resin from timber and press flexible insulation.",T_STUDY,-1,-1,7,P_KIT0,1,M_WOOD,4,M_CHAR,2),
+ [T_RUBBER]=TECH("Amber resin","Extract resin from timber. Press it with phosphor for sun jelly, or fire it for rubber.",T_STUDY,-1,-1,7,P_KIT0,1,M_WOOD,4,M_CHAR,2),
  [T_BORE]=TECH("Shale auger","Cut a wider tunnel and run a bank of steam bores.",T_PRESS,T_STEEL,-1,11,P_KIT0,3,M_STEEL,4,P_ROTOR,1),
 
  [T_ELECTRIC]=TECH("A wheel of steam","Fit a turbine to the boiler. Refine the metal seams in folded gneiss.",T_STEEL,T_PRESS,-1,12,P_KIT1,2,P_ROTOR,2,P_WIRE,6),
@@ -130,13 +130,13 @@ const Tech techs[TECH_COUNT]={
  [T_LOGIC]=TECH("Printed logic","Print circuits and build sensors that react to real materials.",T_WIRING,T_SOLAR,-1,14,P_KIT1,3,P_WAFER,3,P_CABLE,4),
  [T_MOTORS]=TECH("Coils and motion","Fit an electric drawbench to the copper line. Motors also drive fans.",T_LOGIC,T_CELLS,-1,13,P_KIT1,3,P_CIRCUIT,2,P_COIL,3),
  [T_NETWORK]=TECH("Automatic control","Expand storage and link sensors to automatic switches.",T_MOTORS,T_CELLS,-1,14,P_KIT1,4,P_BATTERY,2,P_RELAY,2),
- [T_SONAR]=TECH("Echo mapping","Use echoes to survey ore deposits from the map.",T_LOGIC,-1,-1,12,P_KIT1,3,P_SENSOR,2,M_AG,4),
+ [T_SONAR]=TECH("Echo mapping","Survey ore from the map. Bind sun jelly to electrum to carry the signal through flux gel.",T_LOGIC,-1,-1,12,P_KIT1,3,P_SENSOR,2,M_AG,4),
 
  [T_REFINING]=TECH("Wet concentration","Separate gases, recover trace metals and split water with current.",T_MOTORS,T_WASH,-1,15,P_KIT2,3,P_MOTOR,2,M_SALT,6),
  [T_ORGANIC]=TECH("Coal and crude","Distill crude oil or coal tar. Burn the gas and save the light oil.",T_REFINING,-1,-1,14,P_KIT2,3,P_FILTER,4,M_TAR,3),
  [T_ALUMINIUM]=TECH("Bright metal","Split bauxite for light plates and high capacity radiators.",T_REFINING,-1,-1,15,P_KIT2,3,M_AL_ORE,6,M_GRAPHITE,3),
  [T_ALLOYS]=TECH("Precision alloys","Blend invar frames and stainless steel for heat exchangers.",T_REFINING,-1,-1,16,P_KIT2,4,M_NI,4,M_CR,4),
- [T_FLUIDS]=TECH("Closed cycle","Make coolant and polymers. Leach concentrate for triple ore yield.",T_ORGANIC,T_ALUMINIUM,-1,16,P_KIT2,4,P_VALVE,4,M_LIGHT_OIL,4),
+ [T_FLUIDS]=TECH("Closed cycle","Grow glass coral from plankton and salt. Make coolant, polymers and rich ore concentrate.",T_ORGANIC,T_ALUMINIUM,-1,16,P_KIT2,4,P_VALVE,4,M_LIGHT_OIL,4),
  [T_ROBOTICS]=TECH("Servo control","Build servo arms for automated surveys and construction drones.",T_NETWORK,T_ALLOYS,T_FLUIDS,18,P_KIT2,5,P_FRAME,3,P_POLY,6),
  [T_GEOTHERMAL]=TECH("Vent power","Place a turbine near a thermal vent to run a deep factory.",T_ALLOYS,T_FLUIDS,-1,16,P_KIT2,4,P_RADIATOR,3,P_COOLANT,4),
  [T_SUIT]=TECH("Thermal seal","Cool the suit and seal the joints against the hostile lower layers.",T_FLUIDS,T_ALLOYS,-1,17,P_KIT2,4,M_STAINLESS,6,P_COOLANT,4),
@@ -184,14 +184,14 @@ const char *ages[TIERS]={
  "Crystal foundries","Quantum frontier","Planet core","The open sky"
 };
 const Stage stages[TIERS]={
- {"Wake the Hub","The door is jammed. Cast new gears and patch the kiln lining. The log inside may name this place.",
-  {T_CAST,T_MILL,T_STUDY},{{P_BRONZE_GEAR,4},{M_BRICK,8},{P_WIRE,6},{P_KIT0,2}}},
- {"Drain the shaft","The log lists a crew of one. Steam lifts the flooded hatch. There are two sets of boot prints.",
-  {T_PRESS,T_STEEL,T_RUBBER},{{P_KIT1,4},{P_PISTON,6},{P_RUBBER,12},{M_STEEL,20}}},
- {"Power the receiver","The receiver hears six pulses below the rock. Your ship used the same call on its way down.",
-  {T_NETWORK,T_MOTORS,T_SONAR},{{P_MOTOR,8},{P_BATTERY,12},{P_CIRCUIT,24},{P_CABLE,60}}},
- {"Cross the black shelf","A relay is still running under the basalt. Seal the suit and send a servo through the heat.",
-  {T_ROBOTICS,T_SUIT,T_GEOTHERMAL},{{P_ARM,16},{P_FRAME,24},{P_COOLANT,48},{M_STAINLESS,60}}},
+ {"Wake the Hub","The door is jammed. Cast new gears. Fire the slag and ash into phosphor to relight the Hub.",
+  {T_CAST,T_MILL,T_STUDY},{{P_BRONZE_GEAR,4},{M_BRICK,8},{M_PHOSPHOR,4},{P_KIT0,2}}},
+ {"Drain the shaft","Sun jelly glows under the flooded hatch. Steam lifts it. One pilot on the log. Two sets of boot prints.",
+  {T_PRESS,T_STEEL,T_RUBBER},{{P_KIT1,4},{P_PISTON,6},{M_PHOTON_GEL,6},{M_STEEL,20}}},
+ {"Power the receiver","Flux gel carries six pulses through the rock. Your ship used the same call on its way down.",
+  {T_NETWORK,T_MOTORS,T_SONAR},{{P_MOTOR,8},{P_BATTERY,12},{M_ELECTRUM_GEL,12},{P_CABLE,60}}},
+ {"Cross the black shelf","A relay still runs under the basalt. A shell of glass coral will protect the servos from the heat.",
+  {T_ROBOTICS,T_SUIT,T_GEOTHERMAL},{{P_ARM,16},{P_FRAME,24},{M_CORAL,18},{M_STAINLESS,60}}},
  {"Read the crystal sea","Each crystal holds a second of flight data. Reassemble the last minute before the crash.",
   {T_CHIPS,T_SHIELDS,T_DRONES},{{P_DRONE,16},{P_SHIELD,30},{P_ARRAY,25},{P_CHIP,48}}},
  {"Recover the other log","The other pilot landed here tomorrow. A gate can carry a warning across the missing day.",
@@ -570,6 +570,59 @@ static void chambers(void){
 static void mainframe_supplies(void){
     R(ASSEMBLER,ELECTRIC,42,P(WIRE,9),X,M(CU,3),M(STEAM,1));
 }
+// The same substances that react in the world can also be processed in a line.
+// All new routes follow the old catalog so a saved machine keeps its program.
+static void luminous_materials(void){
+    // The first lamp uses waste from smelting and blowing vials. A second
+    // recipe lets a player who spent or discarded the waste make a fresh batch.
+    R(KILN,MILL,42,M(PHOSPHOR,6),X,M(SLAG,2),M(ASH,1),M(GLASS,1));
+    R(KILN,MILL,54,M(PHOSPHOR,4),M(ASH,1),M(CLAY,3),M(SAND,2),M(CHAR,1),M(GLASS,1));
+    R(PRESS,RUBBER,30,M(PHOTON_GEL,4),X,M(PHOSPHOR,2),M(RESIN,2));
+    R(WASHER,WASH,27,M(LUMEN,4),X,M(PHOSPHOR,2),M(WATER,2));
+    R(PRESS,RUBBER,30,P(KIT0,12),X,M(PHOTON_GEL,1),P(GLASS,2),M(SOIL,2),M(LEAF,1));
+    R(ASSEMBLER,PRESS,36,P(KIT1,12),X,P(KIT0,2),M(LUMEN,2),P(TUBE,1),M(STEAM,2));
+
+    // Wet circuits trade the printed board line for conductive fluids.
+    R(ASSEMBLER,SONAR,42,M(ELECTRUM_GEL,6),X,M(ELECTRUM,2),M(PHOTON_GEL,2),M(BRINE,1),M(STEAM,1));
+    R(ASSEMBLER,SONAR,30,P(CIRCUIT,8),X,M(ELECTRUM_GEL,2),P(WAFER,2),P(WIRE,2),M(STEAM,1));
+    R(WIREMILL,MOTORS,33,P(RELAY,8),X,M(ELECTRUM_GEL,2),M(CERAMIC,2),P(COIL,2));
+    R(ASSEMBLER,NETWORK,36,P(BATTERY,8),X,M(ELECTRUM_GEL,3),M(ZN,2),P(CABLE,2),M(STEAM,1));
+    R(ASSEMBLER,NETWORK,33,P(SENSOR,8),X,M(LUMEN,2),P(CIRCUIT,2),P(GLASS,2),M(STEAM,1));
+
+    // Boiler exhaust and runoff feed a culture. The species can also be
+    // collected directly, or grown in an open pond by contact.
+    R(WASHER,CELLS,36,M(PLANKTON,6),M(SPORE,1),M(LEAF,3),M(ASH,1),M(WATER,3),M(CO2,1));
+    R(WASHER,CELLS,27,M(PLANKTON,4),M(SPORE,2),M(MOSS,3),M(WATER,3));
+    R(WASHER,CELLS,36,M(MOSS,6),X,M(SPORE,1),M(SOIL,2),M(DIRTY,3));
+    R(WASHER,REFINING,36,M(NECTAR,6),M(SILT,1),M(LEAF,4),M(DIRTY,3),M(CO2,1));
+    R(WASHER,FLUIDS,30,M(CORAL,6),X,M(PLANKTON,3),M(SALT,3));
+    R(CHEM,FLUIDS,39,M(HIVE,6),X,M(NECTAR,3),M(MOSS,3));
+    R(CHEM,FLUIDS,36,M(BIOGEL,6),X,M(NECTAR,3),M(PLANKTON,3));
+    R(CHEM,FLUIDS,36,P(COOLANT,16),M(DIRTY,2),M(BIOGEL,3),M(WATER,8),P(GLASS,3));
+    R(ASSEMBLER,ROBOTICS,36,P(FRAME,10),X,M(CORAL,4),M(STAINLESS,3),P(TUBE,3),M(STEAM,2));
+    R(PRESS,CARBIDE,39,P(COMPOSITE,10),X,M(CORAL,4),M(HIVE,3),M(CARBIDE,2),P(FIBER,4));
+    R(PRESS,OPTICS,30,P(LENS,8),M(GLASS_DUST,1),M(CORAL,4),M(LUMEN,2),M(QUARTZ,2));
+    R(CHIP,CHIPS,39,P(CHIP,8),M(GLASS_DUST,1),P(WAFER,3),P(LENS,1),M(ELECTRUM_GEL,3),M(HIVE,2));
+    R(CHIP,SHIELDS,45,P(LATTICE,8),X,M(CORAL,3),M(LUMEN,3),M(CRYSTAL,3),P(LENS,1));
+
+    // Preserve the signal in an echo crystal, then copy it into living amber.
+    R(CRYO,QUANTUM,42,M(ECHO,8),X,M(ELECTRUM_GEL,6),M(LIQ_N,2),M(GLASS,2));
+    R(CHIP,QUANTUM,54,P(PROCESSOR,8),X,M(SHARD,3),M(ECHO,2),P(CHIP,4),P(LATTICE,2));
+    R(SYNTH,SPIN,57,M(SHARD,8),M(HIVE,2),M(STARDUST,5),M(BIOGEL,5));
+    R(ASSEMBLER,STARS,57,P(SAIL,10),X,M(STARMETAL,4),M(HIVE,4),M(PHOTON_GEL,3),M(STEAM,3));
+    R(SYNTH,LATTICE,60,P(MATRIX,8),X,M(SHARD,4),M(STASIS,3),P(PROCESSOR,3),M(HIVE,4));
+    R(CHIP,RESONANCE,66,P(SIGNAL,10),M(ION,2),P(MATRIX,2),M(ELECTRUM_GEL,4),P(LASER,2),M(SHARD,3));
+
+    // Drones can gather moss, loam and water. An orchard can keep growing
+    // without a manual leaf harvest. Spores feed back into moss cultivation.
+    R(WASHER,FLUIDS,42,M(SEED,4),M(SPORE,2),M(MOSS,2),M(SOIL,2),M(WATER,2));
+
+    // Allow the remaining hand products on physical lines. The sluice and
+    // reactor preserve the product pairs of their world contact reactions.
+    R(PRESS,RUBBER,36,M(WOOD,4),M(RESIN,2),M(RESIN_WOOD,6));
+    R(WASHER,WASH,27,M(MUD,6),X,M(SILT,3),M(WATER,3));
+    R(CHEM,FLUIDS,36,M(CHALK,6),M(STEAM,6),M(LIME,6),M(WATER,6));
+}
 #undef R
 #undef X
 #undef M
@@ -589,4 +642,5 @@ void define_catalog(void){
     bulk();
     chambers();
     mainframe_supplies();
+    luminous_materials();
 }

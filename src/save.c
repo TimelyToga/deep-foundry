@@ -28,7 +28,7 @@
  * objects as fixed-size records. The layout signature rejects saves made by
  * an incompatible build before any record is used. */
 enum {
-  SAVE_VERSION = 13,
+  SAVE_VERSION = 14,
   SAVE_MAX_CHUNKS = 1048576
 };
 static const uint64_t SAVE_MAX_BYTES = UINT64_C(8) << 30;
@@ -153,7 +153,7 @@ static bool validate_game(Game *g) {
     const Building *b = &g->s.buildings[i];
     if (!bool_valid(&b->disabled) || !bool_valid(&b->ghost) || b->kind < 0 ||
         b->kind >= B_COUNT || b->dir < 0 || b->dir > 3 || b->level < 0 ||
-        b->level > 3 || b->recipe < -1 || b->recipe >= recipe_count ||
+        b->level > 3 || b->recipe < STATION_DISPATCH || b->recipe >= recipe_count ||
         b->filter >= ITEM_COUNT || b->progress < 0 || b->target < 0 ||
         b->fuel < 0 || b->energy < 0 || b->counter < 0 || b->status < 0 ||
         b->status > WRONG_MATERIAL || b->fraction < 0 || b->fraction > 100 ||
@@ -161,6 +161,8 @@ static bool validate_game(Game *g) {
         b->signal > 1000000 || b->x <= -LIMIT || b->x >= LIMIT ||
         b->y <= -LIMIT || b->y >= LIMIT || b->x%TILE || b->y%TILE || !valid_stack(b->cargo))
       return false;
+    if (b->recipe==STATION_DISPATCH &&
+        (!processor(b->kind) || b->filter || (!b->ghost && !accepts_orders(b))))return false;
     if (b->kind==B_ELEVATOR && b->progress>LIFT_CHARGE)return false;
     if (b->kind==B_DEPOT && !b->ghost && (b->tender>TENDER_OFF ||
         b->service_time>TENDER_SECONDS || (b->service_time && b->tender!=TENDER_ON) ||
@@ -544,7 +546,7 @@ bool load_game(Game *g, const char *path) {
   bool tenth = h.version == 10 && h.progress_size == offsetof(Progress,reserve_steam);
   bool eleventh = h.version == 11 && h.progress_size == offsetof(Progress,helios);
   bool twelfth = h.version == 12 && h.progress_size == offsetof(Progress,yard);
-  bool current = h.version == SAVE_VERSION && h.progress_size == sizeof(Progress);
+  bool current = (h.version == SAVE_VERSION || h.version == 13) && h.progress_size == sizeof(Progress);
   if (!s.ok || memcmp(got_magic, magic, sizeof(magic)) ||
       (!initial && !second && !third && !fourth && !fifth && !sixth && !seventh && !eighth && !ninth && !tenth && !eleventh && !twelfth && !current) || h.endian != 0x01020304 ||
       h.cell_size != sizeof(Cell) || h.bool_size != sizeof(bool) ||
@@ -645,6 +647,21 @@ bool load_game(Game *g, const char *path) {
   if (!validate_game(tmp)) {
     fprintf(stderr, "Save contains invalid game state.\n");
     goto fail_closed;
+  }
+  // Earlier versions let the global queue reserve a local machine.
+  // Release the reservation, never the escrow or work already completed.
+  // Keep interrupted orders visible and cancellable in Craft.
+  if (h.version < 14) {
+    tmp->legacy_orders = tmp->s.p.order_count > 0;
+    for (int i = 0; i < tmp->s.job_count; i++) {
+      Job *j = tmp->s.jobs + i;
+      if (j->station >= 0) {
+        tmp->s.buildings[j->station].status = IDLE;
+        j->station = -1;
+      }
+      for (int k = j->step; k < j->count; k++)
+        if (recipes[j->steps[k].recipe].machine) tmp->legacy_orders = true;
+    }
   }
   // Paging advanced the residence clock only to evict old input rows.
   // Restore the recorded frame so loads never advance the world clock.

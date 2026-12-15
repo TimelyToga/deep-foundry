@@ -18,7 +18,9 @@ static void supply(Game *g,const Stack *cost,int count){
 
 static Building *build(Game *g,int kind,int x){
     supply(g,machines[kind].cost,3);
-    return place(g,kind,x*TILE,0,0,false);
+    Building *b = place(g,kind,x*TILE,0,0,false);
+    if (b && processor(kind)) b->recipe = STATION_DISPATCH;
+    return b;
 }
 
 static void reset(Game *g,int last){

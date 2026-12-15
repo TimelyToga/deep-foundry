@@ -49,8 +49,25 @@ static bool finish(Game *g) {
 static bool craft(Game *g, Id id, int quantity) {
     int recipe = recipe_for(g, id, true);
     CHECK(recipe >= 0);
-    CHECK(!queue_job(g, recipe, quantity));
-    CHECK(finish(g));
+    const Recipe *r = recipes + recipe;
+    if (r->machine) {
+        Building *b = first_machine(g, r->machine);
+        CHECK(b && nearby(g, b->x+8, b->y+8));
+        b->recipe = recipe;
+        CHECK(!station_load(g, b, (quantity+r->out.n-1)/r->out.n, NULL, true));
+        for (int i = 0; i < 450 && stock_count(b,id)<quantity; i++) tick_game(g,0,0,false);
+        CHECK(!g->s.job_count && stock_count(b,id)>=quantity);
+        for (int i = 8; i < STOCK; i++) {
+            Stack *bin = &b->slots[i];
+            if (!bin->n) continue;
+            CHECK(free_space(g,bin->id) >= bin->n);
+            gain(g,bin->id,bin->n);
+            *bin=(Stack){0};
+        }
+    } else {
+        CHECK(!queue_handwork(g, recipe, quantity));
+        CHECK(finish(g));
+    }
     CHECK(inventory(g, id) >= quantity);
     return true;
 }
@@ -95,7 +112,7 @@ static bool opening(Game *g) {
     CHECK(research(g, T_CAST) && finish(g));
     CHECK(craft(g, P_BRONZE_GEAR, 6));
     CHECK(research(g, T_MILL));
-    CHECK(craft(g, P_WIRE, 6));
+    CHECK(finish(g) && craft(g, M_PHOSPHOR, 4));
 
     CHECK(deliver(g));
     CHECK(rank_of(g) == 1 && g->new_tier == 1);

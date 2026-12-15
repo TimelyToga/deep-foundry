@@ -202,6 +202,10 @@ static bool line(Game *g){
     CHECK(b->made==9u*r->out.n&&h->batches==7&&h->credit==249);
     advance(g,20);
     CHECK(b->made==12u*r->out.n&&h->batches==9&&inventory(g,P_BATTERY)==packs-1);
+    CHECK(queue_job(g,ri,325*r->out.n)&&!g->s.job_count);
+    CHECK(stock_take(b,P_COIL,12*r->out.n)==12*r->out.n);
+    CHECK(queue_job(g,ri,325*r->out.n)); // still pinned to the local recipe
+    CHECK(!station_set(g,b,STATION_DISPATCH,false));
     CHECK(!queue_job(g,ri,325*r->out.n));
     p->reserve_packs=packs-1;
     advance(g,1);

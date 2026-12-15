@@ -35,24 +35,24 @@ Keep a repeating cell pack order running with input mining enabled. Overdrive an
 
 ## From a fresh landing
 
-On seed 2177 the [industry pilot](industry-pilot.md) continued after the second sun without grants. The ring came online at tick 318,582, **176.99 simulated minutes from landing**. The pilot still had 100 HP, 257 drones and 33 packs. This is an engine test that knows the terrain and recipe routes. It starts with 32 wood.
+Both Starfall 1.17 runs start on seed 2177 with 32 wood. They continue the [industry route](journey.md) after the second sun. They advance every simulation tick and pay the full costs. The pilot knows where to drill. These times exclude planning and using the menus.
 
-Run `TIMTECH_JOURNEY=helios make journey` to repeat it.
+To repeat the route with manual delivery of the power kits, run `TIMTECH_JOURNEY=helios make journey`.
 
 1. Return to the original workshop. Load 32 heavy water in its stellar ring, upgrade it twice and install a level-two orbital lift on the depot grid.
 2. Prepare 265 drones, about 120 packs and at least 384 oil. **J → Drones → Fuel → Fleet service** spends eight drones to equip the belt. The eight mining orders in this run needed eleven refueling flights. They used 352 oil and eleven spare packs.
-3. Build in the order Forge, Carrier, Prospector, Sailship. For each class, prepare the parts and use two crews of 128 for the second ship. Complete its relay with the same crews. The pilot used earlier cuts for 36 units of the Sailship cargo.
-4. Build a stellar ring two tiles west of each original colony depot. Upgrade it once and load two heavy water. Together the four grids sustained all four relays at full power for 60 seconds.
+3. Build in the order Forge, Carrier, Prospector, Sailship. For each class, prepare the parts and use two crews of 128 for the second ship. Complete its relay with the same crews. Allow ground crews to move when a deposit runs out. The pilot allowed 16 moves per order. Each actual move costs one extra pack.
+4. To gather wood again, start at the last mining pin for Heartwood. The original forest may be gone. Build a stellar ring two tiles west of each original colony depot. Upgrade it once and load two heavy water. Together the four grids sustained all four relays at full power for 60 seconds.
 
-The pilot recorded 173 manual fabrication orders in all. That count excludes travel, structure placement, other controls and automatic orders.
+The ring came online at tick 297,280, **165.16 simulated minutes from landing**. The pilot still had 100 HP, 257 drones and 31 packs. There were 657 manual fabrication orders, including local machine loads. The count excludes travel, structure placement and automatic orders.
 
 ## Run the queue from a fresh landing
 
-Run `TIMTECH_JOURNEY=queue make journey`. The same pilot returns to the workshop after restoring the second sun. It fits service drones at eight depots, orders one more ship of each class, enables all supply switches and adds the four relays. Two crews of up to 128 drones supply the yard. The test does not give the pilot free stock or technology.
+Run `TIMTECH_JOURNEY=queue make journey`. The pilot fits service drones at eight depots, orders one more ship of each class, enables all supply switches and adds the four relays. Two crews of up to 128 drones supply the yard.
 
-In this run the queue finished in 46,339 ticks, or 25.74 simulated minutes. The factory completed 69 jobs. Crews mined 361,587 cells in 67 assignments. The yard spent 8 packs on group dispatches, 67 on cuts and 8 on launches and relay installations. Service drones delivered 13 loads of 32 oil. The workshop used existing freight credit.
+The queue finished in 45,695 ticks, or 25.39 simulated minutes. The factory completed 63 jobs. Crews mined 360,969 cells in 48 assignments. The yard spent 8 packs on group dispatches, 67 on mining and 8 on launches and relay installations. Service drones delivered 13 loads of 32 oil. The workshop used existing freight credit.
 
-The pilot ordered four level-one stellar ring kits with fuel, delivered them to the colonies and paid for the upgrades. The ring came online at tick 308,602, **171.45 simulated minutes from landing**. The pilot had 257 drones, 20 packs and 100 HP left. The route used 150 manual fabrication orders. These times exclude reading menus, planning and player input.
+The pilot ordered four level-one stellar ring kits with fuel, delivered them to the colonies and paid for the upgrades. The ring came online at tick 286,336, **159.08 simulated minutes from landing**. The pilot had 257 drones, 18 packs and 100 HP left. The route used 638 manual fabrication orders. All four power kits together took eight additional factory jobs and no additional manual fabrication.
 
 ## Reproduce the large tests
 

@@ -225,7 +225,7 @@ static void planner(App *a,Rect r,Rect site,Rect costs){
         }else if(missing){
             snprintf(s,sizeof s,"Review a bench order or find the missing supplies.");
             Rect set={build.x-157,build.y,145,build.h};
-            if(button(a,set,"Craft set",CYAN,false)){
+            if(button(a,set,"Handwork",CYAN,false)){
                 a->modal=BENCH;a->bench_review.count=0;
                 a->bench_cost_scroll=a->bench_product_scroll=0;
                 return;

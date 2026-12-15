@@ -1,11 +1,44 @@
 #pragma once
+#include "industry_internal.h"
 
 static int study_input(App *a){
     Game *g=a->g;
     Progress *p=&g->s.p;
     int w=bound(a->screen.w-92,984,1184)-44,h=bound(a->screen.h-80,616,812)-119;
     int x=(a->screen.w-w)/2,y=(a->screen.h-h-119)/2+74,right=x+w,bottom=y+h;
-    int body=y+h/5+10,footer=bottom-29,program=x+w*47/100-50,tree=y+(h<525?45:53)+25;
+    int body=y+h/5+10,footer=bottom-29,program=x+w*63/100-50,tree=y+(h<525?45:53)+25;
+
+    // One of the first Hub ingredients is found only as a secondary
+    // product. Browsing it must keep the producing recipe without paying.
+    VERIFY(scene(a,"techready"));a->paused=true;
+    int clay=inventory(g,M_CLAY);
+    craft_proof(a,"early-tech");
+    tap(a,SDL_SCANCODE_SLASH);stock_text(a,"ash");
+    VERIFY(a->editing&&!strcmp(a->search,"ash"));
+    craft_proof(a,"ash-search");
+    tap(a,SDL_SCANCODE_RETURN);
+    StudyHit hit=a->industry->study_hit;
+    VERIFY(!*a->search&&a->panel==RESEARCH&&a->detail==T_POTTERY&&hit.item==M_ASH&&
+           recipes[hit.id].by.id==M_ASH&&recipes[hit.id].machine==B_KILN);
+    craft_proof(a,"ash-link");
+    tap_at(a,right-97,tree+257);
+    VERIFY(a->panel==FABRICATE&&a->recipe==hit.id&&recipes[a->recipe].by.id==M_ASH);
+    craft_proof(a,"ash-recipe");
+    tap(a,SDL_SCANCODE_BACKSPACE);
+    VERIFY(a->panel==RESEARCH&&a->detail==T_POTTERY&&a->industry->study_hit.item==M_ASH);
+    modified(a,SDL_SCANCODE_F,KMOD_GUI);stock_text(a,"slag");tap(a,SDL_SCANCODE_RETURN);
+    hit=a->industry->study_hit;
+    VERIFY(hit.item==M_SLAG&&recipes[hit.id].by.id==M_SLAG&&a->detail==T_BRONZE);
+    tap(a,SDL_SCANCODE_SLASH);stock_text(a,"sun jelly");tap(a,SDL_SCANCODE_RETURN);
+    hit=a->industry->study_hit;
+    VERIFY(a->detail==T_RUBBER&&a->age==1&&hit.item==M_PHOTON_GEL&&recipes[hit.id].out.id==M_PHOTON_GEL);
+    tap(a,SDL_SCANCODE_SLASH);stock_text(a,"clay kiln");tap(a,SDL_SCANCODE_RETURN);
+    hit=a->industry->study_hit;
+    VERIFY(!hit.item&&hit.id==B_KILN&&a->detail==T_POTTERY);
+    tap(a,SDL_SCANCODE_RIGHT);
+    VERIFY(!a->industry->study_hit.id&&!a->industry->study_hit.item);
+    VERIFY(!p->research&&!g->s.job_count&&!g->s.used&&inventory(g,M_CLAY)==clay);
+    puts("Research found Ash, Slag, Sun jelly and a kiln without spending anything.");
 
     VERIFY(scene(a,"programempty"));a->paused=true;
     tap_at(a,right-80,footer);

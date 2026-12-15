@@ -14,7 +14,7 @@ enum {
     SPAN = 32752,
     CUSTOM = 48,
     WIRE_LINE = 0, MINE, LOADER, GLASSWORKS, STEAM_PLANT, SOLAR_FARM,
-    CRUSHING, STEAM_BORE, BULK_WASH, OUTPOST, FACTORIES, EXAMPLES = FACTORIES + FACTORY_COUNT,
+    CRUSHING, STEAM_BORE, BULK_WASH, OUTPOST, PROCESS_PLANS, FACTORIES=PROCESS_PLANS+PROCESS_COUNT, EXAMPLES = FACTORIES + FACTORY_COUNT,
     NAME = 44
 };
 // Only history records and the active Shift-click may request excavation.
@@ -281,9 +281,30 @@ static void report_budget(Game *g, Budget budget) {
     if (*power) notice(g, CYAN, "%s", power);
     if (budget.queued) notice(g, GOLD, "Upgrades queued for %d machines", budget.queued);
 }
+// A pinned program is part of the design. Never pay for a layout and
+// silently replace a locked program with whatever happens to be in a belt.
+static int site_lock(Game *g, Site q) {
+    if (q.recipe == STATION_DISPATCH && !order_limit(g)) return T_LOGISTICS;
+    if (q.recipe >= 0 && q.recipe < recipe_count && recipes[q.recipe].machine == q.kind) {
+        int t = recipes[q.recipe].tech;
+        if (!unlocked(g, t)) return t;
+        if (!unlocked(g, machines[q.kind].tech)) return machines[q.kind].tech;
+    }
+    return T_FREE;
+}
+static int program_lock(Game *g, const Layout *l) {
+    if (!g->s.p.sandbox)
+        for (int i=0;i<l->n;i++) {
+            int t=site_lock(g,l->site[i]);
+            if (t) return t;
+        }
+    return T_FREE;
+}
 static void configure(Game *g, Building *b, Site site) {
     b->disabled = site.flags & SITE_OFF;
     b->filter = site.filter;
+    if (site.recipe == STATION_DISPATCH && processor(b->kind) && !site.filter && order_limit(g))
+        b->recipe = STATION_DISPATCH;
     if (site.recipe >= 0 && site.recipe < recipe_count && recipes[site.recipe].machine == b->kind &&
         unlocked(g, recipes[site.recipe].tech))
         b->recipe = site.recipe;
@@ -501,7 +522,8 @@ static bool read_plan(App *a, int slot, Layout *out) {
     for (int i = 0; i < l.n; i++) {
         Site q = l.site[i];
         if (q.x < 0 || q.y < 0 || q.x >= l.w || q.y >= l.h || q.x % TILE || q.y % TILE || !q.kind ||
-            q.kind >= h.machines || q.dir > 3 || q.level > 3 || q.flags > SITE_OFF || q.recipe < -1 ||
+            q.kind >= h.machines || q.dir > 3 || q.level > 3 || q.flags > SITE_OFF || q.recipe < STATION_DISPATCH ||
+            (q.recipe == STATION_DISPATCH && (!processor(q.kind)||q.filter)) ||
             q.recipe >= (int)h.recipes || q.filter >= ITEM_COUNT)
             goto done;
     }
@@ -527,10 +549,11 @@ done:
     return ok;
 }
 
-static const struct {
+typedef struct {
     const char *name, *help;
     int icon;
-} examples[EXAMPLES] = {
+} Example;
+static const Example examples[EXAMPLES] = {
     {"Ore to wire",
      "Stock the left crate with copper ore. Add water and charcoal above the washer and furnace. Keep the "
      "solar arrays clear.",
@@ -567,20 +590,39 @@ static const struct {
      B_REACTOR},
     [FACTORIES + PACK_REFINERY] = {"Cell refinery",
      "Load eight units of heavy water into the 2,200 W stellar ring. "
-     "Dispatch supplies the other stations. Refill the ring as needed.",
+     "The six processors are linked to Dispatch. Refill the ring as needed.",
      B_FUSION},
     [FACTORIES + DRONE_FOUNDRY] = {"Drone foundry",
-     "Set the arrays at Y 64 or less. Leave 32 cells clear above them. "
+     "44 processors linked to Dispatch. Set arrays at Y 64 or less. Keep 32 cells clear overhead. "
      "With 16 heliostats, the arrays supply 10,560 W day and night.",
      B_CHIP}};
 
+static Example description(int id) {
+    if (id>=PROCESS_PLANS && id<FACTORIES) {
+        const ProcessLab *p=&processes[id-PROCESS_PLANS];
+        return (Example){p->name,p->plan,p->icon};
+    }
+    return examples[id];
+}
 static bool factory_site(Layout *l, int x, int y, int kind) {
     l->w = max_i(l->w, (x + 1) * TILE);
     l->h = max_i(l->h, (y + 1) * TILE);
-    return append_site(l, (Site){x * TILE, y * TILE, -1, 0, kind, 0, kind == B_FUSION ? 0 : 3});
+    int mode=processor(kind)?STATION_DISPATCH:STATION_INPUTS;
+    return append_site(l, (Site){x * TILE, y * TILE, mode, 0, kind, 0, kind == B_FUSION ? 0 : 3});
 }
 static bool example(Layout *l, int id) {
-    snprintf(l->name, NAME, "%s", examples[id].name);
+    snprintf(l->name, NAME, "%s", description(id).name);
+    if (id>=PROCESS_PLANS && id<FACTORIES) {
+        const ProcessLab *p=&processes[id-PROCESS_PLANS];
+        for (int i=0;i<p->count;i++) {
+            const ProcessSite *s=p->sites+i;
+            int x=s->x*TILE,y=s->y*TILE;
+            Site q={x,y,process_recipe(s),s->filter,s->kind,s->dir};
+            if (!append_site(l,q)) return false;
+            l->w=max_i(l->w,x+TILE);l->h=max_i(l->h,y+TILE);
+        }
+        return true;
+    }
     // Keep the build order of the two campaign trials. Neither supplies nor
     // orbital equipment belong in the blueprint.
     if (id == FACTORIES + PACK_REFINERY) {
@@ -886,6 +928,11 @@ static void stamp(App *a) {
         open_panel(a, SCHEMATICS);
         return;
     }
+    int locked=program_lock(g,l);
+    if (locked) {
+        notice(g,GOLD,"Research %s before placing this program.",techs[locked].name);
+        return;
+    }
     if (a->in.ctrl && !g->s.p.sandbox) {
         remote_stamp(a, l, p);
         return;
@@ -1124,8 +1171,7 @@ static void flood(App *a) {
 }
 static void inspect(App *a, Building *b) {
     if (b) {
-        open_panel(a, STATION);
-        a->selected = (int)(b - a->g->s.buildings);
+        inspect_machine(a,b);
     } else {
         Id m = matter(&a->g->w, a->wx, a->wy);
         if (!check_range(a, a->wx, a->wy) && !unlocked(a->g, T_SONAR))
@@ -1154,8 +1200,20 @@ void world_tools(App *a) {
     if (first) {
         finish(a);
         Building *b = building_at(g, a->wx, a->wy);
-        if (a->tool == SCAN || (a->tool == DRILL && in->lc && b)) {
-            inspect(a, b);
+        if (a->find_site) {
+            if (in->rc) open_panel(a,CLOSED);
+            else if (b) inspect_machine(a,b);
+            else notice(g,GOLD,"Click the machine, or press Esc to cancel.");
+            return;
+        }
+        if (a->tool == SCAN || ((a->tool == DRILL || a->tool == BUILD) && in->lc && b)) {
+            if(in->shift_click&&station_ready(b)){
+                int n;
+                const char *why=station_collect(g,b,&n);
+                if(why)notice(g,GOLD,"%s",why);
+                else notice(g,CYAN,"%s   /   Collected %d",machines[b->kind].name,n);
+                if(n&&!a->headless)chime(g,SND_CRAFT);
+            }else inspect(a,b);
             return;
         }
         if (in->rc && (a->tool == SELECT || a->tool == PASTE)) {
@@ -1315,6 +1373,13 @@ static void preview_stamp(App *a) {
     Game *g = a->g;
     int z = a->cam.zoom;
     Point p = origin(a, l);
+    int locked=program_lock(g,l);
+    if (locked) {
+        char msg[144];
+        snprintf(msg,sizeof msg,"Research %s before placing this program",techs[locked].name);
+        badge(a,a->in.mx+15,a->in.my+18,msg,GOLD);
+        return;
+    }
     int n = l->n, m = g->s.p.sandbox ? l->m : 0;
     if (!n && !m) {
         badge(a, a->in.mx + 15, a->in.my + 18, "Click to choose a blueprint", GOLD);
@@ -1603,6 +1668,27 @@ void factory_blueprint(App *a, int plan) {
     open_panel(a, SCHEMATICS);
     choose_plan(a, FACTORIES + 1 + plan);
 }
+void process_blueprint(App *a,int plan) {
+    if (plan<0||plan>=PROCESS_COUNT||!editor(a))return;
+    open_panel(a,SCHEMATICS);
+    choose_plan(a,PROCESS_PLANS+1+plan);
+    // Process designs are the last scrollable rows in the library.
+    a->editor->offset=CUSTOM+EXAMPLES;
+}
+static int example_tech(int id) {
+    if(id>=PROCESS_PLANS&&id<FACTORIES){
+        const ProcessLab *p=&processes[id-PROCESS_PLANS];
+        int t=T_FREE;
+        for(int i=0;i<p->count;i++){
+            const ProcessSite *site=&p->sites[i];
+            int recipe=process_recipe(site);
+            t=max_i(t,machines[site->kind].tech);
+            if(recipe>=0)t=max_i(t,recipes[recipe].tech);
+        }
+        return t;
+    }
+    return machines[description(id).icon].tech;
+}
 static bool copy_to_clipboard(App *a, Layout *l) {
     Editor *e = a->editor;
     if (l == &e->clip) return true;
@@ -1640,6 +1726,7 @@ static void library_list(App *a, Rect r) {
                                 SOLAR_FARM, WIRE_LINE, BULK_WASH, OUTPOST, MINE};
     for (int i = 0; i < COUNT(order); i++)
         ids[n++] = order[i] + 1;
+    for (int j=0;j<PROCESS_COUNT;j++)ids[n++]=PROCESS_PLANS+1+j;
     if (e->choice == 0 && ids[0] != 0) choose_plan(a, ids[0]);
     // Keep the two order presets in view even with all 48 save slots full.
     r.h -= FACTORY_COUNT * 55;
@@ -1656,17 +1743,17 @@ static void library_list(App *a, Rect r) {
         panel_box(c, row, active ? mix(UI_DARK, ink, 44) : on ? UI_HOVER : UI_SHEET, active ? ink : UI_EDGE);
         int x = row.x + 10, y = row.y;
         if (builtin)
-            machine_art(c, examples[id - 1].icon, x, y + 10, 32, 0, 0, 0, false, 0);
+            machine_art(c, description(id - 1).icon, x, y + 10, 32, 0, 0, 0, false, 0);
         else
             tool_icon(c, id ? PASTE : SELECT, x, y + 10, 31, ink);
-        const char *name = id == 0 ? "Clipboard" : builtin ? examples[id - 1].name : e->saved[slot].name;
+        const char *name = id == 0 ? "Clipboard" : builtin ? description(id - 1).name : e->saved[slot].name;
         bool loaded = id == 0 ? e->clip.loads != 0 : !builtin && !memcmp(e->saved[slot].magic, "TTSCH02", 8);
         fit(c, x + 42, y + 4, row.w - 62, BOLD, 19, active ? ink : WHITE, name);
         fit(c, x + 42, y + 27, row.w - 62, REG, 16, active ? WHITE : MUTED,
              loaded    ? (a->g->s.p.sandbox ? "With contents" : "Starts empty")
              : id == 0 ? "Latest selection"
              : pinned  ? (j - visible == PACK_REFINERY ? "Factory   /   8 sites" : "Factory   /   67 sites")
-             : builtin ? techs[machines[examples[id - 1].icon].tech].name
+             : builtin ? techs[example_tech(id - 1)].name
                        : "Saved design");
         if (click(a, row)) choose_plan(a, id);
     }
@@ -1706,7 +1793,7 @@ static void miniature(App *a, Layout *l, Rect r) {
             box(c, tile.x, tile.y, size, size, q.kind == B_BELT ? BLUE : CYAN);
         else
             machine_art(c, q.kind, tile.x, tile.y, size, q.dir, q.level, 0, false, 0);
-        if (!unlocked(a->g, machines[q.kind].tech)) border(c, tile.x, tile.y, size, size, RED);
+        if (site_lock(a->g,q) || !unlocked(a->g, machines[q.kind].tech)) border(c, tile.x, tile.y, size, size, RED);
         else if (q.level && rank_of(a->g) < 2 * q.level - 1) border(c, tile.x, tile.y, size, size, GOLD);
         if (over(a, tile)) {
             border(c, tile.x, tile.y, size, size, CYAN);
@@ -1884,6 +1971,11 @@ static void plan_actions(App *a, Layout *l, Rect r) {
         stock_contracts(a, plan);
         return;
     }
+    int locked=program_lock(a->g,l);
+    if (locked) {
+        if (button(a,(Rect){right-205,y,205,40},"View research  >",GOLD,false))pick_tech(a,locked);
+        return;
+    }
     bool usable = l->n || (a->g->s.p.sandbox && l->m);
     if (action(a, (Rect){right - 205, y, 205, 40}, usable ? "Place blueprint" : "Unavailable", GOLD,
                usable)) {
@@ -1934,7 +2026,7 @@ void schematic_panel(App *a, Rect area) {
     bill(a, l, (Rect){x + w - parts, y + 42, parts, h - 190 - extra});
     const char *help;
     if (e->choice > 0 && e->choice <= EXAMPLES)
-        help = examples[e->choice - 1].help;
+        help = description(e->choice - 1).help;
     else if (!campaign && l->loads)
         help = "Each copy starts with the saved stock and cargo. The Copy contents switch affects new selections only.";
     else if (!campaign)
@@ -1948,7 +2040,10 @@ void schematic_panel(App *a, Rect area) {
                "are available. Undo cancels plans but cannot restore terrain or spent fuel.";
     wrap(c, x, bottom - 139 - extra, w, REG, 18, WHITE, help);
     char hint[144];
-    if (a->g->s.p.sandbox)
+    int locked=program_lock(a->g,l);
+    if (locked)
+        snprintf(hint,sizeof hint,"This program requires %s. Select View research for details.",techs[locked].name);
+    else if (a->g->s.p.sandbox)
         snprintf(hint, sizeof hint, "R rotates. Right-click to finish. %s",
                  l->loads ? "Stock shows what each copy contains." : l->n ? "Machines start empty." : "");
     else if (unlocked(a->g, T_ROBOTICS))

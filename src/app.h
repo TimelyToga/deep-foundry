@@ -14,7 +14,7 @@
 // Game simulation never depends on UI state, input hardware or frame timing.
 typedef enum { START, CHOOSE, EXPERIMENTS, RUNNING, PAUSE, SAVES, SETTINGS, ENDING, CONFIRM } Page;
 typedef enum { CLOSED, PACK, FABRICATE, CONSTRUCT, PALETTE, RESEARCH, GUIDE, STATION, SURVEY, HELP, FLEET, SCHEMATICS, ORBIT, DISPATCHER, CIRCUITS, SUPPLIES, STENCIL } Panel;
-enum {CRAFT_BROWSE,CRAFT_CHAIN,CRAFT_COMPARE};
+enum {CRAFT_BROWSE,CRAFT_COMPARE};
 typedef enum { DRILL, PAINT, BUILD, REMOVE, SCAN, HEAT, CHILL, WIND, SELECT, PASTE, TOOL_COUNT } Tool;
 enum { ROUND, SEGMENT, FILL_RECT, OUTLINE, FLOOD, SHAPES };
 enum { NORMAL, TEMP, ELECTRIC, GEOLOGY, BLOCKS, OVERLAYS };
@@ -84,6 +84,8 @@ typedef struct App {
     int speed,lab,lab_page,slot,choose,hotkey,bind,confirm,slot_action;
     uint8_t paint_mode[MAT_COUNT],paint_turn[MAT_COUNT];
     int last_slot,selection,mode,settings_tab,boot;
+    int theme;
+    bool has_music,theme_error;
     uint64_t last_saved;
     bool pending_save, resume_started,wing_once,steam_control;
     int wing_step,ground_moves,ground_original,age_lot;
@@ -94,6 +96,7 @@ typedef struct App {
     BoreFleet bore_service;
     ProbePlan probe_review;
     bool probe_sent;
+    bool stock_once; // Uncommitted pause-at-target preference
     MineRule stock_draft;
     int stock_back; // signed target when inspecting a Factory orders recipe
     Id quoted_ore;
@@ -115,7 +118,10 @@ typedef struct App {
     bool drop_sent;
     int bench_cost_scroll,bench_product_scroll;
     int trip_goal;
-    int guided; // highlighted workshop item + 1, zero for normal browsing
+    int find_recipe, find_site, find_qty; // Temporary, one-based world locator. No order or reservation.
+    int station_hint; // recipe highlighted by an explicit lookup, one-based
+    int last_study; // one-based selection, local to this session
+    int guide_tab, guide_note, guide_kind; // read-only handbook bookmark
     Id trip_item;
     bool editing,search_focus,search_selected;
     Pos wx,wy,mouse_x,mouse_y,last_x,last_y,drag_x,drag_y;
@@ -161,6 +167,8 @@ void place_example(App *a,bool commit);
 bool edit_stencil(App *a,Point center,const Point *to,const Cell *cells,int count);
 void pick_item(App *a,Id id);
 void pick_recipe(App *a,int recipe);
+void inspect_machine(App *a,Building *b);
+void locate_machine(App *a,int ri,int qty);
 void highlight_station_recipe(App *a,int ri);
 void pick_tech(App *a,int tech);
 void pick_building(App *a,int kind);
@@ -251,6 +259,7 @@ void dispatch_panel(App *a,Rect area);
 void stock_contracts(App *a,int plan);
 void factory_orders_panel(App *a,Rect area);
 void factory_blueprint(App *a,int plan);
+void process_blueprint(App *a,int plan);
 void drone_run(App *a,Rect rect,int i);
 void relay_hud(App *a);
 void relay_panel(App *a,Rect l,Rect r);
@@ -267,8 +276,10 @@ void research_panel(App *a,Rect area);
 void station_panel(App *a,Rect area);
 void industry_panel(App *a,Rect area);
 void guide_hint(App *a,char *label,int llen,char *hint,int hlen,Point *target);
-void navigate_panel(App *a,Panel panel);
-bool guide_lesson(App *a,char *text,size_t size);
+void hub_log(App *a);
+void locate_building(App *a,int kind,int recipe,int qty);
+void locate_dispatch(App *a,int kind);
+Rect age_tabs(App *a,Rect r);
 
 // Shared UI drawing. All text origins are top left.
 void panel_box(Canvas *c,Rect r,Color fill,Color rim);

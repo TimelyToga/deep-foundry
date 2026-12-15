@@ -57,6 +57,85 @@ static bool starter_cost(Game *g) {
     CHECK(g->s.p.line_made[M_CU_GRIT] == 2 && g->s.p.conveyed == 4);
     return true;
 }
+static bool manual_load(Game *g) {
+    game_free(g);
+    game_init(g, 17, EMPTY, false);
+    g->silent = true;
+    g->s.p.tech[T_POTTERY] = true;
+    g->s.bot.x = 8;
+    gain(g, M_BRICK, 8); gain(g, M_CLAY, 4);
+    Building *kiln = put_site(g, B_KILN, 0, 0, 0);
+    CHECK(kiln && !accepts_orders(kiln));
+    CHECK(station_set(g,kiln,STATION_DISPATCH,false)); // logistics locked
+    StationLoad bill;
+    CHECK(station_load(g, kiln, 1, &bill, true));
+    int ri = recipe_for(g, M_BRICK, false);
+    CHECK(ri >= 0 && recipes[ri].machine == B_KILN);
+    kiln->recipe = ri;
+    CHECK(!accepts_orders(kiln));
+    gain(g, M_CLAY, 13);
+    CHECK(stock_add(kiln, M_CLAY, 2) == 2);
+    CHECK(station_load(g, kiln, 2, &bill, true) && bill.missing == M_COAL);
+    CHECK(bill.count == 2 && inventory(g, M_CLAY) == 13 && stock_count(kiln, M_CLAY) == 2);
+    gain(g, M_COAL, 5);
+    Building copy = *kiln;
+    CHECK(station_load(g, &copy, 1, NULL, true));
+    g->s.bot.x = 990;
+    CHECK(station_load(g, kiln, 1, NULL, true) && !station_limit(g,kiln));
+    g->s.bot.x = 8;
+    kiln->filter = M_CLAY;
+    CHECK(station_load(g, kiln, 1, NULL, true) && !station_limit(g,kiln));
+    kiln->filter = 0;
+    for (int i = 8; i < STOCK; i++) kiln->slots[i] = (Stack){M_SAND, BATCH};
+    CHECK(station_load(g, kiln, 1, NULL, true));
+    CHECK(stock_take(kiln, M_SAND, INT_MAX) == 4 * BATCH);
+    CHECK(stock_add(kiln, M_SAND, 7 * BATCH) == 7 * BATCH);
+    CHECK(station_load(g, kiln, 1, NULL, true));
+    CHECK(stock_take(kiln, M_SAND, INT_MAX) == 7 * BATCH);
+    CHECK(station_limit(g,kiln) == 3 && !station_load(g, kiln, 2, &bill, false));
+    CHECK(bill.count == 2 && !bill.loaded && bill.need[0].n == 8 && bill.need[1].n == 2);
+    CHECK(inventory(g, M_CLAY) == 13 && inventory(g, M_COAL) == 5 && stock_count(kiln,M_CLAY) == 2);
+    CHECK(!station_load(g, kiln, 1, NULL, true));
+    CHECK(!station_load(g, kiln, 2, &bill, true) && bill.loaded == 1);
+    CHECK(station_load(g, kiln, 2, &bill, true) && bill.loaded == 2 && !bill.count);
+    CHECK(inventory(g, M_CLAY) == 5 && inventory(g, M_COAL) == 3);
+    CHECK(stock_count(kiln, M_CLAY) == 10 && stock_count(kiln,M_COAL) == 2);
+    step(g, 11);
+    CHECK(kiln->progress == 11 && !g->s.job_count);
+    char path[] = "/tmp/timtech-kiln-XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    close(fd);
+    bool restored = save_game(g, path) && load_game(g, path);
+    unlink(path);
+    CHECK(restored);
+    kiln = building_at(g, 0, 0);
+    CHECK(kiln && kiln->recipe == ri && kiln->progress == 11 && stock_count(kiln, M_CLAY) == 10);
+    step(g, 2 * recipes[ri].ticks - 11);
+    CHECK(stock_count(kiln,M_BRICK) == 20 && stock_count(kiln,M_ASH) == 2 && kiln->made == 20);
+    CHECK(!inventory(g,M_BRICK) && !inventory(g,M_ASH) && !g->s.job_count && !g->s.p.shipments);
+    kiln->recipe = -1;
+    CHECK(!accepts_orders(kiln));
+    g->s.p.tier=1;
+    g->s.p.tech[T_LOGISTICS]=true;
+    CHECK(station_set(g,kiln,STATION_DISPATCH,false)); // output still inside
+    CHECK(stock_take(kiln,M_BRICK,20) == 20 && stock_take(kiln,M_ASH,2) == 2 && !accepts_orders(kiln));
+    CHECK(!station_set(g,kiln,STATION_DISPATCH,false) && accepts_orders(kiln));
+    CHECK(!station_accepts(g,kiln,M_CLAY));
+    CHECK(station_set(g,kiln,ri,false) && accepts_orders(kiln));
+    int vial=recipe_for(g,P_GLASS,false);
+    CHECK(vial>=0 && station_set(g,kiln,vial,true) && accepts_orders(kiln));
+    CHECK(!station_set(g,kiln,STATION_INPUTS,false));
+    // Research finishes after factory tick. No extra tick before loading.
+    CHECK(!station_accepts(g,kiln,M_LIME_ROCK));
+    g->s.p.tier=1;
+    g->s.p.tech[T_IRON]=true;
+    CHECK(station_accepts(g,kiln,M_LIME_ROCK));
+    kiln->recipe=recipe_for(g,M_LIME,false);
+    gain(g,M_CHAR,1);gain(g,M_LIME_ROCK,4);
+    CHECK(!station_load(g,kiln,1,NULL,true));
+    return true;
+}
 static bool storage(Game *g) {
     fresh(g);
     Building *a = put_site(g, B_CRATE, 0, 0, 0);
@@ -269,6 +348,7 @@ static bool paid_room(Game *g) {
     Recipe *r = &recipes[ri];
     for (int i = 0; i < COUNT(r->in); ++i)
         if (r->in[i].n) gain(g, r->in[i].id, r->in[i].n);
+    CHECK(!station_set(g,kiln,STATION_DISPATCH,false));
     CHECK(!queue_job(g, ri, 1));
     for (int i = 0; i < r->ticks - 1; ++i) {
         step(g, 1);
@@ -289,6 +369,14 @@ static bool paid_room(Game *g) {
     CHECK(!kiln->made && !kiln->progress && read_cell(&g->w, 20, 10).t == 23);
     for (int i = 0; i < COUNT(r->in); ++i)
         if (r->in[i].n) CHECK(stock_count(kiln, r->in[i].id) == r->in[i].n);
+    CHECK(queue_job(g, ri, 1) && !g->s.job_count);
+    kiln->recipe = -1;
+    CHECK(queue_job(g, ri, 1)); // local ingredients still belong to the kiln
+    for (int i = 0; i < COUNT(r->in); ++i) {
+        Stack s = r->in[i];
+        if (s.n) CHECK(stock_take(kiln,s.id,s.n)==s.n);
+    }
+    CHECK(!station_set(g,kiln,STATION_DISPATCH,false));
     CHECK(!queue_job(g, ri, 1));
     for (int i = 0; i < r->ticks; ++i) {
         step(g, 1);
@@ -375,6 +463,65 @@ static bool stations(Game *g) {
     }
     return true;
 }
+// Set up one powered fixture per machine type, including room walls, then
+// run each recipe in campaign mode. The only stock is the exact input bill.
+// This catches invalid filters and recipes that exist only on a menu.
+static bool all_recipes(Game *g) {
+    int tested=0;
+    for(int k=0;k<B_COUNT;k++) {
+        if(k&&!processor(k))continue;
+        fresh(g);
+        Building *b=k ? put_site(g,k,0,0,0) : NULL;
+        CHECK(!k||b);
+        if(k>=B_KILN_ROOM&&k<=B_PLASMA_ROOM){
+            Id wall=k==B_KILN_ROOM ? M_BRICK : k==B_BLAST_ROOM ? M_FIREBRICK : M_CERAMIC;
+            rect_cells(&g->w,16,3,11,11,wall);
+            rect_cells(&g->w,16,4,10,9,M_AIR);
+            CHECK(room_check(g,b,NULL)==1);
+        }
+        if(b&&watts_used(b)){
+            Building *ring=put_site(g,B_FUSION,-1,0,0);
+            CHECK(ring&&stock_add(ring,M_DEUTERIUM,64)==64);
+        }
+        g->s.p.sandbox=false;
+        g->s.p.tier=TIERS-1;
+        memset(g->s.p.tech,1,sizeof g->s.p.tech);
+        for(int i=0;i<recipe_count;i++){
+            const Recipe *r=recipes+i;
+            if(r->machine!=k)continue;
+            memset(g->s.p.amount,0,sizeof g->s.p.amount);
+            for(int j=0;j<COUNT(r->in);j++)if(r->in[j].n)gain(g,r->in[j].id,r->in[j].n);
+            const char *why=b ? station_set(g,b,i,true) : queue_handwork(g,i,r->out.n);
+            if(why)fprintf(stderr,"Cannot start %s at %s: %s\n",name_of(r->out.id),machines[k].name,why);
+            CHECK(!why);
+            for(Id id=1;id<ITEM_COUNT;id++)CHECK(!inventory(g,id));
+            int ticks=batch_ticks(g,b,i,1);
+            CHECK(ticks>0);
+            if(b){
+                CHECK(!g->s.job_count&&!accepts_orders(b));
+                step(g,ticks-1);
+                CHECK(!station_ready(b));
+                step(g,1);
+                CHECK(station_ready(b)&&!inventory(g,r->out.id));
+                for(int j=0;j<STATION_INPUTS_END;j++)CHECK(!b->slots[j].n);
+                int moved;
+                CHECK(!station_collect(g,b,&moved)&&moved==r->out.n+r->by.n&&!station_ready(b));
+            }else{
+                for(int j=0;j<ticks;j++){CHECK(g->s.job_count==1);tick_production(g);}
+                CHECK(!g->s.job_count);
+            }
+            for(Id id=1;id<ITEM_COUNT;id++){
+                int n=(r->out.id==id?r->out.n:0)+(r->by.id==id?r->by.n:0);
+                CHECK(inventory(g,id)==n);
+            }
+            tested++;
+        }
+    }
+    CHECK(tested==recipe_count);
+    printf("Paid for all %d recipes and checked exact time, products and byproducts.\n",tested);
+    return true;
+}
+
 static bool controls(Game *g) {
     fresh(g);
     put_site(g, B_SOLAR, -1, -3, 0)->level = 3;
@@ -778,8 +925,8 @@ static bool solar_roof(Game *g) {
 int test_factory(void) {
     Game *g = calloc(1, sizeof *g);
     if (!g) return 1;
-    bool ok = starter_cost(g) && storage(g) && jams(g) && transport(g) && large(g) && liquids(g) &&
-              mining(g) && mine_shaft(g) && paid_room(g) && room_test(g) && stations(g) && controls(g) &&
+    bool ok = starter_cost(g) && manual_load(g) && storage(g) && jams(g) && transport(g) && large(g) && liquids(g) &&
+              mining(g) && mine_shaft(g) && paid_room(g) && room_test(g) && stations(g) && all_recipes(g) && controls(g) &&
               power_test(g) && low_power(g) && solar_roof(g) && solar_pages(g) && grid_index(g) && demo(g);
     game_free(g);
     free(g);

@@ -1,4 +1,29 @@
-# From 32 wood to a second sun
+# Five themes in 100 seconds
+
+The Starfall 1.17 film shows the current controls with one [original track](../score_options/README.md) per chapter. The video has captions and no voiceover so you can compare the music.
+
+| Start | Chapter | What to try |
+|---|---|---|
+| 0:00 | A Roof on Nacre | Gather clay, start Warm clay, search Craft and build a kiln. |
+| 0:20 | Copper Twins | Pay for Charcoal at a kiln, connect a belt and set a one-time Dispatch target. |
+| 0:40 | Below the Blue Seam | Explore the caves, mix Sun jelly and follow ore from 16 bores. |
+| 1:00 | Rain Harp | Feed the coral nursery and choose the wet Logic board recipe. |
+| 1:20 | Helios, First Light | Power a memory line and look up from camp at the completed ring. |
+
+The first 26 seconds follow one fresh expedition. The film then switches between factory trials, exploration and prepared demonstrations. The game draws the actual scenes. The capture drives input and advances the simulation. The video does not represent a timed campaign.
+
+From the repository root, with the native build dependencies, uv and FFmpeg installed, run the following commands.
+
+```sh
+make music
+bash tools/walkthrough/five.sh
+```
+
+The film is `build/five/TimTech-Five-Themes.mp4`, 1440 × 810 at 60 frames per second. Use `bash tools/walkthrough/five.sh proof 33 40` to render a short sequence for inspection. Both commands use a separate save directory. See [the controls and first recipe](../../docs/crafting.md) and [the factory trials](../../docs/experiments.md).
+
+## From 32 wood to a second sun · 1.16 archive
+
+The narrated version below uses the earlier Guide and Craft controls. To reproduce that version, use the source at commit `a08ee8e`. The current game requires you to load the machine or link it to Dispatch.
 
 This walkthrough covers TimTech Starfall 1.16.0 in 5 minutes and 39 seconds. The opening uses the original October trailer. The rest runs scripted inputs and camera moves through the Starfall renderer. **Fresh start** follows one expedition. **Laboratory** and **Sandbox** use creative tools. **Demo setup** and **Scale test** load prepared scenarios with equipment.
 

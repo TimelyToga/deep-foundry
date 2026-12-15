@@ -29,7 +29,7 @@ Select a row in **Study order**. **Free / needed** compares stock left after ear
 
 **Program cost** lists all unpaid parts, with shortages first. **Prepare parts** opens Supplies for the selected study alone. It uses current stock, so check earlier studies before you place an order.
 
-**Auto craft** starts off. Turn it on before you start to order missing parts for the next study. Keep a Steam assembler and the required machines available. Dispatch can make intermediate parts from stock. It uses one steam per shipment until you learn **Automatic control**. After that, one spare cell pack pays for a batch of shipments. The panel shows the current rate. Auto craft alone leaves mining to you.
+**Auto craft** starts off. Turn it on before you start to order missing parts for the next study. Keep a Steam assembler active. Click each processor you want to use and select **Dispatch**. This includes machines for intermediate recipes. Dispatch can make intermediate parts from stock. It uses one steam per shipment until you learn **Automatic control**. After that, one spare cell pack pays for a batch of shipments. The panel shows the current rate. Auto craft alone leaves mining to you.
 
 ## Mine missing inputs
 

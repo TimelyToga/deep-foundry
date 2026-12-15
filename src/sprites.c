@@ -1132,7 +1132,22 @@ static void material_icon(Canvas *c, int id, Color tint) {
     prism(c, 7, 3, mix(tint, steel, 45));
     prism(c, 2, 2, tint);
     star(c, 6, 5, 1, flash);
-  } else if (id == M_BRICK || id == M_FIREBRICK || id == M_CERAMIC ||
+  } else if (id == M_FIREBRICK) {
+    // Mortise and pale heat-resistant face distinguish this lining from
+    // the plain red brick used in the starter kiln.
+    stencil(c, 1, 2,
+            "     555555555\n"
+            "    5544444443\n"
+            "   54411114433\n"
+            "  544122214333\n"
+            " 5444444443322\n"
+            "55555555532211\n"
+            "4444444442211\n"
+            "333333333211\n"
+            "22222222211\n"
+            "111111111",
+            mix(tint, 0xffefcc, 115), 1);
+  } else if (id == M_BRICK || id == M_CERAMIC ||
              (base && base == id)) {
     stencil(c, 1, 4,
             "    4444444444\n"

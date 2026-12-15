@@ -37,6 +37,96 @@ typedef struct {
 static SDL_AudioDeviceID device;
 static bool owns_audio;
 static Mix target;
+
+// Optional recorded music replaces only the score bus. Loading, checking
+// and freeing files all happen on the main thread, outside the device lock.
+typedef struct {
+  Sint16 *samples;
+  int id, frames, cursor;
+} Song;
+enum { FADE = SR / 8 };
+static struct {
+  Song current, next;
+  int gain;
+  bool pending;
+} music = {.gain = FADE};
+
+static bool song_path(char *path, size_t size, const char *assets, int id) {
+  if (!assets || id < 1 || id > THEME_COUNT) return false;
+  int n = snprintf(path, size, "%s/music/%02d.wav", assets, id);
+  return n > 0 && (size_t)n < size;
+}
+
+bool sound_has_themes(const char *assets) {
+  char path[4096];
+  for (int i = 1; i <= THEME_COUNT; i++) {
+    if (!song_path(path, sizeof path, assets, i)) return false;
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    fclose(f);
+  }
+  return true;
+}
+
+bool sound_select(const char *assets, int id, int seconds) {
+  if (seconds < 0 || seconds > 600 || (id == 0 && seconds)) return false;
+  Song song = {.id = id};
+  if (id) {
+    char path[4096];
+    if (!song_path(path, sizeof path, assets, id)) return false;
+    SDL_AudioSpec spec;
+    Uint8 *data = NULL;
+    Uint32 bytes = 0;
+    if (!SDL_LoadWAV(path, &spec, &data, &bytes)) return false;
+    if (spec.freq != SR || spec.channels != 2 || spec.format != AUDIO_S16LSB ||
+        bytes % 4 || bytes / 4 <= (unsigned)seconds * SR || bytes / 4 > 600 * SR) {
+      SDL_FreeWAV(data);
+      return false;
+    }
+    song.samples = (Sint16 *)data;
+    song.frames = (int)(bytes / 4);
+    song.cursor = seconds * SR;
+  }
+  if (device) SDL_LockAudioDevice(device);
+  Song discard = music.next;
+  music.next = song;
+  music.pending = true;
+  if (device) SDL_UnlockAudioDevice(device);
+  SDL_FreeWAV((Uint8 *)discard.samples);
+  return true;
+}
+
+Playing sound_playing(void) {
+  if (device) SDL_LockAudioDevice(device);
+  Song song = music.pending ? music.next : music.current;
+  if (device) SDL_UnlockAudioDevice(device);
+  return (Playing){song.id, song.cursor / SR, (song.frames + SR / 2) / SR};
+}
+
+static Stereo soundtrack(Stereo adaptive) {
+  if (music.pending && !music.gain) {
+    Song retired = music.current;
+    music.current = music.next;
+    music.next = retired;
+    music.pending = false;
+  }
+  if (music.pending) --music.gain;
+  else if (music.gain < FADE) ++music.gain;
+  double gain = (double)music.gain / FADE;
+  Song *s = &music.current;
+  if (!s->samples) return (Stereo){adaptive.l * gain, adaptive.r * gain};
+  // Each recording has its own ending. A small guard at both edges also
+  // keeps repetition click-free if a master ends on a nonzero sample.
+  int edge = s->cursor < s->frames / 2 ? s->cursor : s->frames - 1 - s->cursor;
+  if (edge < SR / 50) gain *= (double)edge / (SR / 50);
+  const Sint16 *pair = s->samples + 2 * s->cursor;
+  if (++s->cursor >= s->frames) s->cursor = 0;
+  // Match the adaptive mix at the five listening points (within 1 LU).
+  gain *= .68 / 32768.;
+  return (Stereo){(Sint16)SDL_SwapLE16((Uint16)pair[0]) * gain,
+                  (Sint16)SDL_SwapLE16((Uint16)pair[1]) * gain};
+}
+
 static struct {
   Mix mix;
   Group score, effects;
@@ -361,6 +451,7 @@ static void callback(void *unused, Uint8 *bytes, int len) {
     double wind = .09 + .09 * m->night + .18 * m->depth;
     score.l += wind * lowpass(&synth.wind[0], noise(&synth.score), .005);
     score.r += wind * lowpass(&synth.wind[1], noise(&synth.score), .005);
+    score = soundtrack(score);
     double world = activity(m);
     Stereo fx = render(&synth.effects, levels);
     *out++ = output(score.l * m->music + (fx.l + world) * m->effects,
@@ -407,23 +498,35 @@ void sound_close(void) {
     SDL_CloseAudioDevice(device);
     device = 0;
   }
+  SDL_FreeWAV((Uint8 *)music.current.samples);
+  SDL_FreeWAV((Uint8 *)music.next.samples);
+  memset(&music, 0, sizeof music);
+  music.gain = FADE;
   if (owns_audio) {
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
     owns_audio = false;
   }
 }
 
-void sound_mix(float master, float music, float effects, float depth,
+void sound_mix(float master, float volume, float effects, float depth,
                float night, float factory, float jet, float digging,
                float water) {
-  Mix next = {clamp(master, 0, 1), clamp(music, 0, 1),   clamp(effects, 0, 1),
+  Mix next = {clamp(master, 0, 1), clamp(volume, 0, 1),   clamp(effects, 0, 1),
               clamp(depth, 0, 1),  clamp(night, 0, 1),   clamp(factory, 0, 1),
               clamp(jet, 0, 1),    clamp(digging, 0, 1), clamp(water, 0, 1)};
   if (device)
     SDL_LockAudioDevice(device);
   target = next;
+  // The callback only swaps buffers. Reclaim a finished track on the main
+  // thread even if the player closed Settings before the fade ended.
+  Song retired = {0};
+  if (!music.pending && music.next.samples) {
+    retired = music.next;
+    music.next = (Song){0};
+  }
   if (device)
     SDL_UnlockAudioDevice(device);
+  if (retired.samples) SDL_FreeWAV((Uint8 *)retired.samples);
 }
 
 void sound_play(int event, float pan) {

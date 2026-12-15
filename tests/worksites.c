@@ -23,6 +23,19 @@ static bool rain(Game *g){
     CHECK(read_cell(w,32,-18).t==66&&read_cell(w,32,-18).vx==-2&&read_cell(w,32,-18).age==6);
     CHECK(read_cell(w,32,-19).t==12&&!inventory(g,M_WATER));
     for(int i=32;i<48;i++)CHECK(matter(w,i,-17)==M_WATER&&matter(w,i,-1)==M_FRAME);
+    // Three layers of rain with a few extra falling drops used to
+    // block every open site beside the Hub at some window sizes.
+    rect_cells(w,64,-3,16,3,M_WATER);
+    for(int i=0;i<9;i++)put(w,64+i,-12,upper);
+    CHECK(!can_build(g,B_BELT,64,-16)&&place(g,B_BELT,64,-16,0,false));
+    int drops=0,hot=0;
+    for(int i=64;i<80;i++)for(int j=-24;j<-16;j++){
+        Cell c=read_cell(w,i,j);
+        drops+=c.id==M_WATER;hot+=c.id==M_WATER&&c.t==66;
+    }
+    CHECK(drops==57&&hot==9&&!inventory(g,M_WATER));
+    rect_cells(w,80,-7,1,7,M_WATER);
+    CHECK(!place(g,B_BELT,80,-16,0,true)&&matter(w,80,-2)==M_WATER);
     rect_cells(w,48,-4,16,4,M_WATER);
     CHECK(!place(g,B_BELT,48,-16,0,true)); // never replace a lake
     rect_cells(w,48,-4,16,3,M_AIR);

@@ -3,12 +3,15 @@
 
 enum { MAX_BUILDINGS=65536, SITE_BUCKETS=131072, STOCK=12, MAX_TASKS=48, MAX_FX=2048, MAX_MARKS=12, LOG_N=6 };
 enum Status { IDLE, WORKING, NO_INPUT, FULL, NO_POWER, PAUSED, NEED_ROOM, OVERHEAT, WRONG_MATERIAL };
-enum { BATCH=999 };
+enum { BATCH=999, STATION_INPUTS_END=8 };
+// Production machines start in local mode. A recipe number pins one
+// method. Only an explicit Dispatch link lets a paid job use this site.
+enum { STATION_DISPATCH=-2, STATION_INPUTS=-1 };
 typedef struct {
     Pos x,y; // WORLD CELL coords of top left. Multiples of TILE.
     int kind,dir; // 0 right, 1 down, 2 left, 3 up. kind 0 = unused.
     int level; // overclock setting 0..3
-    int recipe; // -1 unset (automatic)
+    int recipe; // STATION_INPUTS, STATION_DISPATCH or a catalog index
     Id filter;
     bool disabled,ghost;
     Stack slots[STOCK]; // local storage. Pullers can take completed products.
@@ -197,6 +200,7 @@ typedef struct {
     int plans,excavations,upgrades,next_plan,upgrade_cursor;
     Pos view_x,view_y;
     bool remote_view,auto_cell;
+    bool legacy_orders; // Show instructions once after loading a pre-link world.
     bool power_dirty;
     Fx fx[MAX_FX];
     int fx_head;
@@ -223,7 +227,7 @@ typedef struct {
     int stranded; // Number of unpowered fuel stations with cargo at the last check.
 } Game;
 extern const int dx[4],dy[4];
-enum {D_IDLE,D_HOLD,D_STOCKED,D_RUNNING,D_BUSY,D_STATION,D_MISSING,D_FUEL,D_ASSEMBLER,D_FULL,D_OFF};
+enum {D_IDLE,D_HOLD,D_STOCKED,D_RUNNING,D_BUSY,D_STATION,D_MISSING,D_FUEL,D_ASSEMBLER,D_FULL,D_OFF,D_LINK};
 static inline bool project_done(const Game *g,int i){return !!(g->s.achievements&(UINT64_C(1)<<i));}
 int order_limit(Game *g);
 int shipment_size(Game *g);
@@ -303,7 +307,11 @@ int research_cost(Game *g,int tech);
 bool can_research(Game *g,int tech);
 bool research(Game *g,int tech);
 bool deliver(Game *g);
+// Player orders and funded Dispatch use separate entry points.
+const char *queue_handwork(Game *g,int recipe,int n);
 const char *queue_job(Game *g,int recipe,int n);
+bool accepts_orders(const Building *b);
+const char *station_set(Game *g,Building *b,int recipe,bool load_one);
 void cancel_job(Game *g,int idx);
 bool valid_job(const Game *g,const Job *job);
 Id blocked_output(Game *g,const Recipe *r);
@@ -315,6 +323,15 @@ bool reserved(Game *g,Building *b);
 void tick_factory(Game *g);
 int stock_count(const Building *b,Id id);
 int station_shortfall(const Building *b,Id id);
+typedef struct {
+    Stack need[4];  // Additional inputs from the pack, combined by item.
+    int count,loaded;
+    Id missing;
+} StationLoad;
+const char *station_load(Game *g,Building *b,int batches,StationLoad *bill,bool commit);
+int station_limit(Game *g,Building *b);
+bool station_ready(const Building *b);
+const char *station_collect(Game *g,Building *b,int *units);
 int stock_add(Building *b,Id id,int n); // quantity actually stored
 int stock_take(Building *b,Id id,int n); // quantity removed
 int watts_used(const Building *b);

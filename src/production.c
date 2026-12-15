@@ -258,10 +258,17 @@ bool station_online(Game *g, Building *b) {
   return true;
 }
 
+// The job scheduler has no claim on local machines, including idle ones.
+bool accepts_orders(const Building *b) {
+  if (!b || b->recipe != STATION_DISPATCH || b->filter || b->progress || b->cargo.id) return false;
+  for (int i = 0; i < STOCK; ++i) if (b->slots[i].id) return false;
+  return true;
+}
+
 static int station_for(Game *g, int machine, bool idle) {
   for (int i = 0; i < g->s.used; ++i) {
     Building *b = &g->s.buildings[i];
-    if (b->kind == machine && (!idle || !reserved(g, b)) && station_online(g,b))
+    if (b->kind == machine && (!idle || (accepts_orders(b) && !reserved(g, b))) && station_online(g,b))
       return i;
   }
   return -1;
@@ -313,7 +320,7 @@ typedef struct {
   Game *g;
   Job job;
   int stock[ITEM_COUNT], budget;
-  bool visiting[ITEM_COUNT];
+  bool hand_only, visiting[ITEM_COUNT];
   int stations[B_COUNT], scanned;
   // One-based linked lists of recipe indices, by main output and byproduct.
   uint16_t first[2][ITEM_COUNT], next[2][MAX_RECIPES];
@@ -322,15 +329,24 @@ typedef struct {
 static bool have_station(Plan *p, int kind) {
   if (!kind)
     return true;
+  if (p->hand_only) return false;
   if (kind >= B_KILN_ROOM) {
-    if (!p->stations[kind])
-      p->stations[kind] = station_for(p->g, kind, false) >= 0 ? 1 : -1;
+    if (!p->stations[kind]) {
+      p->stations[kind] = -1;
+      for (int i = 0; i < p->g->s.used; ++i) {
+        Building *b = &p->g->s.buildings[i];
+        if (b->kind == kind && accepts_orders(b) && station_online(p->g,b)) {
+          p->stations[kind] = 1;
+          break;
+        }
+      }
+    }
   } else {
     // Share a single incremental scan across all ingredients, including
     // alternative routes that eventually turn out to be impossible.
     while (!p->stations[kind] && p->scanned < p->g->s.used) {
       const Building *b = &p->g->s.buildings[p->scanned++];
-      if (b->kind > 0 && b->kind < B_KILN_ROOM && usable(b))
+      if (b->kind > 0 && b->kind < B_KILN_ROOM && usable(b) && accepts_orders(b))
         p->stations[b->kind] = 1;
     }
   }
@@ -510,7 +526,7 @@ static const char *prepare_order(Game *g, int recipe, int n, bool recursive,
 
   Plan p = {.g = g, .budget = 4096};
   if (!have_station(&p, r->machine))
-    return "This recipe needs an active, powered station.";
+    return "Select Dispatch on an active, powered station.";
   Job *job = &p.job;
   job->recipe = recipe;
   job->remaining = batches;
@@ -547,6 +563,12 @@ static const char *prepare_order(Game *g, int recipe, int n, bool recursive,
   return NULL;
 }
 
+const char *queue_handwork(Game *g, int recipe, int n) {
+  if (!valid_recipe(recipe)) return "That recipe does not exist.";
+  if (recipes[recipe].machine) return "Choose this recipe at the machine.";
+  return prepare_order(g, recipe, n, false, true, NULL);
+}
+
 const char *queue_job(Game *g, int recipe, int n) {
   return prepare_order(g, recipe, n, false, true, NULL);
 }
@@ -573,7 +595,9 @@ const char *bench_preview(Game *g, const SupplyBill *bill, BenchOrder *out) {
     return "Build or enable a research bench.";
   if (g->s.job_count >= MAX_TASKS)
     return "The fabrication queue is full.";
-  Plan p = {.g = g, .budget = 8192};
+  // A bench helps plan several hand recipes. It never hires processors,
+  // even for a nested ingredient or a useful byproduct.
+  Plan p = {.g = g, .budget = 8192, .hand_only = true};
   p.job.recipe = -1;
   p.job.station = -1;
   index_recipes(&p);
@@ -611,7 +635,7 @@ const char *bench_preview(Game *g, const SupplyBill *bill, BenchOrder *out) {
     ++out->stacks;
   }
   if (!p.job.count)
-    return out->short_stacks ? "Check Inputs for materials, research or missing stations." :
+    return out->short_stacks ? "No hand recipes ready. Check Inputs for machine work." :
                                "All unlocked parts are stored or queued.";
   int last = p.job.count - 1;
   p.job.recipe = p.job.steps[last].recipe;
@@ -643,7 +667,7 @@ const char *bench_queue(Game *g, const SupplyBill *bill, const Job *approved) {
   start_batch(g,job);
   for (int i = 1; i < ITEM_COUNT; ++i) g->s.p.amount[i] -= job->held[i];
   g->s.jobs[g->s.job_count++] = *job;
-  notice(g,0x9cebdc,"Bench order queued   /   %d batches in %d steps",now.batches,job->count);
+  notice(g,0x9cebdc,"Handwork queued   /   %d batches in %d steps",now.batches,job->count);
   chime(g,SND_CRAFT);
   return NULL;
 }
@@ -797,12 +821,15 @@ void tick_production(Game *g) {
       // Keep the paid stock until the player rebuilds it or cancels.
       if (job->station >= g->s.used ||
           (job->station >= 0 &&
-           g->s.buildings[job->station].kind != r->machine))
+           (g->s.buildings[job->station].kind != r->machine ||
+            !accepts_orders(&g->s.buildings[job->station]))))
         job->station = -1;
       if (job->station < 0) {
         if (unavailable[r->machine])
           continue;
+        int left = job->ticks;
         start_batch(g, job);
+        job->ticks = min_i(job->ticks, left);
         if (job->station < 0) {
           unavailable[r->machine] = true;
           continue;

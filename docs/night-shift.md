@@ -1,13 +1,8 @@
 # Gathering while the factory runs
 
-After the first Hub delivery, open **Guide** while a paid order or study runs. The gold button still opens the queue or research. The second button can suggest one material for this age.
+While a kiln or furnace runs, leave the station panel and drill the next ingredient. **G → Machines → Placed** shows which machines are working. Shift-click a machine in the world to collect its outputs.
 
-- **Track 16 Pyrolusite** equips the drill and centres the view on a deposit in reach. The number is how much more to collect. The trip ends at the pack target or when you choose **End trip**.
-- **Drones for 48 Ilmenite** opens a one-time order in Dispatch. The preview can reuse an idle Guide waypoint. Review the crew, packs and quantity before you choose **Deploy**.
-
-The Guide uses the same estimate as **Plan trips**. It chooses the largest shortage it can cover from here, allowing for pack space, queued output and deliveries. A drone preview needs a free drone, an available waypoint, a powered depot in range and enough charge or unreserved packs. A deposit can run out before the order finishes.
-
-The offer disappears when the main task changes. A trip you chose stays pinned. If a station needs attention, the Guide keeps the repair controls. It never starts a trip or spends supplies on its own.
+After the first Hub delivery, **G → Trips** shows material estimates for the current age. Choose a deposit and quantity. A trip stays pinned until you collect enough, or choose **End trip**. For large deposits, open [Dispatch](sourcing.md) to choose a crew and check the cost before deployment.
 
 ## Native checks
 
@@ -22,9 +17,11 @@ for size in 1100x700 1440x810 1920x1080; do
 done
 ```
 
-The input test tracks and cancels a trip during research, drills while the kiln bricks are in production, then checks that a drone preview costs nothing. It confirms the order and checks that cargo arrives and a pack is used while research continues.
+The current tests inspect the handbook and research screens, navigate the machine directory and complete the first delivery with real station loads.
 
-## Nacre pilot
+## Historical Nacre pilot before 1.17
+
+The older Guide suggested a specific action while a job ran. That version was used for these measurements.
 
 Two runs started at tick 40,976 on seed 2177, from the local Industry pilot checkpoint 150. Both used native controls at 1100 × 700 and 4× speed. The second run selected **Track 16 Pyrolusite** while five heat radiators were in production. The pilot drilled until the target cleared, then followed the same Guide routine.
 

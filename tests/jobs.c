@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "game.h"
 #include <unistd.h>
+#include <zlib.h>
 
 #define CHECK(test)                                                            \
   do {                                                                         \
@@ -14,6 +15,25 @@
 static void advance(Game *g, int n) {
   while (n-- > 0)
     tick_production(g);
+}
+
+// v13 and v14 share the same layout. Represent an order assigned to a
+// local kiln by v13 and recalculate the file checksum before migration.
+static bool legacy_reservation(Game *g, char *path) {
+  CHECK(save_game(g, path));
+  FILE *f = fopen(path, "r+b");
+  CHECK(f && !fseek(f, 0, SEEK_END));
+  long length = ftell(f);
+  CHECK(length > 16 && length < 16777216 && !fseek(f, 0, SEEK_SET));
+  unsigned char *data = malloc((size_t)length);
+  CHECK(data && fread(data,1,length,f)==(size_t)length);
+  uint32_t version = 13;
+  memcpy(data+8, &version, 4);
+  uint32_t crc = crc32(0L, data, (uInt)length-4);
+  memcpy(data+length-4, &crc, 4);
+  CHECK(!fseek(f,0,SEEK_SET) && fwrite(data,1,length,f)==(size_t)length && !fclose(f));
+  free(data);
+  return load_game(g, path);
 }
 
 static bool catalog_jobs(Game *g) {
@@ -35,6 +55,8 @@ static bool catalog_jobs(Game *g) {
   CHECK(!can_plan(g, vial, 1) && plan_job(g, vial, 1)); // no kiln
   Building *b = &g->s.buildings[g->s.used++];
   *b = (Building){.kind = B_KILN, .fraction = 100, .recipe = -1};
+  CHECK(!can_plan(g,vial,1)); // an idle local kiln cannot be borrowed
+  b->recipe=STATION_DISPATCH;
   CHECK(queue_job(g, vial, 1)); // no finished glass
   Progress before = g->s.p;
   CHECK(can_plan(g, vial, 1) && !g->s.job_count &&
@@ -57,17 +79,32 @@ static bool catalog_jobs(Game *g) {
     if (r->out.id == M_GLASS)
       glass += r->out.n * n;
   }
-  // A manual order must not consume, overwrite, or advance a machine's
-  // independent automatic batch. The latter continues after release.
+  // A v13 order had already started using the kiln. Loading must stop it
+  // until the player links a machine. Keep its materials and partial time.
+  int elapsed = j->ticks;
+  CHECK(j->station==0 && elapsed>1);
+  advance(g,1);
+  b->recipe = STATION_INPUTS;
+  char old[] = "/tmp/starfall-legacy-XXXXXX";
+  int legacy = mkstemp(old);
+  CHECK(legacy >= 0);
+  close(legacy);
+  Job paused = *j;
+  paused.station = -1;
+  bool migrated = legacy_reservation(g,old);
+  unlink(old);
+  CHECK(migrated && g->legacy_orders && !memcmp(j,&paused,sizeof paused));
+  advance(g, 2*elapsed);
+  CHECK(!memcmp(j,&paused,sizeof paused) && !reserved(g,b));
+  b->recipe = STATION_DISPATCH;
+  advance(g, elapsed-1);
+  CHECK(valid_job(g, j) && j->step == 1);
   b->recipe = vial;
   CHECK(stock_add(b, M_GLASS, 2) == 2);
-  int elapsed = j->ticks + 1;
-  for (int i = 0; i < elapsed; i++) {
-    tick_factory(g);
-    tick_production(g);
-  }
+  // The scheduler must give up its claim even if a machine changed
+  // mode outside the normal station UI.
+  tick_production(g);
   CHECK(b->progress == 0 && stock_count(b, M_GLASS) == 2);
-  CHECK(valid_job(g, j) && j->step == 1);
   Job saved = *j;
   char path[] = "/tmp/starfall-jobs-XXXXXX";
   int fd = mkstemp(path);
@@ -78,21 +115,23 @@ static bool catalog_jobs(Game *g) {
   bool restored = wrote && load_game(g, path);
   unlink(path);
   CHECK(restored && valid_job(g, j) && !memcmp(&saved, j, sizeof saved));
+  CHECK(j->station==-1);
+  int held_ticks=j->ticks;
+  for(int i=0;i<recipes[vial].ticks;i++){tick_factory(g);tick_production(g);}
+  CHECK(j->ticks==held_ticks&&j->station==-1&&!inventory(g,P_GLASS));
+  CHECK(stock_take(b,P_GLASS,recipes[vial].out.n)==recipes[vial].out.n&&!stock_count(b,M_GLASS));
+  b->recipe=STATION_DISPATCH;
   advance(g, ticks - elapsed - 1);
   CHECK(!inventory(g, P_GLASS) && valid_job(g, j));
   tick_production(g);
   CHECK(!g->s.job_count && inventory(g, P_GLASS) == recipes[vial].out.n);
   CHECK(g->s.p.made[M_CHAR] == (unsigned)charcoal &&
         g->s.p.made[M_GLASS] == (unsigned)glass &&
-        g->s.p.made[P_GLASS] == (unsigned)recipes[vial].out.n);
+        g->s.p.made[P_GLASS] == 2u*recipes[vial].out.n);
   CHECK(inventory(g, M_CHAR) == charcoal - 1 && inventory(g, M_ASH) == 1 &&
         inventory(g, M_CO2) == 1);
   CHECK(!g->s.p.harvested[M_GLASS] && g->s.p.seen[M_GLASS]);
-  for (int i = 0; i < recipes[vial].ticks; i++)
-    tick_factory(g);
-  CHECK(stock_count(b, P_GLASS) == recipes[vial].out.n &&
-        !stock_count(b, M_GLASS));
-  CHECK(inventory(g, P_GLASS) == recipes[vial].out.n);
+  CHECK(!stock_count(b,P_GLASS) && inventory(g,P_GLASS)==recipes[vial].out.n);
 
   // Research needs a functioning bench throughout. Losing it never charges
   // twice.
@@ -136,14 +175,14 @@ static void setup(Game *g) {
   memset(&g->s, 0, sizeof g->s);
   g->s.p.sandbox = true;
   g->s.used = 2;
-  g->s.buildings[0] = (Building){.kind = B_DRILL, .fraction = 50, .recipe = -1};
+  g->s.buildings[0] = (Building){.kind = B_CRUSHER, .fraction = 50, .recipe = STATION_DISPATCH};
   g->s.buildings[1] =
-      (Building){.kind = B_PRESS, .fraction = 100, .recipe = -1, .level = 1};
+      (Building){.kind = B_PRESS, .fraction = 100, .recipe = STATION_DISPATCH, .level = 1};
   recipe_count = FIXTURE_COUNT;
   recipes[CYCLE] =
       (Recipe){.ticks = 1, .out = {P_WIRE, 1}, .in = {{P_WIRE, 1}}};
   recipes[MILL] = (Recipe){.ticks = 2,
-                           .machine = B_DRILL,
+                           .machine = B_CRUSHER,
                            .out = {P_WIRE, 3},
                            .by = {M_ASH, 2},
                            .in = {{M_WOOD, 1}}};

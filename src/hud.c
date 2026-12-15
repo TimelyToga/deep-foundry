@@ -207,19 +207,20 @@ static void guide(App *a){
     if(!a->prefs.tips)r.h=58;
     pane(a,r);
     int x=r.x+14,y=r.y+9;
-    if(a->trip_item)textf(c,x,y,BOLD,15,CYAN,"SUPPLY TRIP    /    %s",ages[rank_of(g)]);
+    if(g->s.target_item)text(c,x,y,BOLD,15,CYAN,"TRACKING");
+    else if(a->trip_item)textf(c,x,y,BOLD,15,CYAN,"SUPPLY TRIP    /    %s",ages[rank_of(g)]);
     else textf(c,x,y,BOLD,15,GOLD,"HUB  %02d    /    %s",rank_of(g)+1,ages[rank_of(g)]);
-    right_text(c,r.x+w-14,y,MONO,14,MUTED,binding(a,"Guide"));
+    right_text(c,r.x+w-14,y,BOLD,14,MUTED,"Hub log  >");
     fit(c,x,y+18,w-24,BOLD,21,WHITE,line1);
     if(a->prefs.tips){
         Rect old=c->clip;clip(c,(Rect){x,y+45,w-28,h});
         wrap(c,x,y+44,w-28,REG,16,MUTED,line2);clip(c,old);
-        mark_target(a,target);
     }
+    if(a->trip_item||g->s.target_item)mark_target(a,target);
     if(a->trip_item&&a->trip_goal>0)bar(c,(Rect){r.x+1,r.y+r.h-4,w-2,3},
         inventory(g,a->trip_item)/(float)a->trip_goal,CYAN);
     if(over(a,r))border(c,r.x,r.y,r.w,r.h,GOLD);
-    if(click(a,r))open_panel(a,GUIDE);
+    if(click(a,r))hub_log(a);
 }
 // Show the same bindings that the Guide teaches, including remapped keys.
 static bool nav_button(App *a,Rect r,Panel panel,Color color,bool active){
@@ -288,7 +289,7 @@ static void tools(App *a){
     if(a->g->s.p.sandbox){links[0]=PALETTE;links[3]=SCHEMATICS;links[4]=CIRCUITS;}
     for(int i=0;i<6;i++){
         Rect r={(i<3?x-bw*3-8:x+w+11)+(i%3)*bw,y+(size-38)/2+4,bw-5,38};
-        if(nav_button(a,r,links[i],i==2?GOLD:WHITE,false))navigate_panel(a,links[i]);
+        if(nav_button(a,r,links[i],i==2?GOLD:WHITE,false))open_panel(a,links[i]);
     }
 }
 static void clock_controls(App *a){
@@ -307,6 +308,7 @@ static void sandbox(App *a){
     Rect r={14,14,scope_width(a),a->lab>=0?117:77};
     if(a->lab>=0)r.h=82+wrap(NULL,0,0,r.w-28,REG,16,WHITE,lab_note(a->lab));
     r.h+=35;
+    if(a->lab>=FIRST_PROCESS)r.h+=34;
     pane(a,r);
     const char *title=lab_title(a->lab);
     text(c,r.x+12,r.y+6,BOLD,21,WHITE,title);
@@ -316,6 +318,17 @@ static void sandbox(App *a){
         wrap(c,r.x+12,r.y+33,r.w-28,REG,16,MUTED,s);
     }
     int y=r.y+r.h-71;
+    if(a->lab>=FIRST_PROCESS){
+        int n=a->lab-FIRST_PROCESS;
+        const ProcessLab *p=processes+n;
+        int count=process_output(a->g,n);
+        Color ink=count>=p->goal?GREEN:CYAN;
+        icon(c,p->product,r.x+11,y-35,23);
+        fit(c,r.x+42,y-34,r.w-150,BOLD,16,ink,count>=p->goal?"Crate filled":name_of(p->product));
+        char units[40];snprintf(units,sizeof units,"%d / %d",count,p->goal);
+        right_text(c,r.x+r.w-14,y-34,MONO,16,ink,units);
+        bar(c,(Rect){r.x+12,y-10,r.w-24,3},min_i(count,p->goal)/(float)p->goal,ink);
+    }
     const char *gravity[]={"Gravity up","Zero G","Gravity down","Heavy G"};
     if(button(a,(Rect){r.x+9,y,112,28},gravity[bound(w->gravity+1,0,3)],CYAN,false)){
         w->gravity=w->gravity==2?-1:w->gravity+1;
@@ -347,8 +360,33 @@ static void runner(App *a){
         Cell v=read_cell(&g->w,a->wx,a->wy);Building *b=building_at(g,a->wx,a->wy);
         char s[128]={0};Color co=WHITE;
         if(b){
-            snprintf(s,sizeof(s),"%s   /   %s",machines[b->kind].name,b->ghost?"Plan":b->kind==B_SOLAR?solar_condition(g,b):status_name[b->status]);
+            snprintf(s,sizeof(s),"%s #%d  /  %s",machines[b->kind].name,(int)(b-g->s.buildings)+1,
+                     b->ghost?"Plan":b->kind==B_SOLAR?solar_condition(g,b):
+                     b->status==NO_INPUT&&processor(b->kind)?"Click to load":status_name[b->status]);
             co=b->status==WORKING?CYAN:b->status>1?GOLD:WHITE;
+            if(!b->ghost&&processor(b->kind)){
+                int index=(int)(b-g->s.buildings)+1;
+                int ri=b->recipe>=0?b->recipe:b->counter-1;
+                if(station_ready(b)){
+                    int n=0;
+                    for(int j=STATION_INPUTS_END;j<STOCK;j++)n+=b->slots[j].n;
+                    snprintf(s,sizeof s,"%s #%d    /    Shift-click to take %d",machines[b->kind].name,index,n);
+                    co=b->status==FULL?GOLD:CYAN;
+                }else if(b->recipe==STATION_DISPATCH&&b->status==IDLE){
+                    snprintf(s,sizeof s,"%s #%d   /   Dispatch linked",machines[b->kind].name,index);
+                    co=CYAN;
+                }else if(ri>=0&&ri<recipe_count&&b->status==WORKING){
+                    snprintf(s,sizeof s,"%s #%d   /   %s  %d%%",machines[b->kind].name,index,
+                        name_of(recipes[ri].out.id),100*b->progress/max_i(1,b->target));
+                }else if(ri>=0&&ri<recipe_count&&b->status==NO_INPUT){
+                    const Recipe *q=recipes+ri;
+                    for(int j=0;j<COUNT(q->in);j++){
+                        int n=station_shortfall(b,q->in[j].id);
+                        if(!n)continue;
+                        snprintf(s,sizeof s,"%s #%d   /   Needs %d %s",machines[b->kind].name,index,n,name_of(q->in[j].id));break;
+                    }
+                }
+            }
         }else if(v.id){
             int held=inventory(g,mined(v.id));
             if(circuit_modes(v.id)){
@@ -448,9 +486,29 @@ static void runner(App *a){
         center(c,(Rect){r.x,r.y+21,w,38},BOLD,28,WHITE,ages[p->tier]);
     }
 }
+static void locator(App *a){
+    Canvas *c=&a->screen;Game *g=a->g;
+    int site=a->find_site-1,ri=a->find_recipe-1;
+    if(site<0||site>=g->s.used){a->find_site=0;return;}
+    Building *b=g->s.buildings+site;
+    int k=b->kind;
+    if(!k||b->ghost||ri>=recipe_count||(ri>=0&&recipes[ri].machine!=k)){a->find_site=0;return;}
+    int x=sx(a,b->x),y=sy(a,b->y),n=TILE*a->cam.zoom;
+    border(c,x-2,y-2,n+4,n+4,GOLD);border(c,x-3,y-3,n+6,n+6,UI_DARK);
+    char s[160];
+    if(ri>=0)snprintf(s,sizeof s,"Click %s #%d   /   %s",machines[k].name,site+1,name_of(recipes[ri].out.id));
+    else snprintf(s,sizeof s,"Click %s #%d",machines[k].name,site+1);
+    int w=width(BOLD,17,s)+72;
+    int bx=bound(x+n/2-w/2,6,c->w-w-6),by=bound(y-45,65,c->h-160);
+    panel_box(c,(Rect){bx,by,w,36},UI_DARK,GOLD);
+    text(c,bx+12,by+7,BOLD,17,GOLD,s);
+    right_text(c,bx+w-10,by+9,MONO,14,MUTED,"Esc");
+}
+
 void hud(App *a){
     Canvas *c=&a->screen;
-    if(a->g->s.p.sandbox)sandbox(a);else{relay_hud(a);health(a);guide(a);}
+    if(a->g->s.p.sandbox)sandbox(a);else{relay_hud(a);health(a);if(!a->find_site)guide(a);}
+    if(a->find_site)locator(a);
     clock_controls(a);
     circuit_hud(a);
     tools(a);
@@ -463,7 +521,7 @@ void hud(App *a){
         shade(c,(c->w-w)/2,y,w,29,UI_BG,213);
         center(c,(Rect){(c->w-w)/2,y,w,29},BOLD,16,GOLD,s);
     }
-    if(!a->g->s.p.sandbox && a->g->s.p.elapsed<460&&a->prefs.tips&&!a->g->s.p.harvested[M_CLAY]){
+    if(!a->find_site&&!a->g->s.p.sandbox && a->g->s.p.elapsed<460&&a->prefs.tips&&!a->g->s.p.harvested[M_CLAY]){
         Rect r={c->w/2-221,c->h-126,442,32};
         shade(c,r.x,r.y,r.w,r.h,UI_BG,200);
         char moves[120];
@@ -500,7 +558,7 @@ static void help(App *a,Rect r){
     int y=r.y+405;
     wrap(c,r.x,y,r.w,REG,18,MUTED,a->g->s.p.sandbox?
         "X opens Matter and Z opens Circuits. R rotates a device. Shift + R changes its mode. Q copies a pixel. F6 sets a start. F7 resets. Shift + F7 undoes a reset. F8 opens the scope to compare two runs.":
-        "G opens the Guide. C opens Craft. Press / or Cmd/Ctrl+F to search. Shift-click a product for one batch. T opens Research. J manages orders and mining drones. U lists plan costs. Z opens Circuits. O opens the shipyard.");
+        "G opens the Guide. C opens Craft. Press / or Cmd/Ctrl+F to search. Shift-click a hand recipe. Click a machine to load it. T opens Research. J manages orders and mining drones. U lists plan costs. Z opens Circuits. O opens the shipyard.");
     if(r.h>526&&button(a,(Rect){r.x,r.y+r.h-45,223,42},"Settings & key bindings",CYAN,false)){
         open_panel(a,CLOSED);push_page(a,SETTINGS);
     }
@@ -523,7 +581,7 @@ void panels(App *a){
     int nw=(w-290)/COUNT(links);
     for(int i=0;i<COUNT(links);i++){
         if(nav_button(a,(Rect){x+214+i*nw,y+12,nw-4,31},links[i],CYAN,panel==links[i])){
-            navigate_panel(a,links[i]);return;
+            open_panel(a,links[i]);return;
         }
     }
     if(button(a,(Rect){x+w-57,y+12,43,31},"Esc",MUTED,false)){leave_panel(a);return;}
@@ -548,9 +606,7 @@ void panels(App *a){
     box(c,x+22,y+h-33,w-44,1,UI_EDGE);
     Log *log=&a->g->log[0];
     const char *s=panel==STENCIL?"Time held while editing. Esc cancels. Z opens Circuits.":log->ticks?log->text:a->paused?"Time paused. Press P to resume.":"Time is running. Press P to pause.";
-    char instruction[180];
-    bool lesson=panel==a->panel&&guide_lesson(a,instruction,sizeof instruction);
-    fit(c,x+22,y+h-26,w-390,BOLD,15,lesson?BLUE:log->ticks?log->color:MUTED,lesson?instruction:s);
+    fit(c,x+22,y+h-26,w-390,BOLD,15,log->ticks?log->color:MUTED,s);
     char summary[90];
     int orders=a->g->s.job_count,sites=a->g->s.used;
     snprintf(summary,sizeof(summary),"%d %s    /    %d %s    /    %s",sites,sites==1?"machine":"machines",

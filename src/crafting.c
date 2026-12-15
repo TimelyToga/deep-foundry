@@ -1,12 +1,12 @@
 #include "industry_internal.h"
 #include <ctype.h>
 
-// One pass over the sites, one over the recipes. The catalog and the order
-// queue use the same power, room, reservation and ingredient checks.
+// One pass over the sites, one over the recipes. Machine recipes are
+// references. A product shortcut never commissions a machine or a chain.
 typedef struct {
-    int first,online,idle; // 1-based, zero means missing
+    int first,online,local,linked; // first is a 1-based index
 } Stations;
-typedef enum {READY,SHORT,OFFLINE,UNBUILT,LOCKED} RecipeState;
+typedef enum {READY,SHORT,LINKED,OFFLINE,UNBUILT,LOCKED} RecipeState;
 typedef struct {
     int recipe,rank,count,first,last;
 } Product;
@@ -24,11 +24,10 @@ static void index_sites(Game *g,Catalog *book){
         Building *b=g->s.buildings+i;
         if(!b->kind||b->ghost)continue;
         Stations *s=&book->sites[b->kind];
-        if(s->idle)continue;
         if(!s->first)s->first=i+1;
-        if(!station_online(g,b))continue;
-        if(!s->online)s->online=i+1;
-        if(!reserved(g,b))s->idle=i+1;
+        if(b->recipe==STATION_DISPATCH){s->linked++;continue;}
+        s->local++;
+        if(!s->online&&station_online(g,b))s->online=i+1;
     }
 }
 
@@ -37,6 +36,7 @@ static RecipeState recipe_state(Game *g,Catalog *book,int ri){
     Stations sites=book->sites[q->machine];
     if(industry_lock(g,ri))return LOCKED;
     if(q->machine&&!sites.first)return UNBUILT;
+    if(q->machine&&!sites.local)return LINKED;
     if(q->machine&&!sites.online)return OFFLINE;
     return afford(g,q->in,COUNT(q->in),1)?READY:SHORT;
 }
@@ -69,7 +69,7 @@ static int catalog(App *a,Catalog *book){
         int rank=match_rank(q,a->search);
         if(rank==NO_MATCH)continue;
         RecipeState state=book->state[i]=recipe_state(g,book,i);
-        if((a->tab==1&&state==LOCKED)||(a->tab==2&&(state!=READY||g->s.job_count==MAX_TASKS)))continue;
+        if((a->tab==1&&state==LOCKED)||(a->tab==2&&(q->machine||state!=READY||g->s.job_count==MAX_TASKS)))continue;
         Id id=q->out.id;
         Product *p=&book->by_id[id];
         if(!p->count){
@@ -77,7 +77,8 @@ static int catalog(App *a,Catalog *book){
             p->first=p->recipe=i;p->rank=rank;
         }else{
             book->next[p->last]=i;
-            if(p->recipe!=a->recipe&&(rank<p->rank||(rank==p->rank&&state<book->state[p->recipe])))
+            if(p->recipe!=a->recipe&&(rank<p->rank||(rank==p->rank&&
+                (state<book->state[p->recipe]||(state==book->state[p->recipe]&&!q->machine&&recipes[p->recipe].machine)))))
                 p->recipe=i;
             p->rank=min_i(p->rank,rank);
         }
@@ -132,34 +133,38 @@ static void shortage(Game *g,const Recipe *q,int batches,char *s,size_t size){
 
 static void state_text(Game *g,int ri,RecipeState state,int batches,char *s,size_t size){
     const Recipe *q=&recipes[ri];
-    if(g->s.job_count==MAX_TASKS){snprintf(s,size,"Queue full");return;}
+    if(!q->machine&&g->s.job_count==MAX_TASKS){snprintf(s,size,"Queue full");return;}
     switch(state){
     case LOCKED:snprintf(s,size,"Research %s",techs[industry_lock(g,ri)].name);break;
     case UNBUILT:snprintf(s,size,"Build %s",machines[q->machine].name);break;
+    case LINKED:snprintf(s,size,"Dispatch linked");break;
     case OFFLINE:snprintf(s,size,"Station offline");break;
-    case SHORT:case READY:shortage(g,q,batches,s,size);break;
+    case SHORT:case READY:
+        shortage(g,q,batches,s,size);
+        if(q->machine&&!strcmp(s,"Ready"))snprintf(s,size,"Load at machine");
+        break;
     }
-}
-
-static void queued(App *a,Job *job){
-    const Recipe *final=recipes+job->recipe;
-    const Recipe *first=recipes+job->steps[job->step].recipe;
-    char note[160],place[90];
-    if(job->station>=0)snprintf(place,sizeof place,"%s #%d",machines[first->machine].name,job->station+1);
-    else if(first->machine)snprintf(place,sizeof place,"Waiting for %s",machines[first->machine].name);
-    else snprintf(place,sizeof place,"Handwork");
-    snprintf(note,sizeof note,"Queued %d %s  /  %s",job->remaining*final->out.n,name_of(final->out.id),place);
-    industry_report(a,note,CYAN);
-    a->modal=0;
 }
 
 static void direct_order(App *a,int ri,int batches,RecipeState state){
     Game *g=a->g;
-    const char *error=queue_job(g,ri,recipes[ri].out.n*batches);
-    if(!error){queued(a,&g->s.jobs[g->s.job_count-1]);return;}
-    char reason[128];
-    state_text(g,ri,state,batches,reason,sizeof reason);
-    industry_report(a,strcmp(reason,"Ready")?reason:error,GOLD);
+    const Recipe *q=recipes+ri;
+    char note[144];
+    if(q->machine){
+        if(state==LINKED)snprintf(note,sizeof note,"Click a %s and select From inputs for local work.",machines[q->machine].name);
+        else snprintf(note,sizeof note,"Click a %s in the world to load this recipe.",machines[q->machine].name);
+        industry_report(a,note,GOLD);
+        return;
+    }
+    const char *error=queue_handwork(g,ri,q->out.n*batches);
+    if(!error){
+        snprintf(note,sizeof note,"Making %d %s by hand",batches*q->out.n,name_of(q->out.id));
+        industry_report(a,note,CYAN);
+        a->modal=0;
+        return;
+    }
+    state_text(g,ri,state,batches,note,sizeof note);
+    industry_report(a,strcmp(note,"Ready")?note:error,GOLD);
 }
 
 static bool product_card(App *a,Rect r,const Product *p,RecipeState state){
@@ -184,7 +189,7 @@ static bool product_card(App *a,Rect r,const Product *p,RecipeState state){
     }
     fit(c,x,y-10,end-x,REG,16,MUTED,s);
     state_text(g,ri,state,1,status,sizeof status);
-    bool ready=state==READY&&g->s.job_count<MAX_TASKS;
+    bool ready=state==READY&&(q->machine||g->s.job_count<MAX_TASKS);
     Color tint=ready?CYAN:state==LOCKED?MUTED:GOLD;
     disk(c,x+3,y+gap,3,tint);
     end=r.x+r.w-8;
@@ -196,7 +201,7 @@ static bool product_card(App *a,Rect r,const Product *p,RecipeState state){
     fit(c,x+13,y+gap-10,end-x-15,BOLD,15,tint,status);
     if(over(a,r)){
         char inputs[192];industry_recipe_inputs(q,inputs,sizeof inputs);
-        tip(a,name_of(q->out.id),"%s. %s.",inputs,ready?"Shift-click to queue one batch":status);
+        tip(a,name_of(q->out.id),"%s. %s.",inputs,ready&&!q->machine?"Shift-click for one hand batch":status);
     }
     return pressed;
 }
@@ -232,13 +237,12 @@ static bool batch_control(App *a,Rect r,int maximum){
     return old!=a->qty;
 }
 
-// The machine card previews what the dispatcher would reserve right now.
-// Inspect opens the actual site. A manual line still needs a recipe and input.
+// Link to the building plan. The locator highlights a site in the world.
 static bool method_card(App *a,Rect r,Catalog *book,Product *p){
     Canvas *c=&a->screen;
     int ri=a->recipe,k=recipes[ri].machine;
     Stations sites=book->sites[k];
-    int machine=(sites.idle?sites.idle:sites.online?sites.online:sites.first)-1;
+    int machine=sites.first-1;
     bool routes=p->count>1;
     int right=r.x+r.w;
     Rect left={r.x,r.y,r.w-(routes?115:0),r.h};
@@ -251,27 +255,17 @@ static bool method_card(App *a,Rect r,Catalog *book,Product *p){
         snprintf(name,sizeof name,"%s",machines[k].name);
         snprintf(note,sizeof note,"Open Build to see the cost  >");
     }else{
-        snprintf(name,sizeof name,"%s  #%d",machines[k].name,machine+1);
-        snprintf(note,sizeof note,"%s",!sites.online?"Offline   /   Inspect  >":!sites.idle?
-            "Waiting for a free station  >":"Uses pack   /   Inspect  >");
+        snprintf(name,sizeof name,"%s",machines[k].name);
+        if(sites.linked)snprintf(note,sizeof note,"%d local   /   %d Dispatch",sites.local,sites.linked);
+        else snprintf(note,sizeof note,"%d built   /   View building  >",sites.local);
     }
     bool hit=industry_tile(a,left,false);
     if(k)machine_art(c,k,r.x+8,y-19,38,0,0,0,false,0);
     else tool_icon(c,DRILL,r.x+11,y-15,30,GOLD);
     fit(c,r.x+55,y-22,left.w-61,BOLD,18,WHITE,name);
     fit(c,r.x+55,y+1,left.w-61,REG,16,k&&!sites.online?GOLD:CYAN,note);
-    if(k&&over(a,left)){
-        if(machine<0)tip(a,name,"View the building and its cost.");
-        else{
-            Building *b=a->g->s.buildings+machine;
-            tip(a,name,"At %lld, %lld. Craft picks a free station. Inspect to set a recipe and load it yourself.",
-                (long long)b->x,(long long)b->y);
-        }
-    }
-    if(hit&&k){
-        if(machine<0){industry_browse(a,CONSTRUCT,k,1);return true;}
-        return inspect_station(a,machine,ri);
-    }
+    if(k&&over(a,left))tip(a,name,"View the building, its cost and research.");
+    if(hit&&k){industry_browse(a,CONSTRUCT,k,1);return true;}
     if(!routes)return false;
     int prev=p->first,number=1;
     for(int i=p->first;i!=ri;i=book->next[i])number++;
@@ -322,69 +316,6 @@ static void step_rows(App *a,Rect r,const Job *job,int *scroll){
     }
 }
 
-static void review(App *a,Rect r){
-    Industry *ui=a->industry;
-    Game *g=a->g;
-    Job *j=&ui->quote;
-    int bottom=r.y+r.h;
-    Canvas *c=&a->screen;
-    const Recipe *q=recipes+j->recipe;
-    int total=j->remaining*q->out.n;
-    char name[128];
-    snprintf(name,sizeof name,"Make %d %s",total,name_of(q->out.id));
-    fit(c,r.x,r.y,r.w,BOLD,24,WHITE,name);
-    fit(c,r.x,r.y+33,r.w,REG,17,MUTED,"The queue picks stations. Output returns to your pack.");
-    Id ids[ITEM_COUNT];int n=0;
-    for(int i=1;i<ITEM_COUNT;i++)if(j->held[i])ids[n++]=i;
-    text(c,r.x,r.y+68,BOLD,15,GOLD,"TAKEN FROM PACK");
-    right_text(c,r.x+r.w-9,r.y+68,BOLD,15,MUTED,"STORED / COST");
-    int h=min_i((r.h-215)/2,40*n);
-    Rect costs={r.x,r.y+93,r.w,h};
-    Grid bill=industry_grid(a,costs,n,1,37,&ui->quote_scroll,-1);
-    for(int i=bill.first;i<bill.last;i++){
-        Id id=ids[i];
-        Rect row=industry_slot(bill,i);
-        int y=row.y+row.h/2;
-        box(c,row.x,row.y,row.w,row.h,UI_SHEET);
-        icon(c,id,row.x+7,y-13,26);
-        fit(c,row.x+43,y-10,row.w-190,BOLD,17,WHITE,name_of(id));
-        char s[52];int have=inventory(g,id);
-        snprintf(s,sizeof s,"%d / %d",have,j->held[id]);
-        right_text(c,row.x+row.w-10,y-8,MONO,15,have>=j->held[id]?CYAN:RED,s);
-    }
-    int y=costs.y+costs.h+10;
-    int64_t ticks=0;
-    for(int i=0;i<j->count;i++)
-        ticks+=(int64_t)j->steps[i].batches*batch_ticks(g,NULL,j->steps[i].recipe,j->count);
-    textf(c,r.x,y,BOLD,15,BLUE,"PRODUCTION   /   %d %s",j->count,j->count==1?"STEP":"STEPS");
-    snprintf(name,sizeof name,"%.1f s base time",ticks/30.);
-    right_text(c,r.x+r.w-8,y,BOLD,15,MUTED,name);
-    step_rows(a,(Rect){r.x,y+24,r.w,bottom-106-y},j,&ui->step_scroll);
-    int w=(r.w-8)/3;
-    if(button(a,(Rect){r.x,bottom-40,w,40},"Back",WHITE,false)){
-        a->modal=0;ui->until=0;return;
-    }
-    Id full=job_overflow(g,j);
-    if(full)snprintf(name,sizeof name,"Make space for %s in Pack first.",name_of(full));
-    else snprintf(name,sizeof name,"Confirm to pay for the whole order.");
-    industry_message(a,(Rect){r.x,bottom-69,r.w,21},name,full?GOLD:MUTED);
-    if(!action(a,(Rect){r.x+w+8,bottom-40,r.w-w-8,40},"Queue chain",GOLD,!full))return;
-    // Factories keep running while the panel is open. Do not charge a
-    // changed bill even when a different valid plan is now possible.
-    Job now;
-    const char *why=preview_chain(g,j->recipe,total,&now);
-    if(why){industry_report(a,why,GOLD);return;}
-    if(j->count!=now.count||memcmp(j->held,now.held,sizeof j->held)||
-        memcmp(j->steps,now.steps,(size_t)j->count*sizeof j->steps[0])){
-        *j=now;ui->quote_scroll=ui->step_scroll=0;
-        industry_report(a,"Stock changed. Review the updated costs.",GOLD);
-        return;
-    }
-    why=plan_job(g,j->recipe,total);
-    if(why)industry_report(a,why,GOLD);
-    else queued(a,&g->s.jobs[g->s.job_count-1]);
-}
-
 // Keep selection and payment separate here as well. One row is one
 // recipe, including a method's distinct yield, inputs and secondary output.
 static void compare_recipes(App *a,Rect r,Catalog *book){
@@ -396,7 +327,7 @@ static void compare_recipes(App *a,Rect r,Catalog *book){
     char s[192];
     snprintf(s,sizeof s,"%s   /   %d recipes",name_of(id),p->count);
     fit(c,r.x,r.y,r.w,BOLD,24,WHITE,s);
-    fit(c,r.x,r.y+34,r.w,REG,17,MUTED,"Select a method. Shift-click makes one batch.");
+    fit(c,r.x,r.y+34,r.w,REG,17,MUTED,"Shift-click makes one hand batch. Click machines in the world.");
     Grid list=industry_grid(a,(Rect){r.x,r.y+67,r.w,r.h-127},p->count,1,104,&a->filter,-1);
     int ri=p->first;
     for(int i=0;i<list.first;i++)ri=book->next[ri];
@@ -442,11 +373,10 @@ static void recipe_detail(App *a,Rect r,Catalog *book){
     RecipeState state=book->state[ri];
     int k=q->machine,bottom=r.y+r.h;
     Stations sites=book->sites[k];
-    Building *b=sites.idle?g->s.buildings+sites.idle-1:NULL;
     int max_batches=craftable(g,ri);
     if(batch_control(a,(Rect){r.x,bottom-116,r.w,34},max_batches))ui->until=0;
     int total=a->qty*q->out.n;
-    int ticks=batch_ticks(g,b,ri,1);
+    int ticks=batch_ticks(g,NULL,ri,1);
     int pending=order_pending(g,q->out.id);
     char s[144];
     Rect product={r.x,r.y,r.w,55};
@@ -475,12 +405,9 @@ static void recipe_detail(App *a,Rect r,Catalog *book){
     if(industry_cost_rows(a,(Rect){r.x,y,r.w,free_h},bill,count,a->qty))return;
     int help=y+54*count+9;
     if(bottom-126-help>=52){
-        if(k&&sites.first)
-            snprintf(s,sizeof s,"Craft uses a free %s. For a production line, press %s over the machine, set Recipe, then open Load.",
-                     machines[k].name,binding(a,"Scan"));
-        else if(k)snprintf(s,sizeof s,"Open the machine above for building costs. Place it in the world before you queue this recipe.");
-        else if(p->count>1)snprintf(s,sizeof s,"Use the arrows to compare recipes. Click an ingredient for its recipe or its icon for all sources.");
-        else snprintf(s,sizeof s,"Click an ingredient to make it. Click its icon to see where to find it and what else you can make.");
+        if(k)snprintf(s,sizeof s,"Click a %s in the world. Choose %s, load the ingredients and take the output.",
+                      machines[k].name,name_of(q->out.id));
+        else snprintf(s,sizeof s,"Click an ingredient for its recipe or its icon for all sources.");
         int h=bottom-126-help;
         int font=17;
         while(font>14&&wrap(NULL,0,0,r.w-14,REG,font,0,s)>h)font--;
@@ -497,48 +424,36 @@ static void recipe_detail(App *a,Rect r,Catalog *book){
         if(action(a,bar,s,GOLD,true))pick_tech(a,tech);
         industry_message(a,status,ages[tech_tier(tech)],MUTED);return;
     }
-    if(state==UNBUILT||state==OFFLINE){
-        snprintf(s,sizeof s,"%s %s",state==UNBUILT?"Build":"Inspect",machines[k].name);
+    if(k){
+        int w=sites.first?min_i(145,r.w/3):0;
+        if(w&&button(a,(Rect){bar.x+bar.w-w,bar.y,w,bar.h},"Build more",BLUE,false)){
+            industry_browse(a,CONSTRUCT,k,1);return;
+        }
+        if(w)bar.w-=w+7;
+        snprintf(s,sizeof s,"%s %s",sites.first?"Locate":"Build",machines[k].name);
         if(action(a,bar,s,GOLD,true)){
-            if(!sites.first)industry_browse(a,CONSTRUCT,k,1);
-            else inspect_station(a,sites.first-1,ri);
+            if(sites.first)locate_machine(a,ri,a->qty);
+            else industry_browse(a,CONSTRUCT,k,1);
             return;
         }
-        industry_message(a,status,state==UNBUILT?"Place this machine first.":"Check power, pause and room walls.",GOLD);return;
+        if(over(a,bar)&&sites.first)tip(a,s,"Highlight the nearest machine. Click any %s to choose its recipe.",machines[k].name);
+        industry_message(a,status,!sites.first?"Place the machine to use this recipe.":
+            !sites.local?"Select From inputs at a station for local work.":
+            !sites.online?"Check power, pause or room walls.":"Load at the machine. Output stays there.",sites.online?CYAN:GOLD);
+        return;
     }
     bool full=g->s.job_count==MAX_TASKS;
     bool ready=max_batches>=a->qty&&!full;
-    bool maintain=k&&unlocked(g,T_LOGISTICS);
-    int w=maintain?min_i(128,r.w/3):0;
-    Rect start={r.x,bottom-40,r.w-(w?w+8:0),40};
-    if(maintain){
-        Rect schedule={r.x+r.w-w,bottom-40,w,40};
-        if(button(a,schedule,"Maintain",BLUE,false)){pick_order(a,ri,total);return;}
-        if(over(a,schedule))tip(a,"Dispatch","Keep this many units in stock using your stations and supplies.");
-    }
     if(full){
-        if(action(a,start,"View queue",GOLD,true)){show_queue(a,ri);return;}
+        if(action(a,bar,"View queue",GOLD,true)){show_queue(a,ri);return;}
         snprintf(s,sizeof s,"Queue full. Finish or cancel an order.");
-    }else if(ready){
-        snprintf(s,sizeof s,"Craft %d",total);
-        if(action(a,start,s,GOLD,true))direct_order(a,ri,a->qty,state);
-        if(over(a,start))tip(a,"Craft","Pay for %d batches from your pack. Finished products return to the pack.",a->qty);
-        if(free_space(g,q->out.id)<total+pending)
-            snprintf(s,sizeof s,"Low storage. Clear space or build a crate.");
-        else if(k&&!sites.idle)snprintf(s,sizeof s,"Queued work waits for a free %s.",machines[k].name);
-        else snprintf(s,sizeof s,"%d %s available    /    %d per batch",max_batches,max_batches==1?"batch":"batches",q->out.n);
     }else{
-        if(over(a,start))tip(a,"Review chain","Check the full cost of making missing ingredients first. Review is free.");
-        if(action(a,start,"Review chain",CYAN,true)){
-            const char *why=preview_chain(g,ri,total,&ui->quote);
-            if(why){
-                industry_report(a,"Cannot make all parts. Open a missing ingredient.",GOLD);
-                if(g->s.job_count>=MAX_TASKS)industry_report(a,why,GOLD);
-            }else{
-                a->modal=CRAFT_CHAIN;ui->quote_scroll=ui->step_scroll=0;ui->until=0;
-            }
-        }
-        shortage(g,q,a->qty,s,sizeof s);
+        snprintf(s,sizeof s,"Craft %d by hand",total);
+        if(action(a,bar,s,GOLD,ready))direct_order(a,ri,a->qty,state);
+        if(over(a,bar))tip(a,"Handwork","Uses only the listed ingredients. Shift-click a product to make one batch.");
+        if(!ready)shortage(g,q,a->qty,s,sizeof s);
+        else if(free_space(g,q->out.id)<total+pending)snprintf(s,sizeof s,"Low storage. Clear space or build a crate.");
+        else snprintf(s,sizeof s,"%d %s available    /    %d per batch",max_batches,max_batches==1?"batch":"batches",q->out.n);
     }
     industry_message(a,status,s,ready&&free_space(g,q->out.id)>=total+pending?CYAN:GOLD);
 }
@@ -556,7 +471,7 @@ static void queue_panel(App *a,Rect list,Rect detail){
     }
     if(!n){
         industry_empty(a,list,g->s.job_count?"No matching orders":"Your crafting queue is empty.");
-        industry_empty(a,detail,"Select a product and Shift-click to make one batch.");
+        industry_empty(a,detail,"Shift-click a hand recipe to make one batch.");
         return;
     }
     if(selected<0){selected=ids[0];a->filter=0;}
@@ -622,13 +537,23 @@ static void queue_panel(App *a,Rect list,Rect detail){
         textf(c,detail.x+62,method.y+6,BOLD,18,WHITE,"%s #%d",machines[k].name,j->station+1);
         textf(c,detail.x+62,method.y+31,REG,16,CYAN,"%lld, %lld    /    Inspect station  >",(long long)b->x,(long long)b->y);
     }else{
-        snprintf(s,sizeof s,k?"Waiting for a free %s":"%s   /   One order at a time",machines[k].name);
-        panel_box(c,method,UI_SHEET,UI_EDGE);center(c,method,BOLD,18,k?GOLD:WHITE,s);
+        snprintf(s,sizeof s,k?(order_limit(g)?"Find or link %s  >":"Research A moving line  >"):"%s   /   One order at a time",machines[k].name);
+        if(k){
+            if(button(a,method,s,GOLD,false)){
+                if(order_limit(g))locate_dispatch(a,k);
+                else pick_tech(a,T_LOGISTICS);
+                return;
+            }
+            if(over(a,method))tip(a,machines[k].name,"Orders wait for a free, linked machine. Click an empty machine and choose Dispatch.");
+        }else{
+            panel_box(c,method,UI_SHEET,UI_EDGE);center(c,method,BOLD,18,WHITE,s);
+        }
     }
     int y=detail.y+144;
     text(c,detail.x,y,BOLD,15,MUTED,"REMAINING STEPS");
     step_rows(a,(Rect){detail.x,y+24,detail.w,detail.h-250},j,&a->filter);
-    industry_message(a,(Rect){detail.x,detail.y+detail.h-68,detail.w,22},"Finished products return to your pack.",CYAN);
+    industry_message(a,(Rect){detail.x,detail.y+detail.h-68,detail.w,22},
+        k&&j->station<0?"Cancel to return unused materials and parts.":"Finished products return to your pack.",CYAN);
     if(button(a,(Rect){detail.x,detail.y+detail.h-40,detail.w,40},"View recipe",BLUE,false))
         industry_browse(a,FABRICATE,j->recipe,1);
 }
@@ -653,7 +578,7 @@ void crafting_panel(App *a,Rect list,Rect detail,bool reveal){
     right_text(c,list.x+list.w-8,list.y-81,MONO,17,MUTED,count);
     if(!book.count){
         ui->card_count=0;
-        industry_empty(a,list,a->tab==2?"Nothing ready. Check All for missing parts.":"No matching products. Try another search or filter.");
+        industry_empty(a,list,a->tab==2?"No hand batches ready. Check All for machine recipes.":"No matching products. Try another search or filter.");
         industry_empty(a,detail,"Select a product to see its recipe.");
         if(ui->until>a->time)industry_message(a,(Rect){detail.x,detail.y+detail.h-27,detail.w,22},"",CYAN);
         return;
@@ -668,7 +593,7 @@ void crafting_panel(App *a,Rect list,Rect detail,bool reveal){
         select_recipe(a,book.by_id[book.ids[pos]].recipe);
     }
     text(c,list.x,list.y,BOLD,15,MUTED,"PRODUCTS");
-    right_text(c,list.x+list.w-6,list.y,BOLD,15,CYAN,"Shift-click or Shift+Enter    /    Craft 1 batch");
+    right_text(c,list.x+list.w-6,list.y,BOLD,15,CYAN,"Shift-click or Shift+Enter    /    By hand only");
     list.y+=26;list.h-=26;
     int previous=-1;
     if(a->in.shift_click)for(int i=0;i<ui->card_count;i++){
@@ -695,7 +620,6 @@ void crafting_panel(App *a,Rect list,Rect detail,bool reveal){
         quick=a->recipe;a->in.consumed=true;
     }
     if(quick>=0)direct_order(a,quick,1,book.state[quick]);
-    if(a->modal==CRAFT_CHAIN)review(a,detail);
-    else if(a->modal==CRAFT_COMPARE)compare_recipes(a,detail,&book);
+    if(a->modal==CRAFT_COMPARE)compare_recipes(a,detail,&book);
     else recipe_detail(a,detail,&book);
 }

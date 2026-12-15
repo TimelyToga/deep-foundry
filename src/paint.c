@@ -507,10 +507,20 @@ static void draw_sites(App *a,Canvas *c,Pos begin,Pos end){
             shade(c,u,v,TILE,TILE,0x12273d,156);border(c,u,v,TILE,TILE,0x6696a8);
         }else if(b->disabled)shade(c,u,v,TILE,TILE,0x070d1a,130);
         else if(b->status==NO_POWER||b->status==OVERHEAT||b->status==NEED_ROOM){
-            if(g->w.tick%40<27){
+            if(a->prefs.reduced||g->w.tick%40<27){
                 box(c,u+6,v-6,5,5,0x361d37);
                 box(c,u+8,v-6,1,3,RED);px(c,u+8,v-2,RED);
             }
+        }
+        if(!b->ghost&&b->recipe==STATION_DISPATCH){
+            // A tiny pair of rails distinguishes linked processors at a glance.
+            box(c,u+10,v,6,5,0x091b31);
+            box(c,u+11,v+1,4,1,CYAN);box(c,u+11,v+3,4,1,CYAN);
+        }else if((b->status!=WORKING||a->in.alt)&&station_ready(b)){
+            // Persistent finished goods marker. No pulse on fast belt lines.
+            box(c,u+9,v,7,6,0x0b232d);
+            Color co=b->status==FULL?GOLD:CYAN;
+            line(c,u+10,v+2,u+12,v+4,co);line(c,u+12,v+4,u+15,v+1,co);
         }
         if((a->in.alt||a->overlay==ELECTRIC)&&(b->kind==B_SWITCH||b->kind==B_SENSOR)){
             int d=b->dir^2;

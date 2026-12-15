@@ -1,5 +1,7 @@
 # A paid mainframe and one deep mining station
 
+These measurements predate the station controls in 1.17. See the [current journey](journey.md) for the new route and [link processors](crafting.md#link-a-station-when-you-need-it) before running a program.
+
 On seed 2177, the `program` pilot reached the first heliostat **19.29 simulated minutes sooner** than the [bench pilot](journey.md). It placed 20 fewer manual fabrication orders and made 294 fewer drill strokes. The deep station let the robot skip the last shaft. Its maximum depth fell from 2,002 cells to 1,421.
 
 Both pilots started with 32 wood and received no grants. Each paid for 63 studies, eight Hub repairs, six orbital modules, eight Crown sections, four ships and four world restorations. The [stars run](stars.md) continues the bench route after the Crown. Times include all mining, crafting, travel and waits at 30 ticks per second.

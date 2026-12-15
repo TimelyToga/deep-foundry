@@ -12,6 +12,7 @@ int test_jobs(void);
 int test_sim(void);
 int test_casting(void);
 int test_labs(void);
+int test_process_labs(void);
 int test_circuit(void);
 int test_annex(void);
 int test_workshop(void);
@@ -66,7 +67,7 @@ int main(int argc,char **argv){
     if(argc>1&&!strcmp(argv[1],"--balance"))return report_balance();
     if(argc>1&&!strcmp(argv[1],"Journey"))return test_journey();
     struct {const char *name;int(*run)(void);} suites[]={
-        {"Terrain",test_terrain},{"Lands",test_lands},{"Nursery",test_nursery},{"Dawn",test_dawn},{"Helios",test_helios},{"Belt",test_belt_world},{"Crown",test_crown},{"Starport",test_starport},{"Lift",test_lift},{"Convoy",test_convoy},{"Yard",test_yard},{"Probe",test_probe},{"Service",test_service},{"Power",test_gridwatch},{"Boreline",test_boreline},{"Freight",test_freight},{"FuelGuard",test_fuel_guard},{"Studies",test_studies},{"Armada",test_armada},{"Routes",test_routes},{"Matter",test_sim},{"Casting",test_casting},{"Experiments",test_labs},
+        {"Terrain",test_terrain},{"Lands",test_lands},{"Nursery",test_nursery},{"Dawn",test_dawn},{"Helios",test_helios},{"Belt",test_belt_world},{"Crown",test_crown},{"Starport",test_starport},{"Lift",test_lift},{"Convoy",test_convoy},{"Yard",test_yard},{"Probe",test_probe},{"Service",test_service},{"Power",test_gridwatch},{"Boreline",test_boreline},{"Freight",test_freight},{"FuelGuard",test_fuel_guard},{"Studies",test_studies},{"Armada",test_armada},{"Routes",test_routes},{"Matter",test_sim},{"Casting",test_casting},{"Experiments",test_labs},{"ProductionTrials",test_process_labs},
         {"Circuits",test_circuit},{"Kinetics",test_kinetics},{"Pistons",test_piston_labs},{"Sorters",test_sorter_labs},{"Looms",test_loom_labs},{"Annex",test_annex},{"Workshop",test_workshop},{"Bridge",test_bridge},{"Supplies",test_procure},{"Sourcing",test_sourcing},{"Bench",test_bench_order},
         {"Manufacturing",test_jobs},{"Logistics",test_factory},{"Refuel",test_refuel},{"Outposts",test_outpost},
         {"Settlement",test_settlement},{"Foundry",test_foundry},{"Ground",test_ground},{"Jam",test_jam},{"Dispatch",test_dispatch},

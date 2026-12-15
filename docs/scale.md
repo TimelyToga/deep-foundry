@@ -35,6 +35,22 @@ Maximum mode also measures elapsed wall time. It reports the first tick, the fir
 
 The warm daylight sample skips the first 30 ticks of each noon period to allow two solar scan cycles. It covers 196 ticks. Compare its median, 95th percentile and peak with the 33.33 ms budget. The overall count of ticks over budget includes startup, night and recovery.
 
+## Starfall 1.17.0 on an Apple M1 Max
+
+A clean build of the C game with eight parallel jobs took 3.46 seconds. Recompiling `src/game.c` and linking took 0.48 seconds. These times include Make. They exclude the optional soundtrack render, tests and app packaging.
+
+In the 65,536-site Industrial test, 3,276 lines delivered 1,375,920 wire. All 280 ticks finished within 33.33 ms. The 196 warm daylight ticks took 2.95 ms at the median, 3.97 ms at the 95th percentile and 4.18 ms at the peak. The first tick took 14.85 ms. The background save paused the simulation for 13.66 ms and finished in 95.65 ms.
+
+The installed app also ran `--size 2304x1440 --bench`. These samples include CPU rendering and one simulation tick per frame. They exclude audio and display presentation. Each scene runs separately for 180 measured frames.
+
+| Scene | Mean | 95th percentile |
+| --- | ---: | ---: |
+| Landing site | 2.56 ms | 2.77 ms |
+| 65,536 sites with simplified conveyor lines | 3.01 ms | 4.19 ms |
+| Craft open over the same factory | 4.70 ms | 5.87 ms |
+| Routes screen with 49,152 drones | 4.60 ms | 6.04 ms |
+| Routes screen with 98,304 drones | 5.24 ms | 6.49 ms |
+
 ## Starfall 1.15.1 on an Apple M1 Max
 
 A clean build with eight parallel jobs took 3.82 seconds. Recompiling `src/game.c` and linking the executable took 0.52 seconds. Both measurements include Make and exclude packaging and tests.

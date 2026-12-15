@@ -139,6 +139,7 @@ const char *studies_status(Game *g){
     if(p->study_mine&&g->study_hold)return g->study_hold;
     switch(g->study_status){
     case D_RUNNING:return "Preparing parts";
+    case D_LINK:return "Select Dispatch on a machine";
     case D_BUSY:return "Waiting for a free station";
     case D_STATION:return "Build the missing station";
     case D_FUEL:return p->tech[T_NETWORK]?"Need spare cell packs":"Need steam for freight";

@@ -20,7 +20,7 @@ endif
 SOURCES := $(sort $(wildcard src/*.c))
 OBJS := $(patsubst src/%.c,$(OUT)/%.o,$(SOURCES))
 CHECKS := $(patsubst tests/%.c,$(OUT)/test-%.o,$(wildcard tests/*.c))
-ENGINE := $(addprefix $(OUT)/,world.o terrain.o matter.o game.o sim.o catalog.o factory.o production.o dispatch.o save.o sound.o labs.o relay.o drones.o circuit.o annex.o workshop.o belt_world.o procure.o crown.o fieldwork.o port.o helios.o lift.o convoy.o sourcing.o mining_plan.o outpost.o solar.o landmark.o contracts.o lands.o pelagos.o nix.o viridia.o pyra.o nursery.o dawn.o probe.o studies.o boreline.o freight.o service.o gridwatch.o piston_labs.o sorter_labs.o loom_labs.o)
+ENGINE := $(addprefix $(OUT)/,world.o terrain.o matter.o game.o sim.o catalog.o factory.o production.o dispatch.o save.o sound.o labs.o process_labs.o relay.o drones.o circuit.o annex.o workshop.o belt_world.o procure.o crown.o fieldwork.o port.o helios.o lift.o convoy.o sourcing.o mining_plan.o outpost.o solar.o landmark.o contracts.o lands.o pelagos.o nix.o viridia.o pyra.o nursery.o dawn.o probe.o studies.o boreline.o freight.o service.o gridwatch.o piston_labs.o sorter_labs.o loom_labs.o)
 BINARY := $(OUT)/timtech
 APP := $(OUT)/TimTech.app
 .DEFAULT_GOAL := all
@@ -77,6 +77,8 @@ app: all
 	cp -R assets/fonts "$(APP)/Contents/Resources/assets/"
 	cp assets/sprites/robot.png assets/sprites/laboratory.png "$(APP)/Contents/Resources/assets/sprites/"
 	cp assets/TimTech.icns "$(APP)/Contents/Resources/"
+	@if test -f assets/music/01.wav; then mkdir -p "$(APP)/Contents/Resources/assets/music"; \
+	    cp assets/music/0[1-5].wav "$(APP)/Contents/Resources/assets/music/"; fi
 	codesign --force --sign - "$(APP)"
 
 verify: all test
@@ -105,3 +107,14 @@ icon: $(OUT)/app-icon
 
 $(OUT)/app-icon: tools/app-icon.c $(OUT)/draw.o $(OUT)/sprites.o $(ENGINE)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LINKFLAGS) $^ $(LDLIBS) -o $@
+
+# Optional recorded score. The default synth and normal builds need no encoder.
+.PHONY: music check-music
+SCORE_DIR ?= $(OUT)/score-options
+music:
+	bash tools/score_options/pack.sh "$(SCORE_DIR)"
+check-music: $(OUT)/check-music
+	$(OUT)/check-music assets
+$(OUT)/check-music: tools/score_options/check.c src/sound.c src/sound.h
+	@mkdir -p $(OUT)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LINKFLAGS) $< $(LDLIBS) -o $@

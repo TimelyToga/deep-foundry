@@ -85,7 +85,7 @@ static void itinerary(App *a,Rect r){
             p->won?"Launch your first satellite in the shipyard":"Finish the Hub and launch one satellite";
         if(button(a,(Rect){x,y,w,41},label,GOLD,false)){
             if(g->w.terrain!=PLANET)return;
-            if(p->won)a->sub=0;else open_panel(a,GUIDE);
+            if(p->won)a->sub=0;else hub_log(a);
         }
         return;
     }

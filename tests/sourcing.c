@@ -42,9 +42,9 @@ static bool drone_quote(Game *g){
 
     // Three assembler batches are ready. The foundry needs two extra chips.
     g->s.used=3;
-    g->s.buildings[0]=(Building){.kind=B_ASSEMBLER,.fraction=100};
-    g->s.buildings[1]=(Building){.kind=B_ARC,.fraction=100};
-    g->s.buildings[2]=(Building){.kind=B_CHIP,.fraction=100,.disabled=true};
+    g->s.buildings[0]=(Building){.recipe=STATION_DISPATCH,.kind=B_ASSEMBLER,.fraction=100};
+    g->s.buildings[1]=(Building){.recipe=-1,.kind=B_ARC,.fraction=100};
+    g->s.buildings[2]=(Building){.recipe=-1,.kind=B_CHIP,.fraction=100,.disabled=true};
     p->amount[P_ARM]=6;p->amount[P_ARRAY]=3;p->amount[P_CORE]=3;p->amount[M_STEAM]=9;
     p->amount[P_WAFER]=3;p->amount[P_CIRCUIT]=2;p->amount[M_ELECTRUM]=2;p->amount[M_GRAPHITE]=1;
     CHECK(!order_set(g,small,24));
@@ -90,7 +90,7 @@ static bool stock_quote(Game *g){
     int gravel=station_recipe(M_GRAVEL,5),sand=station_recipe(M_SAND,6);
     CHECK(gravel>=0&&sand>=0);
     g->s.used=g->placed[B_CRUSHER]=1;
-    g->s.buildings[0]=(Building){.kind=B_CRUSHER,.fraction=100};
+    g->s.buildings[0]=(Building){.recipe=STATION_DISPATCH,.kind=B_CRUSHER,.fraction=100};
     p->amount[M_STONE]=5;
     CHECK(!queue_job(g,gravel,5));
     // Count both outputs. The remaining six sand use the five incoming
@@ -117,7 +117,7 @@ static bool stock_quote(Game *g){
     CHECK(order_bill(g,packs,32,&b)&&shortfall(g,&b,P_BATTERY)==2);
     sourcing(g,&b,&s);
     CHECK(s.count==1&&missing(&s,P_BATTERY)==2);
-    g->s.buildings[g->s.used++]=(Building){.kind=B_ASSEMBLER,.fraction=100};
+    g->s.buildings[g->s.used++]=(Building){.recipe=STATION_DISPATCH,.kind=B_ASSEMBLER,.fraction=100};
     p->amount[P_RADIATOR]=1;p->amount[M_CO]=2;p->amount[M_STEAM]=2;
     CHECK(order_bill(g,cores,5,&b));
     sourcing(g,&b,&s);
@@ -130,14 +130,24 @@ static bool stock_quote(Game *g){
     // boiler, even though the final product must use the refinery.
     start(g,3);
     g->s.used=2;
-    g->s.buildings[0]=(Building){.kind=B_REFINERY,.fraction=100};
-    g->s.buildings[1]=(Building){.kind=B_BOILER,.fraction=100};
+    g->s.buildings[0]=(Building){.recipe=STATION_DISPATCH,.kind=B_REFINERY,.fraction=100};
+    g->s.buildings[1]=(Building){.recipe=STATION_DISPATCH,.kind=B_BOILER,.fraction=100};
     int steam=station_recipe(M_STEAM,48);
     CHECK(order_bill(g,steam,48,&b));
     sourcing(g,&b,&s);
     CHECK(!s.partial&&s.count==3&&missing(&s,M_WATER)==28&&missing(&s,M_OIL)==8&&missing(&s,M_COAL)==1);
     for(int i=0;i<s.count;i++)p->amount[s.rows[i].id]=s.rows[i].missing;
-    CHECK(can_plan(g,steam,48));
+    CHECK(can_plan(g,steam,48)&&!s.links);
+    p->tech[T_DRONES]=true;
+    g->s.buildings[1].recipe=STATION_INPUTS;
+    CHECK(order_bill(g,steam,48,&b)&&b.online[B_BOILER]&&!b.linked[B_BOILER]);
+    sourcing(g,&b,&s);
+    CHECK(!can_plan(g,steam,48)&&s.link_machine==B_BOILER&&s.links==1);
+    CHECK(!s.count); // All raw ingredients are already present.
+    g->s.buildings[1].recipe=STATION_DISPATCH;
+    CHECK(order_bill(g,steam,48,&b));
+    sourcing(g,&b,&s);
+    CHECK(!s.count&&!s.links&&can_plan(g,steam,48));
     return true;
 }
 
@@ -228,7 +238,7 @@ static bool mining(Game *g){
     CHECK(r.missing==10&&r.incoming==10);
     g->s.used=g->placed[B_DEPOT]=1;
     Building *dock=&g->s.buildings[0];
-    *dock=(Building){.kind=B_DEPOT,.fraction=100};
+    *dock=(Building){.recipe=-1,.kind=B_DEPOT,.fraction=100};
     CHECK(stock_add(dock,M_COAL,2)==2);
     sourcing(g,&b,&s);
     CHECK(s.rows[0].missing==8&&s.rows[0].incoming==12);
@@ -251,6 +261,27 @@ static bool mining(Game *g){
     p->wings[3].goal=100;
     sourcing(g,&b,&s);
     CHECK(s.count==1&&!s.rows[0].missing&&s.rows[0].incoming==20);
+    return true;
+}
+
+static bool orchard(Game *g){
+    start(g,7);
+    SupplyBill bill={0};
+    Sourcing source;
+    bill.need[M_SEED]=4;bill.need[M_WATER]=4;
+    bill.online[B_WASHER]=bill.linked[B_WASHER]=true;
+    Progress *p=&g->s.p;
+    // A hand batch is affordable. A staffed line should still quote the
+    // sluice and leave four additional water for the Sky Orchard itself.
+    p->amount[M_LEAF]=4;p->amount[M_SOIL]=1;p->amount[M_WATER]=4;
+    sourcing(g,&bill,&source);
+    CHECK(source.count==1&&find(&source,M_SEED)&&find(&source,M_SEED)->kind==SRC_HAND);
+    p->auto_supply=1;
+    sourcing(g,&bill,&source);
+    CHECK(!source.partial&&!source.links&&source.count==3&&!find(&source,M_SEED));
+    CHECK(missing(&source,M_MOSS)==2&&missing(&source,M_SOIL)==1&&missing(&source,M_WATER)==2);
+    for(int i=0;i<source.count;i++)CHECK(source.rows[i].kind==SRC_MINE&&source.rows[i].drone);
+    CHECK(p->amount[M_LEAF]==4&&p->amount[M_SOIL]==1&&p->amount[M_WATER]==4);
     return true;
 }
 
@@ -405,7 +436,7 @@ static bool forecast(Game *g){
     // Paid smelting releases four bars. The ore it holds is already gone.
     p->tech[T_LOGISTICS]=true;
     g->s.used=g->placed[B_SMELTER]=1;
-    g->s.buildings[0]=(Building){.kind=B_SMELTER,.fraction=100};
+    g->s.buildings[0]=(Building){.recipe=STATION_DISPATCH,.kind=B_SMELTER,.fraction=100};
     p->amount[M_CHAR]=1;
     int recipe=recipe_for(g,M_FE,false);
     CHECK(recipe>=0&&!queue_job(g,recipe,4)&&inventory(g,M_FE_ORE)==3);
@@ -452,7 +483,7 @@ static bool forecast(Game *g){
 int test_sourcing(void){
     Game *g=calloc(1,sizeof *g);
     bool ok=g&&drone_quote(g)&&stock_quote(g)&&batch(g)&&reserves(g)&&mining(g)&&
-        routes(g)&&live(g)&&campaign(g)&&forecast(g);
+        routes(g)&&orchard(g)&&live(g)&&campaign(g)&&forecast(g);
     if(g)game_free(g);
     free(g);
     return !ok;

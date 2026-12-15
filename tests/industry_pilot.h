@@ -2,6 +2,19 @@
 #include "boreline.h"
 #include "freight.h"
 
+// Pack the rig before descending. Its pumps and pistons must be made at
+// the workshop. A quote at a remote seam cannot operate those machines.
+static bool pack_rig(Trip *t) {
+    Game *g = t->g;
+    BorePlan q;
+    bore_plan_options(g, M_AU_ORE, 1, false, &q);
+    for (int i = 0; i < COUNT(q.parts); ++i) {
+        Stack s = q.parts[i];
+        if (s.n) CHECK(craft(t, s.id, s.n), "pack %s", name_of(s.id));
+    }
+    return craft(t, M_STEAM, 32);
+}
+
 // Replace the four gold strokes with a working line. The pilot knows the
 // seam, but the player-facing survey picks the actual three tiles.
 static bool gold_line(Trip *t) {
@@ -11,18 +24,14 @@ static bool gold_line(Trip *t) {
     p->reserve_steam = 8;
     ++t->setup;
     int jobs = t->jobs;
-    CHECK(craft(t, M_STEAM, 32), "steam for gold line");
+    CHECK(inventory(g,M_STEAM) >= 32, "steam for gold line");
     BorePlan q;
     t->setup += 2; // Select native gold and Wide.
     bore_plan_options(g, M_AU_ORE, 1, false, &q);
     CHECK(q.ore >= 70 && q.dig <= 4, "gold quote %d ore, %d clearance steam", q.ore, q.dig);
     SupplyBill bill;
-    BenchOrder set;
     bore_bill(g, &q, &bill);
-    CHECK(q.blocked && bill.need[P_PLATE] == 2 && whole_set(t, &bill, &set) &&
-              manual_job(t, &bill, &set, NULL, 0, 0),
-          "gold line parts");
-    bore_plan_options(g, M_AU_ORE, 1, false, &q);
+    CHECK(bill.need[P_PLATE] == 2 && t->jobs == jobs, "packed wide rig");
     CHECK(!q.blocked && q.dig <= 4 && q.ore >= 70 && q.fuel * BORE_CUTS >= q.ore,
           "gold line %d ore, %d fuel, %d dig, %d steam, %s", q.ore, q.fuel, q.dig, inventory(g, M_STEAM),
           q.blocked ? q.blocked : "short quote");

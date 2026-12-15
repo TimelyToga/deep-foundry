@@ -443,6 +443,7 @@ static void galaxy(World *w){
 
 const char *lab_title(int index){
     if(index<0||index>=LAB_COUNT)return "Sandbox";
+    if(index>=FIRST_PROCESS)return processes[index-FIRST_PROCESS].name;
     if(index>=37)return loom_names[index-37];
     if(index>=34)return sorter_names[index-34];
     if(index>=30)return piston_names[index-30];
@@ -452,6 +453,7 @@ const char *lab_title(int index){
 }
 const char *lab_note(int index){
     if(index<0||index>=LAB_COUNT)return "";
+    if(index>=FIRST_PROCESS)return processes[index-FIRST_PROCESS].task;
     if(index>=37)return loom_hints[index-37];
     if(index>=34)return sorter_hints[index-34];
     if(index>=30)return piston_hints[index-30];
@@ -467,6 +469,7 @@ int lab_terrain(int index){
 }
 Id lab_brush(int index){
     if(index<0||index>=LAB_COUNT)return M_SAND;
+    if(index>=FIRST_PROCESS)return processes[index-FIRST_PROCESS].brush;
     if(index>=37)return loom_materials[index-37];
     if(index>=34)return sorter_materials[index-34];
     if(index>=30)return piston_materials[index-30];
@@ -476,6 +479,7 @@ Id lab_brush(int index){
 }
 void lab(Game *g,int index){
     if(!g||index<0||index>=LAB_COUNT)return;
+    if(index>=FIRST_PROCESS){process_lab(g,index-FIRST_PROCESS);return;}
     if(index>=37){loom_lab(g,index-37);return;}
     if(index>=34){sorter_lab(g,index-34);return;}
     if(index>=30){piston_lab(g,index-30);return;}

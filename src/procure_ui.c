@@ -9,7 +9,7 @@
 
 static const char *supply_states[]={"Checking","Gather or handcraft","Stocked","Ordered","Queue or station busy",
     "Station required","Check inputs and reserves","Need a spare cell pack","Need a steam assembler",
-    "Make room in Pack","Check station power"};
+    "Make room in Pack","Check station power","Link station to Dispatch"};
 
 static void open_bench(App *a){
     a->modal=1;
@@ -70,7 +70,7 @@ void bench_panel(App *a,Rect area,const SupplyBill *bill){
     const char *why=bench_preview(g,bill,&q);
     int x=area.x,y=area.y,w=area.w,bottom=y+area.h;
     machine_art(c,B_LAB,x+4,y+4,52,0,0,a->time,false,0);
-    text(c,x+70,y,BOLD,26,WHITE,"Research bench   /   Craft set");
+    text(c,x+70,y,BOLD,26,WHITE,"Research bench   /   Handwork");
     char line[160];
     snprintf(line,sizeof line,"One queue slot    /    %d of %d missing products    /    %d steps    /    %d batches",
              q.stacks,q.short_stacks,q.job.count,q.batches);
@@ -89,9 +89,9 @@ void bench_panel(App *a,Rect area,const SupplyBill *bill){
     }
     fit(c,x+16,bottom-72,w-373,BOLD,20,why?GOLD:CYAN,why?why:line);
     const char *note=q.blocked?"Make room in your pack or build a crate.":!q.job.count?
-        "The bench uses available stock and working stations.":q.stacks<q.short_stacks?
+        "Choose a machine in the world for the remaining recipes.":q.stacks<q.short_stacks?
         "Only the products listed above will be made. Check Inputs for the rest.":
-        "Up to 999 per product. Station upgrades, power and other work affect the time.";
+        "Only hand recipes use this queue. Machine ingredients must already be in your pack.";
     fit(c,x+16,bottom-42,w-373,REG,17,MUTED,note);
     Rect source={x+w-344,bottom-64,145,41},buy={x+w-189,bottom-64,173,41};
     if(button(a,source,q.blocked?"View item":a->panel==DISPATCHER?"Review line":"View inputs",BLUE,false)){
@@ -100,12 +100,12 @@ void bench_panel(App *a,Rect area,const SupplyBill *bill){
         else{a->modal=0;a->focus=1;a->scroll=a->detail=0;}
         return;
     }
-    if(action(a,buy,"Queue set",GOLD,!why&&a->bench_review.count)){
+    if(action(a,buy,"Make by hand",GOLD,!why&&a->bench_review.count)){
         const char *error=bench_queue(g,bill,&a->bench_review);
         if(error)notice(g,GOLD,"%s",error);
         else a->modal=0;
     }
-    if(over(a,buy))tip(a,"Craft set","One prepaid job. Power, machine time and handwork apply to each recipe. Cancel in the queue to recover unused ingredients.");
+    if(over(a,buy))tip(a,"Handwork","Make these items by hand. Cancel in Queue to recover unused ingredients.");
     a->bench_review=q.job;
 }
 
@@ -176,8 +176,8 @@ static void automatic(App *a,Rect r,const SupplyBill *bill,int shortages){
     fit(c,x,y+29,w-336,REG,17,MUTED,info);
     Rect link={x+w-319,y+4,142,40},switcher={x+w-169,y+4,169,40};
     bool bench=!on&&shortages&&g->placed[B_LAB];
-    if(bench&&over(a,link))tip(a,"Craft set","Review a single order for missing parts. The bench uses your available materials and station time.");
-    if(bench?action(a,link,"Craft set",GOLD,true):
+    if(bench&&over(a,link))tip(a,"Handwork","Review parts you can make by hand from your pack.");
+    if(bench?action(a,link,"Handwork",GOLD,true):
        button(a,link,go==CONSTRUCT?"Assembler":go==PACK?"Cell pack":go==STATION?"Open station":"View queue",go==STATION?GOLD:BLUE,false)){
         if(bench){open_bench(a);return;}
         if(go==STATION){open_panel(a,STATION);a->selected=jam;}
@@ -253,6 +253,7 @@ static int route(Game *g,const SupplyBill *bill,Id id){
         int rank=0;
         if(!r->machine||bill->online[r->machine])rank=2+afford(g,r->in,COUNT(r->in),1);
         else if(g->placed[r->machine])rank=1;
+        if(supply_automated(g,bill)&&bill->linked[r->machine])rank+=3;
         if(rank>score){best=i;score=rank;}
     }
     return best;
@@ -282,7 +283,12 @@ static void detail(App *a,Rect r,const SupplyBill *bill){
         batches=bound((missing+q->out.n-1)/q->out.n,1,BATCH);
         Rect station={x,y+102,w,36};
         if(k){
-            if(button(a,station,machines[k].name,bill->online[k]?CYAN:GOLD,false)){pick_building(a,k);return;}
+            bool link=supply_automated(g,bill)&&!bill->linked[k];
+            if(button(a,station,machines[k].name,bill->online[k]&&!link?CYAN:GOLD,false)){
+                if(link)locate_dispatch(a,k);
+                else locate_machine(a,ri,batches);
+                return;
+            }
             machine_art(c,k,x+8,y+107,26,0,0,a->time,false,0);
         }else if(id<MAT_COUNT){
             if(button(a,station,"Survey and mark a site",CYAN,false)){open_panel(a,SURVEY);return;}
@@ -295,7 +301,8 @@ static void detail(App *a,Rect r,const SupplyBill *bill){
         }
         const char *hint=!k?(id<MAT_COUNT?"Craft by hand or gather in the field.":"Craft by hand in Fabrication."):
             !g->placed[k]?"Build this station first.":!bill->online[k]?"Enable and power this station.":
-            !afford(g,q->in,COUNT(q->in),1)?"Check inputs or use Review chain.":"One batch can use stored ingredients.";
+            supply_automated(g,bill)&&!bill->linked[k]?"Click an empty machine and choose Dispatch.":
+            !afford(g,q->in,COUNT(q->in),1)?"Open an ingredient to trace its sources.":"One batch can use stored ingredients.";
         if(id==P_PLATE&&bill->locked_plates){
             snprintf(s,sizeof s,"%d upgrade plates require a later age.",bill->locked_plates);hint=s;
         }
@@ -304,14 +311,14 @@ static void detail(App *a,Rect r,const SupplyBill *bill){
         "Gather this material or check Sources for other ways to obtain it.":
         "No unlocked recipe. Open Sources to check the research requirements.");
     int half=(w-9)/2;
-    if(button(a,(Rect){x,bottom-41,half,41},id<MAT_COUNT?"Track in guide":"Track item",BLUE,false)){
-        g->s.target_item=id;open_panel(a,GUIDE);return;
+    if(button(a,(Rect){x,bottom-41,half,41},id<MAT_COUNT?"Track on HUD":"Track item",BLUE,false)){
+        g->s.target_item=id;open_panel(a,CLOSED);return;
     }
     Rect next={x+half+9,bottom-41,w-half-9,41};
     if(ri>=0){
         snprintf(s,sizeof s,"Recipe  /  %d units",batches*recipes[ri].out.n);
         if(action(a,next,s,GOLD,true)){pick_recipe(a,ri);a->qty=batches;return;}
-        if(over(a,next))tip(a,"Fabrication","Open %d batches in Fabrication. Adjust the quantity before confirming Craft or Review chain.",batches);
+        if(over(a,next))tip(a,"Fabrication","Inspect %d batches and locate the required machine or craft by hand.",batches);
     }else if(id<MAT_COUNT){
         if(action(a,next,"Survey",GOLD,true))open_panel(a,SURVEY);
     }else if(action(a,next,"View research",GOLD,true)){
@@ -374,7 +381,7 @@ void prepare_manifest(App *a,int kind,int id){
 static void destination(App *a,int kind,int id){
     switch(kind){
     case MAN_STUDY:pick_tech(a,id);break;
-    case MAN_HUB:open_panel(a,GUIDE);a->age=id;break;
+    case MAN_HUB:hub_log(a);a->age=id;break;
     case MAN_MODULE:open_panel(a,ORBIT);a->tab=id;break;
     case MAN_CROWN:crown_view(a,id);break;
     case MAN_SHIP:port_view(a,id);break;
@@ -407,8 +414,8 @@ static void order_bar(App *a,Rect r,int kind,int id,int missing,bool ready){
         label="In stock";
     }else if(!unlocked){
         snprintf(headline,sizeof headline,"%s",missing&&g->placed[B_LAB]?"Make a set from available materials":"Select a part to find its recipe or source");
-        snprintf(info,sizeof info,"%s",g->placed[B_LAB]?"Craft set shows the cost before you pay. Remote construction unlocks automatic orders.":
-            "Build a research bench to prepare multiple parts in one job.");
+        snprintf(info,sizeof info,"%s",g->placed[B_LAB]?"Handwork shows the cost before you pay. Remote construction unlocks automatic orders.":
+            "Build a research bench to group hand recipes.");
         label="Unlock auto orders";
     }else if(on){
         int ri=g->manifest_recipe;
@@ -422,6 +429,8 @@ static void order_bar(App *a,Rect r,int kind,int id,int missing,bool ready){
         if(p->manifest_mine)snprintf(info,sizeof info,"Mining on    /    %s    /    %d spare packs",
                 g->mining_hold?g->mining_hold:p->manifest_mine==2?"128 minimum on land":"Estimated shortages",
                 automation_stock(g,P_BATTERY));
+        if(g->manifest_status==D_LINK&&ri>=0)
+            snprintf(info,sizeof info,"Click %s and select Dispatch.",machines[recipes[ri].machine].name);
         col=missing&&g->manifest_status!=D_RUNNING?GOLD:CYAN;
     }else if(!missing){
         snprintf(headline,sizeof headline,"Waiting for queued parts");
@@ -434,9 +443,9 @@ static void order_bar(App *a,Rect r,int kind,int id,int missing,bool ready){
     bool assembler=on&&!replace&&missing&&g->manifest_status==D_ASSEMBLER;
     bool fuel=on&&!replace&&missing&&g->manifest_status==D_FUEL;
     bool bench=!on&&!replace&&missing&&g->placed[B_LAB];
-    if(bench&&over(a,queue))tip(a,"Craft set","Schedule one paid batch. The bench keeps your completed delivery items separate.");
-    if(bench&&!unlocked?action(a,queue,"Craft set",GOLD,true):
-       button(a,queue,bench?"Craft set":assembler?"Assembler":fuel?"Cell pack":"View queue",bench?GOLD:BLUE,false)){
+    if(bench&&over(a,queue))tip(a,"Handwork","Group hand recipes. The bench keeps your completed delivery items separate.");
+    if(bench&&!unlocked?action(a,queue,"Handwork",GOLD,true):
+       button(a,queue,bench?"Handwork":assembler?"Assembler":fuel?"Cell pack":"View queue",bench?GOLD:BLUE,false)){
         if(bench){open_bench(a);return;}
         if(assembler)pick_building(a,B_ASSEMBLER);
         else if(fuel)pick_item(a,P_BATTERY);
@@ -445,7 +454,7 @@ static void order_bar(App *a,Rect r,int kind,int id,int missing,bool ready){
     }
     if(!replace&&!ready&&!unlocked){
         if(button(a,order,label,MUTED,false))pick_tech(a,T_DRONES);
-        if(over(a,order))tip(a,"Automatic orders","Remote construction unlocks automatic orders in a later age. You can make a set at a research bench now.");
+        if(over(a,order))tip(a,"Automatic orders","Remote construction unlocks automatic orders in a later age. Your bench can group hand recipes.");
         return;
     }
     if(action(a,order,label,on&&!replace?CYAN:GOLD,replace||(!ready&&(on||missing)))){
@@ -622,8 +631,8 @@ static void input_source(App *a,Rect r,const SourceRow *row,int kind,int id){
                 else mine_lot(a,mark,part,row->missing);
             }
             if(over(a,next))tip(a,"Mine once","Preview %d units. This can reuse an idle Guide waypoint. Confirm the crew and costs in Dispatch.",row->missing);
-        }else if(button(a,next,"Track in guide",CYAN,false)){
-            g->s.target_item=part;open_panel(a,GUIDE);
+        }else if(button(a,next,"Track on HUD",CYAN,false)){
+            g->s.target_item=part;open_panel(a,CLOSED);
         }
         return;
     }
@@ -636,8 +645,8 @@ static void input_source(App *a,Rect r,const SourceRow *row,int kind,int id){
     else if(recipe>=0)snprintf(info,sizeof info,"%s    /    %s",name_of(recipes[recipe].out.id),row->machine?machines[row->machine].name:"Handwork");
     else snprintf(info,sizeof info,"The estimate stops here.");
     fit(c,x,y+106,w,REG,17,WHITE,info);
-    if(button(a,go,"Track in guide",BLUE,false)){
-        g->s.target_item=part;open_panel(a,GUIDE);return;
+    if(button(a,go,"Track on HUD",BLUE,false)){
+        g->s.target_item=part;open_panel(a,CLOSED);return;
     }
     const char *label=row->kind==SRC_STATION?"View station":row->kind==SRC_TECH?"View research":recipe>=0?"View recipe":"Item record";
     if(action(a,next,label,GOLD,true)){
@@ -701,6 +710,19 @@ static void mining_option(App *a,Rect r,int kind){
         "Uses available drones, reusable Guide marks and charged depots. The reserve set in Dispatch is protected. Change batch size after starting.");
 }
 
+static bool missing_link(App *a,Rect r,const Sourcing *src){
+    int k=src->link_machine;
+    char label[120];
+    if(src->links==1)snprintf(label,sizeof label,"Link %s to Dispatch    /    Locate  >",machines[k].name);
+    else snprintf(label,sizeof label,"%d links needed    /    Locate %s  >",src->links,machines[k].name);
+    if(button(a,r,label,GOLD,false)){
+        locate_dispatch(a,k);
+        return true;
+    }
+    if(over(a,r))tip(a,"Dispatch needs a machine","Click an empty %s and choose Dispatch. Local machines keep their belts and inputs.",machines[k].name);
+    return false;
+}
+
 static void inputs(App *a,Rect area,int kind,int id,const SupplyBill *bill){
     Game *g=a->g;Canvas *c=&a->screen;
     int x=area.x,y=area.y,w=area.w,h=area.h-92,left=w*56/100;
@@ -714,7 +736,9 @@ static void inputs(App *a,Rect area,int kind,int id,const SupplyBill *bill){
     char buf[140];
     snprintf(buf,sizeof buf,"%s    /    %d %s",kind?"Milestone inputs":"Construction inputs",s.count,s.count==1?"material":"materials");
     fit(c,x,y+47,left,BOLD,21,WHITE,buf);
-    fit(c,x,y+75,left-6,REG,16,s.partial?GOLD:MUTED,s.partial?
+    if(s.links){
+        if(missing_link(a,(Rect){x,y+70,left-6,34},&s))return;
+    }else fit(c,x,y+75,left-6,REG,16,s.partial?GOLD:MUTED,s.partial?
         "Partial estimate. Check Sources for alternate recipes.":"Estimated from available recipes. Shipping and fuel cost extra.");
     input_table(a,(Rect){x,y+109,left,h-109},&s);
     const SourceRow *row=s.count?&s.rows[0]:NULL;
@@ -810,7 +834,11 @@ void close_stock_inputs(App *a){
     if(a->stock_back){
         int n=a->stock_back;
         stock_contracts(a,n>0);a->qty=abs(n);
-    }else pick_order(a,a->recipe,a->qty);
+    }else{
+        bool once=a->stock_once;
+        pick_order(a,a->recipe,a->qty);
+        a->stock_once=once;
+    }
 }
 
 static void stock_mining(App *a,Rect rect,int ri,int target,const SupplyBill *bill){
@@ -890,7 +918,9 @@ static void stock_inputs(App *a,Rect r){
     fit(c,x+165,y+3,left-170,BOLD,21,WHITE,s);
     snprintf(s,sizeof s,"%s    /    %d per batch",machines[q->machine].name,q->out.n);
     fit(c,x,y+48,left-5,BOLD,19,GOLD,s);
-    fit(c,x,y+76,left-7,REG,16,src.partial?GOLD:MUTED,src.partial?
+    if(src.links){
+        if(missing_link(a,(Rect){x,y+70,left-6,34},&src))return;
+    }else fit(c,x,y+76,left-7,REG,16,src.partial?GOLD:MUTED,src.partial?
         "Partial estimate. Check Sources for missing inputs.":"Estimates change with batch size. Shipping and power cost extra.");
     input_table(a,(Rect){x,y+110,left,h-110},&src);
     const SourceRow *row=src.count?&src.rows[0]:NULL;

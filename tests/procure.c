@@ -21,7 +21,9 @@ static Building *install(Game *g,int kind,int x){
         Stack s=machines[kind].cost[i];
         if(s.id)gain(g,s.id,s.n);
     }
-    return place(g,kind,x*TILE,0,0,false);
+    Building *b = place(g,kind,x*TILE,0,0,false);
+    if (b && processor(kind)) b->recipe = STATION_DISPATCH;
+    return b;
 }
 
 static bool reload(Game *g){
@@ -418,9 +420,13 @@ static bool keep_crew(Game *g){
     CHECK(b.need[P_DRONE]==24&&shortfall(g,&b,P_DRONE)==8);
     gain(g,P_ARM,4);gain(g,P_CORE,2);gain(g,P_ARRAY,2);gain(g,M_STEAM,14);
     BenchOrder q;
-    CHECK(!bench_preview(g,&b,&q)&&q.job.held[P_ARM]==4&&q.job.held[P_ARRAY]==2);
-    CHECK(q.job.held[M_STEAM]==6&&q.job.held[P_CORE]==2);
-    CHECK(!bench_queue(g,&b,&q.job)&&inventory(g,M_STEAM)==8);
+    CHECK(bench_preview(g,&b,&q)&&!q.job.count);
+    CHECK(bench_queue(g,&b,&q.job)&&!g->s.job_count&&inventory(g,M_STEAM)==14);
+    gain(g,P_BATTERY,1);
+    p->manifest_auto=true;
+    for(int t=0;t<12&&!g->s.job_count;t++)tick_game(g,0,0,false);
+    CHECK(g->s.job_count==1&&p->shipments==1&&inventory(g,M_STEAM)==8);
+    CHECK(!inventory(g,P_ARM)&&inventory(g,P_ARRAY)==stages[MINING_HUB].cost[2].n&&!inventory(g,P_CORE)&&!inventory(g,P_BATTERY));
     CHECK(manifest_bill(g,MAN_HUB,MINING_HUB,&b)&&!shortfall(g,&b,P_DRONE));
     for(int t=0;t<250&&g->s.job_count;t++)tick_game(g,0,0,false);
     CHECK(!g->s.job_count&&inventory(g,P_DRONE)==24&&inventory(g,M_STEAM)==8);

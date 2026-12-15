@@ -7,10 +7,12 @@ Press **B** to build, **R** to rotate a placement and **F** over a machine to op
 Start with a **Field crate → Wooden belt → Stamp crusher → Wooden belt → Field crate**. Place the five buildings side by side. Point both belts to the right. Hold **Alt** to see the arrows. Open a building and use **Rotate** to change its direction.
 
 1. Open the first crate. In **Load**, choose Malachite. Click to load the selected amount or Shift-click to load a stack.
-2. Leave the crusher on **Automatic**. It takes two ore cells per batch and makes two crushed grains in 24 ticks. There are 30 ticks in one second.
+2. Leave the crusher on **From inputs**. It takes two ore cells per batch and makes two crushed grains in 24 ticks. There are 30 ticks in one second.
 3. Open the last crate. Click a slot to take one item, Shift-click for the stack, or use **Take all**.
 
-The **Recipe** tab fixes a machine to one recipe. This helps when several products share ingredients. Switching recipes resets the timer. For [one local batch](crafting.md), select **Load → Batch**, then click each ingredient to transfer the missing amount. A queued fabrication order uses materials from your pack and temporarily reserves the station. Its products return to the pack. When it finishes, the station resumes its local work.
+The **Recipe** tab can pin one recipe when several products share ingredients. Shift-click a recipe to add one local batch. A running batch must finish or pause before you change the recipe. **Take output** leaves the inputs in place.
+
+A new processor accepts local inputs only. To allow [paid stock orders](crafting.md#link-a-station-when-you-need-it), click an empty processor, clear its filter and choose **Dispatch**. Switch back to **From inputs** to feed it by belt. Saved blueprints copy that choice. **Cell refinery** and **Drone foundry** include processors already set to Dispatch.
 
 ## Build from a blueprint
 
@@ -95,7 +97,7 @@ Place a controller facing right. Use its right face as the left wall. Draw the o
 | Controller | Required wall | Interior heating limit |
 | --- | --- | ---: |
 | Ceramic kiln room | Fired brick | 1,000 °C |
-| Iron bloomery | Firebrick | 1,950 °C |
+| Iron bloomery | Dense firebrick | 1,950 °C |
 | Plasma crucible | Ceramic | 4,800 °C |
 
 Keep the cavity between 4 and 1,024 cells. Place every wall within 32 cells of the middle of the front face. Feed the recipe into the controller from the back or side. Each paid batch heats the contents once, when it finishes. Canceling a batch releases the unused fuel and adds no heat. Try placing clay inside a kiln before starting a batch. A gap or an incorrect lining interrupts production.

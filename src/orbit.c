@@ -164,7 +164,7 @@ void orbit_panel(App *a,Rect r){
         center(c,launch,BOLD,19,glow_color[mod],buf);
         bar(c,(Rect){x,launch.y-8,w,6},1-(float)p->launch_left/launch_cost(g,mod,bill),glow_color[mod]);
     }else if(!unlocked){
-        if(button(a,launch,"Finish the Hub to open the shipyard",GOLD,false))open_panel(a,GUIDE);
+        if(button(a,launch,"Finish the Hub to open the shipyard",GOLD,false))hub_log(a);
     }else if(!ticks){
         action(a,launch,"Orbit complete",col,false);
     }else{

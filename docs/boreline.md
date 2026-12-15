@@ -10,7 +10,7 @@ After researching **Shale auger**, press **J** for Dispatch and open **Steam bor
 
 Choose **Basic** for a 2-cell-wide shaft, or **Wide** for a 4-cell-wide shaft. Wide costs 2 extra Metal plates and requires Steam & bloom. The basic shaft reaches 64 cells before bonuses. The wide shaft reaches 128 and makes twice as many cuts per second. The buttons show the actual width and depth with your bonuses. Neither option changes which materials you can cut.
 
-If you lack parts, select **Craft set** to review a single prepaid research bench order. Check the payment and outputs before choosing **Queue set**. Products already queued count toward the kit. The bench can make a partial set when supplies or stations are missing. Return to the planner to approve the installation after the parts arrive.
+If you lack parts, choose **Handwork** to see which missing parts you can make by hand. Collect any machine products first. Check the payment and outputs before choosing **Make by hand**. Queued parts count toward the kit. Return to the planner to approve installation.
 
 ### Excavation and fuel
 

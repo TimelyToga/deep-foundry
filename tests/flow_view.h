@@ -12,6 +12,7 @@ static int flow_view_input(App *a){
     }
     rect_cells(&g->w,128,-16,TILE,TILE,M_AIR);
     VERIFY(place(g,B_ASSEMBLER,128,-16,0,false));
+    VERIFY(!station_set(g,building_at(g,128,-16),STATION_DISPATCH,false));
     int ri=recipe_for(g,P_BATTERY,false);
     VERIFY(ri>=0);
     for(int i=0;i<4;i++){

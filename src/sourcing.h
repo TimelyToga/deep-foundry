@@ -13,6 +13,9 @@ typedef struct {
 typedef struct {
     SourceRow rows[ITEM_COUNT];
     int count;
+    // Links are separate from materials. A local station must not hide
+    // the ore forecast or appear as a stock shortage.
+    int link_machine,links;
     bool partial; // A cycle, unknown source or estimate limit was reached.
 } Sourcing;
 

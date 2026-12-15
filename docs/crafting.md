@@ -1,32 +1,60 @@
-# Crafting and local production
+# From clay to an automatic kiln
 
-The Guide recommends a step. It can open a recipe, a building plan or a study. Opening the menu costs nothing. You start an order in Craft, pay for a study in Research and place a building in the world. Deliver the finished cargo in the Guide.
+**C** makes things by hand. **Click a machine in the world** to use it. A new kiln works only on ingredients that reach its input bins. You decide how to supply it and where its products go.
 
-## Make your first eight bricks
+## Fire your first batch
 
-1. On seed 2177, walk left to the tree and dig at least 14 red clay. Press **G**, then **T**. Choose **Start research** for Warm clay. It costs six clay.
-2. When the study finishes, open **C**. Press **/** and type **fired brick**. Press **Enter** to keep the filter. **Cmd+F** and **Ctrl+F** also focus the search box.
-3. Choose **Compare** and select **Handwork**. Each batch takes two clay and one Heartwood and makes four bricks. **Shift-click the product twice**. The second batch waits for the first.
-4. Check **Queue**. Wait for eight bricks, then press **Esc** to return to the world. Press **B** and choose the Clay kiln. Choose **Place building** and click a clear tile.
+1. On seed 2177, walk left from the Hub and drill at least 14 red clay under the tree. Press **T**, select **Warm clay** and choose **Start research** for six clay. Collect water from the pond to the right of camp.
+2. Press **C → By hand**. Press **/** and type **fired brick**. **Enter** keeps the filter. Shift-click the product twice. Each batch turns two clay and one Heartwood into four bricks. Check **Queue** for progress.
+3. Press **B** and search for **Clay kiln**. Choose **Place building** and click clear ground. The kiln costs eight bricks and four clay.
+4. Click that kiln or point at it and press **F**. Check the number after its name. Under **Recipe**, Shift-click the Charcoal recipe with three Heartwood and one Water. Only this kiln gets those inputs.
+5. Wait for six Charcoal and one Carbon dioxide. Choose **Take output**, or close the panel and Shift-click the kiln in the world. It leaves unfinished ingredients in place.
 
-## Choose how to use a station
+To make glass, select the recipe that uses three Sun sand and one Charcoal. Choose **Load 1 batch**. The kiln takes only what is missing from the input bins. It produces four Glass and one Ash. Collect both. You can use two Glass in a Glass vial recipe and save the Ash for the Hub lamp.
 
-| | Craft order | Local production |
+![A kiln making glass with separate input and output slots](starfall/firing.png)
+
+## Choose a production method
+
+| Method | How to start | Where the products go |
 |---|---|---|
-| Start | Select a product in **C**, then choose **Craft** | Point at a machine, press **F** and choose **Recipe** |
-| Inputs | Paid from the pack when you confirm | Click ingredients in **Load** or deliver them on belts |
-| Machine | The queue picks an available machine of the required type | The machine you selected |
-| Output | Returns to the pack | Waits in the output slots for **Take output** or transport |
+| Handwork | In **C**, Shift-click a hand recipe for one batch or choose a count and confirm | Pack |
+| Local batch | Click the machine, select a recipe, choose a batch count and load | Output slots |
+| Belt or pipe | Supply ingredients from an adjacent line. Use **From inputs** for automatic recipe selection, or pin one recipe | Output slots, then an attached line |
+| Paid order | Click an empty machine, choose **Dispatch**, set a target and confirm | Pack |
 
-A Craft order can occupy a station that already has a local recipe. The local recipe resumes when the order releases the station. The order leaves that recipe and its input slots alone. Open **Queue** to see the current step and station. Click the station to inspect it. **Back** restores the previous view.
+- **Shift-click a machine recipe in the station** to add one batch. This differs from the load button, which fills up to the selected number of batches. **Load → Batch** transfers the remainder of a single ingredient. **Take all** also empties inputs.
+- A running batch protects its recipe. Let it finish, or pause the station before changing the recipe. Changing a running process discards that batch's elapsed time. Materials stay in the bins.
+- If a byproduct cannot fit, collect it or give it an output belt. Leave room for both products in your pack. If you run out of space, the excess stays at the station.
+- For a physical line, try the [five-building crusher](automation.md) or **Laboratory → Factory trials**. A layout from **L** uses your own materials in an expedition. Supply its fuel, liquids and stock after placement.
 
-To run the kiln yourself, select the glass recipe that takes three Sun sand and one Charcoal. Open **Load**, select **Batch** and click each ingredient. The kiln takes only what that batch still needs. Once it finishes, choose **Take output** to collect four glass and one ash. Leave the machine supplied to keep it running.
+## Find a product or a machine
 
-## Find and pay for recipes
+**/** opens Craft from the world. In a menu, **/** or **Cmd/Ctrl+F** focuses its search field. **Enter** leaves text entry without buying anything. Arrow keys move between products. **Shift+Enter** queues one batch of the selected hand recipe, even if the count is set to Max.
 
-- **/** from the world opens Craft with search focused. In a menu with a search box it focuses that box. Type again to replace a selected query. **Enter** or **Esc** leaves the box without buying anything.
-- Search by product, station or ingredient. Product names appear first. Use **All**, **Unlocked**, **Ready** and **By hand** to filter the list. **Compare** shows the methods that match your filter.
-- Click a product to inspect it. **Shift-click** or **Shift+Enter** pays for exactly one batch of the displayed recipe, even if the quantity is set to **Max**. Arrow keys move between products.
-- To order more, adjust **Batches** and check the output quantity on **Craft**. Hold **Shift** to change the count by ten. Click an ingredient for its recipe or click its icon for sources in Pack.
-- **Review chain** lists the payment and all intermediate steps. **Queue chain** pays for the full order. If a running factory changes the required payment, review the new bill first.
-- **Cancel** returns unused inputs and completed parts. Time already spent is lost. If output storage fills up, make room in Pack or build a crate to let the order finish.
+**Compare** lists alternative methods. A product like Fired brick has a hand recipe and a more efficient kiln recipe. Choose **By hand** to see only hand recipes. For a machine recipe choose **Locate** or **Build**. Follow the highlight, then click the machine you want. You can pick a different unit of the same type.
+
+**G → Machines** searches by building, output or ingredient. **Placed** narrows the results to equipment you built. Each page shows its purpose, recipes and the numbers of local and linked machines. Click any part of a handbook diagram to look it up.
+
+![The illustrated kiln page in the Field guide](starfall/guide.png)
+
+**T** groups the 64 studies into eight ages. Follow the arrows from left to right. Select a study to see its prerequisites in gold, the next studies in cyan, and its cost and unlocks on the right. Search by study, machine or product across ages. Choose **Start research** to pay. In **G → Hub log**, check the three studies and four cargo stacks for the current repair.
+
+![The first age with Warm clay selected](starfall/techready.png)
+
+**Looking for a byproduct?** Press **T → /** and type **ash**. The right panel shows what makes it. Select **Warm clay**, then the highlighted **Fired brick + Ash / Clay kiln** row to open that recipe in Craft. **Back** returns to the same study. You get ash when you fire these bricks with coal in the kiln. The hand recipe uses wood and leaves no ash.
+
+![Ash search results with the kiln recipe highlighted](starfall/ash.png)
+
+**Fired brick** builds your first kiln. **Dense firebrick** is the pale, grooved lining for the boiler and iron bloomery. To make six pieces, load a kiln with four Fired brick, two Sun sand and one Coal.
+
+## Link a station when you need it
+
+After **A moving line**, install an active Steam assembler to schedule orders. Use a Boiler to make steam for shipping. Keep some above the reserve set in **J**. Later, cell packs pay for groups of shipments.
+
+1. Click the processor you want to use. Empty its bins and clear the filter. Choose **Dispatch**. Other machines stay local. A linked processor refuses belt input.
+2. Choose a product there to review its stock target. You can also start at **J → Stock orders**. The quantity is the desired total in storage. If you have 20 vials and ask for 24, you need one four-vial batch.
+3. Choose **Keep stocked** to replace what you use, or **Pause at target** for one run. **Inputs** estimates materials and flags unlinked machines. **Set target** confirms the order.
+4. For a multi-step order, link a machine for every machine process in the chain. **C → Queue** shows orders and waiting steps. To return a station to local work, finish or cancel its paid job, then click **From inputs**.
+
+Canceling a paid job returns unused ingredients and completed parts. Shipping and elapsed time stay spent. Pause or remove its stock target first if you also want to stop new orders. See [construction orders](construction.md) and [upgrading an old save](saves.md).

@@ -35,6 +35,7 @@ static bool prepare(Game *g, int packs, int target) {
         for (int j = 0; j < COUNT(m->cost); j++) gain(g, m->cost[j].id, m->cost[j].n);
         Building *b = place(g, stations[i], 64 + i * TILE, -144, 0, false);
         CHECK(b && !b->ghost);
+        if (processor(b->kind)) b->recipe = STATION_DISPATCH;
         if (b->kind == B_FUSION) CHECK(stock_add(b, M_DEUTERIUM, HEAVY_WATER) == HEAVY_WATER);
         else {
             gain(g, P_PLATE, 12);

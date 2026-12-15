@@ -1,4 +1,4 @@
-// Play the opening by following the live Field guide. Unlike tests/opening.c,
+// Play a complete manual opening from the title screen. Unlike tests/opening.c,
 // this exercises the menus, rendered buttons, pointer mapping and editor.
 #include "app.h"
 
@@ -33,7 +33,7 @@ static void idle(App *a) {
     frame(a, 1.0 / 15);
 }
 
-// Find the enabled gold action in the guide (or the landing dialog).
+// Find the landing button on the new expedition dialog.
 // Caller parks the pointer away from tooltips and hover highlights.
 // Use the solid band above the label so layout and font changes are harmless.
 static bool primary_action(App *a) {
@@ -102,16 +102,97 @@ static void trace(App *a, int step, const char *view, const char *label) {
     if (a->panel == GUIDE) printf("%02d  %u  %s\n", step, a->g->w.tick, label);
 }
 
+typedef struct {
+    int left,top,right,bottom,step,hand,local,drills;
+} Play;
+
+static bool find_by_name(App *a,const char *name){
+    tap(a,SDL_SCANCODE_SLASH);
+    if(!a->editing)return false;
+    SDL_Event typed={.type=SDL_TEXTINPUT};
+    snprintf(typed.text.text,sizeof typed.text.text,"%s",name);
+    send_event(a,typed);
+    tap(a,SDL_SCANCODE_RETURN);
+    return !a->editing;
+}
+static bool study(App *a,Play *s,int t){
+    tap(a,SDL_SCANCODE_T);
+    if(a->panel!=RESEARCH||!find_by_name(a,techs[t].name)||a->detail!=t||a->g->s.p.research)return false;
+    hover(a,0,0);trace(a,++s->step,"tree",techs[t].name);
+    left_click(a,s->right-140,s->bottom-34);
+    if(a->g->s.p.research!=t)return false;
+    tap(a,SDL_SCANCODE_ESCAPE);
+    for(int i=0;i<100&&!unlocked(a->g,t);i++)idle(a);
+    return unlocked(a->g,t)&&a->panel==CLOSED;
+}
+static bool handwork(App *a,Play *s,Id id,int batches){
+    Game *g=a->g;
+    int before=inventory(g,id);
+    tap(a,SDL_SCANCODE_C);
+    int ow=s->right-s->left;
+    left_click(a,s->left+(ow*54/100)*7/10,s->top+62);
+    if(a->tab!=3||!find_by_name(a,name_of(id)))return false;
+    int ri=a->recipe;
+    if(ri<0||recipes[ri].machine||recipes[ri].out.id!=id||g->s.job_count)return false;
+    for(int i=1;i<batches;i++)left_click(a,s->right-154,s->bottom-112);
+    if(a->qty!=batches)return false;
+    hover(a,0,0);trace(a,++s->step,"hand",name_of(id));
+    left_click(a,s->right-150,s->bottom-32);
+    if(g->s.job_count!=1||g->s.jobs[0].station!=-1)return false;
+    tap(a,SDL_SCANCODE_ESCAPE);
+    for(int i=0;i<160&&g->s.job_count;i++)idle(a);
+    s->hand++;
+    return !g->s.job_count&&inventory(g,id)==before+batches*recipes[ri].out.n;
+}
+static bool install(App *a,Play *s,int k){
+    tap(a,SDL_SCANCODE_B);
+    if(a->panel!=CONSTRUCT||!find_by_name(a,machines[k].name)||a->detail!=k)return false;
+    hover(a,0,0);trace(a,++s->step,"building",machines[k].name);
+    left_click(a,s->right-182,s->bottom-32);
+    if(a->panel!=CLOSED||a->tool!=BUILD||a->kind!=k)return false;
+    tap(a,SDL_SCANCODE_P);
+    if(!build_near_hub(a))return false;
+    tap(a,SDL_SCANCODE_ESCAPE);
+    trace(a,s->step,"installed",machines[k].name);
+    tap(a,SDL_SCANCODE_P);
+    return a->tool==DRILL&&a->g->placed[k]&&!a->g->plans;
+}
+static bool run_machine(App *a,Play *s,int kind,Id id,int batches){
+    Game *g=a->g;
+    Building *b=first_machine(g,kind);
+    if(!b||a->panel!=CLOSED||g->s.job_count)return false;
+    int before=inventory(g,id);
+    left_click(a,sx(a,b->x+8),sy(a,b->y+8));
+    if(a->panel!=STATION||&g->s.buildings[a->selected]!=b)return false;
+    if(!find_by_name(a,name_of(id)))return false;
+    left_click(a,s->right-102,s->top+169);
+    int ri=b->recipe;
+    if(ri<0||recipes[ri].out.id!=id||recipes[ri].machine!=kind)return false;
+    int quantity=batches*recipes[ri].out.n;
+    for(int i=1;i<batches;i++)left_click(a,(s->left+s->right)/2+107,s->bottom-56);
+    if(a->qty!=batches)return false;
+    hover(a,0,0);trace(a,++s->step,"recipe",name_of(id));
+    left_click(a,s->right-96,s->bottom-55);
+    if(g->s.job_count||!b->progress)return false;
+    hover(a,0,0);trace(a,s->step,"processing",name_of(id));
+    for(int i=0;i<80&&stock_count(b,id)<quantity;i++)idle(a);
+    if(inventory(g,id)!=before||stock_count(b,id)!=quantity||g->s.job_count)return false;
+    trace(a,s->step,"finished",name_of(id));
+    left_click(a,s->left+90,s->bottom-29);
+    tap(a,SDL_SCANCODE_ESCAPE);
+    s->local++;
+    return a->panel==CLOSED&&!stock_count(b,id)&&inventory(g,id)==before+quantity;
+}
+
 #define REQUIRE(expr) do { if (!(expr)) { \
-    fprintf(stderr, "Tutorial failed at tick %u, page %d, panel %d, robot (%.1f, %.1f): %s\n" \
-            "Guide: %s / %s\n", g->w.tick, a->page, a->panel, \
-            g->s.bot.x, g->s.bot.y, #expr, label, hint); \
-    return 1; \
-} } while (0)
+    fprintf(stderr,"Trial failed at tick %u, page %d, panel %d, robot (%.1f, %.1f): %s\n" \
+        "Last action: %s. Selected %d, recipe %d, batches %d.\n",g->w.tick,a->page,a->panel, \
+        g->s.bot.x,g->s.bot.y,#expr,g->log[0].text,a->detail,a->recipe,a->qty); \
+    trace(a,99,"failed",#expr);return 1; \
+} } while(0)
 
 int tutorial_trial(App *a) {
     Game *g = a->g;
-    char label[128] = "New expedition", hint[256] = "";
     REQUIRE(a->headless && a->page == START && !a->started);
     idle(a);
     tap(a, SDL_SCANCODE_RETURN);
@@ -121,80 +202,58 @@ int tutorial_trial(App *a) {
     REQUIRE(a->page == RUNNING && !g->s.p.sandbox && g->w.seed == 2177);
     REQUIRE(!rank_of(g) && !g->s.used && inventory(g, M_WOOD) == 32);
 
-    int actions = 0, gathered = 0, crafted = 0;
-    while (!g->placed[B_LAB] && actions < 64) {
-        REQUIRE(a->page == RUNNING && (a->panel == CLOSED || a->panel == GUIDE));
-        if (g->s.job_count || g->s.p.research) {
-            // Use the guide's speed-up control while the machines work.
-            for (int i = 0; i < 2 && a->speed < 3; i++) tap(a, SDL_SCANCODE_EQUALS);
-            for (int i = 0; i < 120 && (g->s.job_count || g->s.p.research); i++) idle(a);
-            REQUIRE(!g->s.job_count && !g->s.p.research);
-        }
-
-        // Follow the menu key printed on the HUD. Exercise both the Guide
-        // link and the direct hotkey. Neither should spend or equip anything.
-        if (a->panel == GUIDE) tap(a, SDL_SCANCODE_G);
-        Point site;
-        guide_hint(a, label, sizeof label, hint, sizeof hint, &site);
-        trace(a, ++actions, "hud", label);
-        if (site.x != LIMIT) REQUIRE(walk_to_reach(a, site));
-        Panel next = strstr(hint," T ")?RESEARCH:strstr(hint," C ")?FABRICATE:
-                     strstr(hint," B ")?CONSTRUCT:GUIDE;
-        SDL_Scancode shortcut = next==RESEARCH?SDL_SCANCODE_T:next==FABRICATE?SDL_SCANCODE_C:SDL_SCANCODE_B;
-        if(site.x!=LIMIT)next=GUIDE;
-        if(next==GUIDE&&site.x==LIMIT)REQUIRE(strstr(hint," G "));
-        int stock[ITEM_COUNT];
-        Tool tool=a->tool;
-        memcpy(stock,g->s.p.amount,sizeof stock);
-        int age = rank_of(g);
-        if(next==GUIDE||actions%3){
-            tap(a, SDL_SCANCODE_G);
-            REQUIRE(a->panel == GUIDE);
-            hover(a, 1, 1);
-            trace(a, actions, "guide", label);
-            if(next==GUIDE||actions%3==1)REQUIRE(primary_action(a));
-            else tap(a,shortcut);
-        }else tap(a,shortcut);
-        if(next!=GUIDE){
-            REQUIRE(a->panel==next&&a->guided&&!g->s.job_count&&!g->s.p.research);
-            REQUIRE(a->tool==tool&&!memcmp(stock,g->s.p.amount,sizeof stock));
-            hover(a,1,1);
-            trace(a,actions,next==RESEARCH?"study":next==CONSTRUCT?"build":"craft",label);
-            int w=bound(a->screen.w-92,984,1184),h=bound(a->screen.h-80,616,812);
-            int x=(a->screen.w-w)/2+w*70/100,y=(a->screen.h+h)/2-78;
-            left_click(a,x,y);
-            if(next==FABRICATE&&a->modal){
-                REQUIRE(!g->s.job_count&&!memcmp(stock,g->s.p.amount,sizeof stock));
-                hover(a,1,1);trace(a,actions,"review",label);
-                left_click(a,(a->screen.w-w)/2+w*84/100,y);
-                REQUIRE(!a->modal&&g->s.job_count);
-            }
-            if(a->panel==RESEARCH||a->panel==FABRICATE)tap(a,SDL_SCANCODE_ESCAPE);
-        }
-        if (site.x != LIMIT) {
-            // View site equips the drill and centers the highlighted deposit.
-            REQUIRE(a->panel == CLOSED && a->tool == DRILL && a->cam.detached);
-            trace(a, actions, "site", label);
-            REQUIRE(world_click(a, site));
-            gathered++;
-            tap(a, SDL_SCANCODE_ESCAPE);
-        } else if (a->panel == CLOSED && a->tool == BUILD) {
-            // Keep rain from crossing a clear preview before the click.
-            tap(a, SDL_SCANCODE_P);
-            REQUIRE(build_near_hub(a));
-            tap(a, SDL_SCANCODE_P);
-            tap(a, SDL_SCANCODE_ESCAPE);
-            trace(a, actions, "built", label);
-        } else {
-            if (g->s.job_count) crafted++;
-            REQUIRE(g->s.job_count || g->s.p.research || rank_of(g) > age);
-        }
+    int w=bound(a->screen.w-92,984,1184),h=bound(a->screen.h-80,616,812);
+    Play s={(a->screen.w-w)/2+22,(a->screen.h-h)/2+74,(a->screen.w+w)/2-22,(a->screen.h+h)/2-45};
+    tap(a,SDL_SCANCODE_G);hover(a,1,1);
+    REQUIRE(a->panel==GUIDE&&!g->s.p.research&&!g->s.job_count);
+    trace(a,++s.step,"handbook","Clay kiln");
+    tap(a,SDL_SCANCODE_ESCAPE);
+    const struct { Id id; Point p; } spots[]={
+        {M_CLAY,{-107,12}},{M_CLAY,{-101,12}},{M_CU_ORE,{-64,18}},
+        {M_SN_ORE,{-28,22}},{M_STONE,{22,65}},{M_SOIL,{38,3}},
+        {M_SAND,{101,9}},{M_WATER,{149,4}}
+    };
+    for(int i=0;i<COUNT(spots);i++){
+        Id id=spots[i].id;
+        int held=inventory(g,id);
+        REQUIRE(walk_to_reach(a,spots[i].p));
+        for(int j=0;j<5;j++)idle(a);
+        REQUIRE(world_click(a,spots[i].p));
+        REQUIRE(inventory(g,id)>held);
+        s.drills++;
     }
-    REQUIRE(rank_of(g) == 1 && g->placed[B_KILN] && g->placed[B_SMELTER] && g->placed[B_LAB]);
-    REQUIRE(gathered && crafted && !g->s.p.dives && g->s.p.mastered == 5);
-    printf("Tutorial %dx%d: first delivery and research bench in %u ticks, %d guide actions (%d drills, %d orders).\n",
-           a->screen.w, a->screen.h, g->w.tick, actions, gathered, crafted);
-    if (a->panel == GUIDE) tap(a, SDL_SCANCODE_G);
+    REQUIRE(inventory(g,M_CLAY)>=36);
+    tap(a,SDL_SCANCODE_EQUALS);tap(a,SDL_SCANCODE_EQUALS);
+    REQUIRE(study(a,&s,T_POTTERY));
+    REQUIRE(handwork(a,&s,M_BRICK,6));
+    REQUIRE(install(a,&s,B_KILN));
+    REQUIRE(run_machine(a,&s,B_KILN,M_CHAR,1));
+    REQUIRE(run_machine(a,&s,B_KILN,M_GLASS,1));
+    REQUIRE(run_machine(a,&s,B_KILN,P_GLASS,1));
+    REQUIRE(study(a,&s,T_STUDY));
+    REQUIRE(handwork(a,&s,P_BRICK_MOLD,1));
+    REQUIRE(handwork(a,&s,P_KIT0,1));
+    REQUIRE(study(a,&s,T_BRONZE));
+    REQUIRE(install(a,&s,B_SMELTER));
+    REQUIRE(run_machine(a,&s,B_SMELTER,M_CU,2));
+    REQUIRE(run_machine(a,&s,B_SMELTER,M_SN,1));
+    REQUIRE(run_machine(a,&s,B_SMELTER,M_BRONZE,2));
+    REQUIRE(study(a,&s,T_CAST));
+    REQUIRE(handwork(a,&s,P_BRONZE_GEAR,3));
+    REQUIRE(study(a,&s,T_MILL));
+    REQUIRE(run_machine(a,&s,B_KILN,M_PHOSPHOR,1));
+    tap(a,SDL_SCANCODE_G);
+    left_click(a,s.left+bound((s.right-s.left)*37/100,350,410)*5/6,s.top+19);
+    hover(a,1,1);trace(a,++s.step,"delivery","Hub delivery");
+    REQUIRE(a->panel==GUIDE&&!rank_of(g));
+    left_click(a,s.right-130,s.bottom-32);
+    REQUIRE(rank_of(g)==1);
+    tap(a,SDL_SCANCODE_ESCAPE);
+    REQUIRE(install(a,&s,B_LAB));
+    REQUIRE(g->placed[B_KILN]&&g->placed[B_SMELTER]&&g->placed[B_LAB]);
+    REQUIRE(!g->s.p.dives&&g->s.p.mastered==5&&!g->s.p.shipments);
+    printf("Manual opening %dx%d: first delivery and bench in %u ticks, %d drills, %d hand orders, "
+           "%d local loads with output collection.\n",a->screen.w,a->screen.h,g->w.tick,s.drills,s.hand,s.local);
     tap(a, SDL_SCANCODE_1);
     REQUIRE(a->tool == DRILL && a->radius == 3 && !a->cam.detached);
     double start = g->s.bot.y;
@@ -205,7 +264,7 @@ int tutorial_trial(App *a) {
     REQUIRE(g->s.bot.y > start + 28 && !g->s.p.dives);
     double shallow = g->s.bot.y;
     int sand = inventory(g,M_SAND);
-    REQUIRE(research(g,T_HARVEST) && inventory(g,M_SAND) == sand - 4);
+    REQUIRE(study(a,&s,T_HARVEST) && inventory(g,M_SAND) == sand - 4);
     for (int i = 0; i < 60 && g->s.p.research; i++) idle(a);
     REQUIRE(unlocked(g,T_HARVEST) && a->radius == 5);
     key_event(a, SDL_SCANCODE_S, true);
